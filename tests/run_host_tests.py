@@ -1674,7 +1674,369 @@ public class HostTests {
    config.set(null, disabled);
   }
 
+  runApi102AndHotReloadTests();
+
   System.out.println("PASS "+checks+" assertions; blur getter="+getter);
+ }
+
+ static class MockPrefs implements SharedPreferences {
+  final Map<String,Object> data = new HashMap<>();
+  @Override public Map<String,?> getAll(){ return new HashMap<>(data); }
+  @Override public String getString(String k, String d){ Object v=data.get(k); return v instanceof String?(String)v:d; }
+  @Override public Set<String> getStringSet(String k, Set<String> d){ return d; }
+  @Override public int getInt(String k, int d){ Object v=data.get(k); return v instanceof Integer?(Integer)v:d; }
+  @Override public long getLong(String k, long d){ Object v=data.get(k); return v instanceof Long?(Long)v:d; }
+  @Override public float getFloat(String k, float d){ Object v=data.get(k); return v instanceof Float?(Float)v:d; }
+  @Override public boolean getBoolean(String k, boolean d){ Object v=data.get(k); return v instanceof Boolean?(Boolean)v:d; }
+  @Override public boolean contains(String k){ return data.containsKey(k); }
+  @Override public Editor edit(){
+   return new Editor(){
+    final Map<String,Object> staged = new HashMap<>(); boolean clearAll=false;
+    @Override public Editor putString(String k, String v){ staged.put(k,v); return this; }
+    @Override public Editor putStringSet(String k, Set<String> v){ return this; }
+    @Override public Editor putInt(String k, int v){ staged.put(k,v); return this; }
+    @Override public Editor putLong(String k, long v){ staged.put(k,v); return this; }
+    @Override public Editor putFloat(String k, float v){ staged.put(k,v); return this; }
+    @Override public Editor putBoolean(String k, boolean v){ staged.put(k,v); return this; }
+    @Override public Editor remove(String k){ staged.put(k,null); return this; }
+    @Override public Editor clear(){ clearAll=true; return this; }
+    @Override public boolean commit(){ apply(); return true; }
+    @Override public void apply(){
+     if(clearAll) data.clear();
+     for(Map.Entry<String,Object> e : staged.entrySet()){
+      if(e.getValue()==null) data.remove(e.getKey());
+      else data.put(e.getKey(), e.getValue());
+     }
+    }
+   };
+  }
+  @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){}
+  @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){}
+ }
+
+ static class MockHandle implements XposedInterface.HookHandle {
+  final Executable exec;
+  XposedInterface.Hooker hooker;
+  int unhookCount = 0;
+  MockHandle(Executable e, XposedInterface.Hooker h){ exec=e; hooker=h; }
+  @Override public Executable getExecutable(){ return exec; }
+  @Override public void unhook(){ unhookCount++; }
+  @Override public String getId(){ return exec != null ? exec.getName() : null; }
+  @Override public XposedInterface.HookHandle replaceHook(XposedInterface.Hooker h){ hooker=h; return this; }
+ }
+
+ static class MockChain implements XposedInterface.Chain {
+  final Executable exec;
+  final Object self;
+  final List<Object> args;
+  int proceedCalls = 0;
+  Object[] lastProceedArgs;
+  Object stubReturn;
+  Throwable stubThrow;
+  MockChain(Executable e, Object s, Object[] a, Object ret, Throwable err){
+   exec=e; self=s;
+   args = a == null ? Collections.emptyList() : Collections.unmodifiableList(Arrays.asList(a));
+   stubReturn=ret; stubThrow=err;
+  }
+  @Override public Executable getExecutable(){ return exec; }
+  @Override public Object getThisObject(){ return self; }
+  @Override public List<Object> getArgs(){ return args; }
+  @Override public Object getArg(int i){ return args.get(i); }
+  @Override public Object proceed() throws Throwable {
+   proceedCalls++;
+   lastProceedArgs = args.toArray();
+   if(stubThrow != null) throw stubThrow;
+   return stubReturn;
+  }
+  @Override public Object proceed(Object[] nextArgs) throws Throwable {
+   proceedCalls++;
+   lastProceedArgs = nextArgs;
+   if(stubThrow != null) throw stubThrow;
+   return stubReturn;
+  }
+  @Override public Object proceedWith(Object thisObj) throws Throwable { return proceed(); }
+  @Override public Object proceedWith(Object thisObj, Object[] nextArgs) throws Throwable { return proceed(nextArgs); }
+ }
+
+ static class MockXposed implements XposedInterface {
+  final List<MockHandle> handles = new ArrayList<>();
+  final Map<Executable, MockHandle> byExec = new HashMap<>();
+  final Map<String, MockPrefs> remotePrefs = new HashMap<>();
+  long properties = XposedInterface.PROP_CAP_REMOTE;
+  @Override public String getFrameworkName(){ return "Vector"; }
+  @Override public String getFrameworkVersion(){ return "2.2"; }
+  @Override public long getFrameworkVersionCode(){ return 220; }
+  @Override public long getFrameworkProperties(){ return properties; }
+  @Override public XposedInterface.HookBuilder hook(final Executable e){
+   return new XposedInterface.HookBuilder(){
+    @Override public XposedInterface.HookBuilder setPriority(int p){ return this; }
+    @Override public XposedInterface.HookBuilder setExceptionMode(XposedInterface.ExceptionMode m){ return this; }
+    @Override public XposedInterface.HookBuilder setId(String id){ return this; }
+    @Override public XposedInterface.HookHandle intercept(XposedInterface.Hooker h){
+     MockHandle mh = new MockHandle(e, h);
+     handles.add(mh);
+     byExec.put(e, mh);
+     return mh;
+    }
+   };
+  }
+  @Override public XposedInterface.HookBuilder hookClassInitializer(Class<?> c){ return hook((Executable)null); }
+  @Override public boolean deoptimize(Executable e){ return true; }
+  @Override public XposedInterface.Invoker<?, Method> getInvoker(Method m){ return null; }
+  @Override public <T> XposedInterface.CtorInvoker<T> getInvoker(Constructor<T> c){ return null; }
+  @Override public void log(int p, String tag, String msg){}
+  @Override public void log(int p, String tag, String msg, Throwable t){}
+  @Override public android.content.pm.ApplicationInfo getModuleApplicationInfo(){ return null; }
+  @Override public SharedPreferences getRemotePreferences(String group){
+   return remotePrefs.computeIfAbsent(group, k -> new MockPrefs());
+  }
+  @Override public String[] listRemoteFiles(){ return new String[0]; }
+  @Override public android.os.ParcelFileDescriptor openRemoteFile(String n){ return null; }
+ }
+
+ static void runApi102AndHotReloadTests() throws Throwable {
+  // 1. Direct Boot Safety: NowBarApp, ConfigManager, HookMap & NowBarConfigProvider while CE storage is locked
+  android.os.UserManager.unlocked = false;
+  try {
+   NowBarApp app = new NowBarApp();
+   app.onCreate();
+   check(app.sharedPrefReads == 0, "Direct Boot: NowBarApp.onCreate never accesses CE SharedPreferences when locked");
+   check(!NowBarApp.isUserUnlocked(app), "Direct Boot: isUserUnlocked returns false when locked");
+   ConfigManager.Config lockedCfg = ConfigManager.loadFromAppPrefs(app);
+   check(lockedCfg != null && app.sharedPrefReads == 0, "Direct Boot: loadFromAppPrefs safely avoids CE SharedPreferences when locked");
+   HookMap sampleMap = new HookMap(
+     1L, 2L, "9.0", "BaseCard", "bind", "blur", "color",
+     "shape", "prog", "dark", "expand", "setExpand", "state", "aodDraw", "clearBg",
+     "StackView", "refresh", "MediaCard", "fgLight", "blackAod",
+     "BriefCard", "briefBg", "briefReset", "GradView", "gradHide", "SettingsHelper", "showNoti", "ok");
+   check(!HookMap.saveFromApp(app, sampleMap) && app.sharedPrefReads == 0, "Direct Boot: HookMap.saveFromApp skips private prefs while locked");
+
+   NowBarConfigProvider provider = new NowBarConfigProvider();
+   provider.attachInfo(app, null);
+   check(provider.call("get_config", null, null) == null && app.sharedPrefReads == 0,
+     "Direct Boot: NowBarConfigProvider.call(get_config) returns null without touching CE storage while locked");
+   boolean openRejected = false;
+   try {
+    provider.openFile(NowBarConfigProvider.buildImageUri("global"), "r");
+   } catch (java.io.FileNotFoundException expected) {
+    openRejected = true;
+   }
+   check(openRejected && app.sharedPrefReads == 0, "Direct Boot: NowBarConfigProvider.openFile throws FileNotFoundException while locked");
+  } finally {
+   android.os.UserManager.unlocked = true;
+  }
+
+  // 2. RemotePreferences load priority ahead of Settings.System / fallback
+  MockPrefs remoteCfgPrefs = new MockPrefs();
+  ConfigManager.Config remoteExpected = new ConfigManager.Config();
+  remoteExpected.globalColor = 0xff123456;
+  remoteExpected.styleMode = ConfigManager.STYLE_SOLID;
+  remoteExpected.opacity = 77;
+  remoteCfgPrefs.edit().putString(ConfigManager.SETTINGS_KEY, remoteExpected.toJsonString()).commit();
+  android.content.Context plainCtx = new android.content.Context();
+  ConfigManager.Config loadedRemote = ConfigManager.loadFromRemotePreferences(remoteCfgPrefs, plainCtx);
+  check(loadedRemote.globalColor == 0xff123456 && loadedRemote.opacity == 77,
+    "ConfigManager.loadFromRemotePreferences prioritizes libxposed RemotePreferences");
+  ConfigManager.Config loadedFallback = ConfigManager.loadFromRemotePreferences(null, plainCtx);
+  check(!loadedFallback.masterEnabled,
+    "ConfigManager.loadFromRemotePreferences falls back cleanly to Settings.System when remote prefs are unavailable");
+
+  MockPrefs remoteMapPrefs = new MockPrefs();
+  HookMap remoteExpectedMap = new HookMap(
+    11L, 22L, "9.1", "com.samsung.android.app.facewidget.presentation.NowBarMediaCardView",
+    "B", "updateBlur", "getColor", "shape", "prog", "dark", "setExpanded", "setState",
+    "setCardState", "aodDraw", "clearBg", "Stack", "refresh",
+    "com.samsung.android.app.facewidget.presentation.NowBarMediaCardView", "fg", "blackAod",
+    "com.samsung.android.app.facewidget.presentation.NowBarBriefCardView", "E", "resetBg",
+    "GradView", "hideGrad", "SettingsHelper", "showNoti", "ok");
+  remoteMapPrefs.edit().putString(HookMap.KEY_JSON, remoteExpectedMap.toJson()).commit();
+  HookMap parsedRemoteMap = HookMap.loadFromRemotePrefs(remoteMapPrefs);
+  check(parsedRemoteMap != null && parsedRemoteMap.aodVersionCode == 11L && "B".equals(parsedRemoteMap.baseBindMethod),
+    "HookMap.loadFromRemotePrefs loads serialized HookMap from libxposed RemotePreferences");
+
+  // 3. libxposed API 102 onModuleLoaded -> onPackageReady + Chain arg rewrite / short-circuit / throwable handling
+  final MockXposed mockFw = new MockXposed();
+  mockFw.remotePrefs.put(HookMap.PREF_NAME, remoteMapPrefs);
+  mockFw.remotePrefs.put(ConfigManager.PREFS_NAME, remoteCfgPrefs);
+  final NowBarHook mod = new NowBarHook();
+  mod.attachFramework(mockFw, null);
+
+  final Set<ClassLoader> l1Set = (Set<ClassLoader>) hookField("LAYER1_CLASSLOADERS").get(null);
+  final Set<ClassLoader> l2Set = (Set<ClassLoader>) hookField("LAYER2_CLASSLOADERS").get(null);
+  final Set<ClassLoader> pendingSet = (Set<ClassLoader>) hookField("PENDING_LAYER2_CLASSLOADERS").get(null);
+  final List<XposedInterface.HookHandle> handlesList = (List<XposedInterface.HookHandle>) hookField("HOOK_HANDLES").get(null);
+  final Set<View> blurViews = (Set<View>) hookField("ACTIVE_GENUI_BLUR_VIEWS").get(null);
+  final Set<View> mediaBackdropSet = (Set<View>) hookField("MEDIA_BACKDROP_SURFACES").get(null);
+
+  try {
+   l1Set.clear(); l2Set.clear(); pendingSet.clear(); handlesList.clear(); blurViews.clear(); mediaBackdropSet.clear();
+   hookField("sLoadClassHooked").set(null, false);
+   hookField("sSemBlurHookInstalled").set(null, false);
+   hookField("sHotReloaded").set(null, false);
+   hookField("sReceiverRegistered").set(null, false);
+
+   // Subprocess :screenshot must be skipped
+   mod.onModuleLoaded(new XposedModuleInterface.ModuleLoadedParam(){
+    @Override public boolean isSystemServer(){ return false; }
+    @Override public String getProcessName(){ return "com.android.systemui:screenshot"; }
+   });
+   mod.onPackageReady(new XposedModuleInterface.PackageReadyParam(){
+    @Override public String getPackageName(){ return "com.android.systemui"; }
+    @Override public android.content.pm.ApplicationInfo getApplicationInfo(){ return null; }
+    @Override public boolean isFirstPackage(){ return true; }
+    @Override public ClassLoader getDefaultClassLoader(){ return HostTests.class.getClassLoader(); }
+    @Override public ClassLoader getClassLoader(){ return HostTests.class.getClassLoader(); }
+    @Override public android.app.AppComponentFactory getAppComponentFactory(){ return null; }
+   });
+   check(mockFw.handles.isEmpty(), "API 102: com.android.systemui:screenshot subprocess does not install ClassLoader hook");
+
+   // Main com.android.systemui installs ClassLoader.loadClass hook
+   mod.onModuleLoaded(new XposedModuleInterface.ModuleLoadedParam(){
+    @Override public boolean isSystemServer(){ return false; }
+    @Override public String getProcessName(){ return "com.android.systemui"; }
+   });
+   mod.onPackageReady(new XposedModuleInterface.PackageReadyParam(){
+    @Override public String getPackageName(){ return "com.android.systemui"; }
+    @Override public android.content.pm.ApplicationInfo getApplicationInfo(){ return null; }
+    @Override public boolean isFirstPackage(){ return true; }
+    @Override public ClassLoader getDefaultClassLoader(){ return HostTests.class.getClassLoader(); }
+    @Override public ClassLoader getClassLoader(){ return HostTests.class.getClassLoader(); }
+    @Override public android.app.AppComponentFactory getAppComponentFactory(){ return null; }
+   });
+   Method loadClassExec = ClassLoader.class.getDeclaredMethod("loadClass", String.class, boolean.class);
+   check(mockFw.byExec.containsKey(loadClassExec) && !handlesList.isEmpty(),
+     "API 102: main SystemUI hooks ClassLoader.loadClass and tracks HookHandle");
+
+   // Target AOD/FaceWidget package ready installs Layer-1, GenUI & Layer-2/3 hooks without hooking abstract methods
+   hookField("sSysUiContext").set(null, plainCtx);
+   mod.onPackageReady(new XposedModuleInterface.PackageReadyParam(){
+    @Override public String getPackageName(){ return "com.samsung.android.app.aodservice"; }
+    @Override public android.content.pm.ApplicationInfo getApplicationInfo(){ return null; }
+    @Override public boolean isFirstPackage(){ return true; }
+    @Override public ClassLoader getDefaultClassLoader(){ return HostTests.class.getClassLoader(); }
+    @Override public ClassLoader getClassLoader(){ return HostTests.class.getClassLoader(); }
+    @Override public android.app.AppComponentFactory getAppComponentFactory(){ return null; }
+   });
+   for(MockHandle mh : mockFw.handles){
+    check(mh.exec != null && !Modifier.isAbstract(mh.exec.getModifiers()),
+      "API 102: no abstract executables hooked: " + mh.exec);
+   }
+
+   // Test CardView.setCardBackgroundColor(int) arg rewrite (backdrop -> TRANSPARENT) & short-circuit (pill -> proceed skipped)
+   Method cardBgMethod = androidx.cardview.widget.CardView.class.getDeclaredMethod("setCardBackgroundColor", int.class);
+   MockHandle cardBgHandle = mockFw.byExec.get(cardBgMethod);
+   check(cardBgHandle != null, "API 102: CardView.setCardBackgroundColor(int) hooked");
+   com.samsung.android.app.facewidget.presentation.NowBarMediaCardView hookMediaCard =
+     new com.samsung.android.app.facewidget.presentation.NowBarMediaCardView();
+   androidx.cardview.widget.CardView fakeBackdrop = new androidx.cardview.widget.CardView();
+   fakeBackdrop.parent = hookMediaCard;
+   hookMediaCard.o1 = fakeBackdrop;
+   mediaBackdropSet.add(fakeBackdrop);
+   ConfigManager.Config solidActive = new ConfigManager.Config();
+   solidActive.masterEnabled = true;
+   solidActive.globalColor = 0xff224466;
+   hookField("sConfig").set(null, solidActive);
+
+   MockChain backdropChain = new MockChain(cardBgMethod, fakeBackdrop, new Object[]{0xffff0000}, null, null);
+   cardBgHandle.hooker.intercept(backdropChain);
+   check(backdropChain.proceedCalls == 1 && Integer.valueOf(0).equals(backdropChain.lastProceedArgs[0]),
+     "API 102: CardView backdrop hook rewrites setCardBackgroundColor arg to TRANSPARENT");
+
+   androidx.cardview.widget.CardView fakeCustomSurface = new androidx.cardview.widget.CardView();
+   fakeCustomSurface.parent = hookMediaCard;
+   CapsuleStyle.solid(fakeCustomSurface, 0xff224466, 20f);
+   hookMediaCard.l0 = false; hookMediaCard.j0 = 0;
+   MockChain customPillChain = new MockChain(cardBgMethod, fakeCustomSurface, new Object[]{0xffff0000}, null, null);
+   cardBgHandle.hooker.intercept(customPillChain);
+   check(customPillChain.proceedCalls == 0,
+     "API 102: CardView collapsed pill hook short-circuits without calling proceed()");
+
+   // Test StyleBox.updateBlur(View, Context, BaseStyle) catches native throwables safely
+   Class<?> styleBoxCls = Class.forName("com.samsung.android.genui.kit.nodes.StyleBox");
+   Class<?> baseStyleCls = Class.forName("com.samsung.android.genui.model.style.BaseStyle");
+   Method updateBlurMethod = styleBoxCls.getDeclaredMethod("updateBlur", View.class, android.content.Context.class, baseStyleCls);
+   MockHandle styleBoxHandle = mockFw.byExec.get(updateBlurMethod);
+   check(styleBoxHandle != null, "API 102: StyleBox.updateBlur hooked");
+   View genUiTarget = new View();
+   Object styleBoxInst = styleBoxCls.getDeclaredConstructor().newInstance();
+   Object baseStyleInst = baseStyleCls.getDeclaredConstructor().newInstance();
+   MockChain throwingBlurChain = new MockChain(
+     updateBlurMethod, styleBoxInst, new Object[]{genUiTarget, plainCtx, baseStyleInst},
+     null, new RuntimeException("simulated SemBlur failure"));
+   styleBoxHandle.hooker.intercept(throwingBlurChain);
+   check(blurViews.contains(genUiTarget) && styleBoxInst.equals(InstanceTags.get(genUiTarget, "nb_genui_stylebox")),
+     "API 102: StyleBox.updateBlur absorbs native exception and still tracks blurView + styleBox");
+
+   // 4. Full Hot Reload lifecycle: cleanupForHotReload -> onHotReloaded -> unhook + recovery
+   Method ensureListeners = NowBarHook.class.getDeclaredMethod("ensureSystemUiListeners", android.content.Context.class);
+   ensureListeners.setAccessible(true);
+   ensureListeners.invoke(null, plainCtx);
+   android.os.Handler mainH = new android.os.Handler(android.os.Looper.getMainLooper());
+   while(mainH.pending() > 0) { mainH.one(); }
+   check(!plainCtx.receivers.isEmpty() && !plainCtx.getContentResolver().observers.isEmpty(),
+     "Hot Reload setup: receiver and ContentObservers registered on Context");
+
+   com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView reloadCard =
+     new com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView();
+   InstanceTags.set(reloadCard, "nb_dozing", Boolean.FALSE);
+   InstanceTags.set(reloadCard, "nb_custom_applied", Boolean.TRUE);
+   Class<?> cardUpdCls = Class.forName("io.github.tavataan.nowbarcolor.NowBarHook$CardUpdate");
+   Constructor<?> cardUpdCtor = cardUpdCls.getDeclaredConstructor(View.class); cardUpdCtor.setAccessible(true);
+   Object cardUpdInst = cardUpdCtor.newInstance(reloadCard);
+   InstanceTags.set(reloadCard, "nb_update", cardUpdInst);
+   Method reqUpd = cardUpdCls.getDeclaredMethod("request"); reqUpd.setAccessible(true); reqUpd.invoke(cardUpdInst);
+   Set<View> cardsSet = (Set<View>) hookField("ACTIVE_CARDS").get(null);
+   cardsSet.add(reloadCard);
+
+   final Object[] savedRef = new Object[1];
+   boolean hrAllowed = mod.onHotReloading(new XposedModuleInterface.HotReloadingParam(){
+    @Override public android.os.Bundle getExtras(){ return new android.os.Bundle(); }
+    @Override public void setSavedInstanceState(Object state){ savedRef[0] = state; }
+   });
+   check(hrAllowed && savedRef[0] instanceof Map, "Hot Reload: onHotReloading returns true and captures JDK-only saved state Map");
+   check(plainCtx.receivers.isEmpty() && plainCtx.getContentResolver().observers.isEmpty(),
+     "Hot Reload cleanup: unregistered BroadcastReceiver and ContentObservers cleanly");
+   check(reloadCard.getViewTreeObserver().listeners.isEmpty() && reloadCard.inspectAttachListeners().isEmpty(),
+     "Hot Reload cleanup: detached CardUpdate PreDraw and attach listeners cleanly");
+   check(genUiTarget.inspectAttachListeners().isEmpty(),
+     "Hot Reload cleanup: detached GenUI attach listeners cleanly");
+
+   // Simulate new ClassLoader initialization and invoke onHotReloaded with oldHookHandles
+   final List<XposedInterface.HookHandle> oldHandles = new ArrayList<>(handlesList);
+   l1Set.clear(); l2Set.clear(); pendingSet.clear(); handlesList.clear(); cardsSet.clear(); blurViews.clear();
+   InstanceTags.clearAll();
+   hookField("sHookMap").set(null, null);
+   hookField("sConfig").set(null, null);
+   hookField("sSysUiContext").set(null, null);
+   hookField("sLoadClassHooked").set(null, false);
+
+   mod.onHotReloaded(new XposedModuleInterface.HotReloadedParam(){
+    @Override public boolean isSystemServer(){ return false; }
+    @Override public String getProcessName(){ return "com.android.systemui"; }
+    @Override public android.os.Bundle getExtras(){ return new android.os.Bundle(); }
+    @Override public Object getSavedInstanceState(){ return savedRef[0]; }
+    @Override public List<XposedInterface.HookHandle> getOldHookHandles(){ return oldHandles; }
+   });
+   for(XposedInterface.HookHandle oh : oldHandles){
+    check(((MockHandle) oh).unhookCount == 1, "Hot Reload: old HookHandle unhooked exactly once");
+   }
+   while(mainH.pending() > 0) { mainH.one(); }
+   check(Boolean.TRUE.equals(hookField("sHotReloaded").get(null)), "Hot Reload: sHotReloaded flag set");
+   check(!handlesList.isEmpty() && l1Set.contains(HostTests.class.getClassLoader()) && l2Set.contains(HostTests.class.getClassLoader()),
+     "Hot Reload recovery: ClassLoaders re-hooked across Layer-1, GenUI, and Layer-2/3");
+   check(cardsSet.contains(reloadCard) && Boolean.TRUE.equals(InstanceTags.get(reloadCard, "nb_custom_applied")),
+     "Hot Reload recovery: active cards and nb_custom_applied state restored");
+   check(!plainCtx.receivers.isEmpty() && !plainCtx.getContentResolver().observers.isEmpty(),
+     "Hot Reload recovery: freshly re-registered SystemUI receivers and observers");
+  } finally {
+   l1Set.clear(); l2Set.clear(); pendingSet.clear(); handlesList.clear(); blurViews.clear(); mediaBackdropSet.clear();
+   InstanceTags.clearAll();
+   hookField("sLoadClassHooked").set(null, false);
+   hookField("sSemBlurHookInstalled").set(null, false);
+   hookField("sHotReloaded").set(null, false);
+   hookField("sReceiverRegistered").set(null, false);
+   hookField("sSysUiContext").set(null, null);
+  }
  }
 }'''
 }
@@ -1690,14 +2052,16 @@ def main():
     parser.add_argument('--source-root', type=Path, default=ROOT)
     args = parser.parse_args()
     jar = Path(args.android_jar).resolve()
+    compile_only_jars = sorted((args.source_root / 'libs' / 'compile_only').glob('*.jar'))
     runtime_jars = sorted((args.source_root / 'libs' / 'runtime').glob('*.jar'))
-    prod_cp = ':'.join([str(jar)] + [str(j) for j in runtime_jars])
+    lib_jars = [str(j) for j in runtime_jars] + [str(j) for j in compile_only_jars]
+    prod_cp = ':'.join([str(jar)] + lib_jars)
     javac = ['javac'] if shutil.which('javac') else ['java', 'com.sun.tools.javac.Main']
     with tempfile.TemporaryDirectory(prefix='nowbar-tests-') as temp:
         temp = Path(temp)
         production = temp / 'production'
         production.mkdir()
-        run(javac + ['-encoding','UTF-8','-source','8','-target','8','-cp',prod_cp,'-d',production] + sorted((args.source_root/'src').rglob('*.java')))
+        run(javac + ['-encoding','UTF-8','-source','17','-target','17','-cp',prod_cp,'-d',production] + sorted((args.source_root/'src').rglob('*.java')))
         for getter in (True, False):
             source = temp / ('with-getter' if getter else 'without-getter')
             output = source / 'classes'
@@ -1708,8 +2072,8 @@ def main():
                 path = source / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
-            cp = str(production) + ':' + str(jar)
-            run(javac + ['-encoding','UTF-8','-cp',cp,'-d',output]+sorted(source.rglob('*.java')))
+            cp = ':'.join([str(production)] + lib_jars + [str(jar)])
+            run(javac + ['-encoding','UTF-8','-source','17','-target','17','-cp',cp,'-d',output]+sorted(source.rglob('*.java')))
             run(['java','-cp',str(output)+':'+cp,'io.github.tavataan.nowbarcolor.HostTests',str(getter).lower()])
         # AOSP / incompatible ROM: optional Samsung blur API must fail harmlessly.
         view_file = source / 'android/view/View.java'
@@ -1728,7 +2092,7 @@ CapsuleStyle.gradient(v,1,2,20); Object gradient=v.getBackground();CapsuleStyle.
 if(v.getBackground()!=gradient)throw new AssertionError("blur fallback erased gradient");
 System.out.println("PASS missing Samsung blur API: 101 assertions");}}
 """)
-        run(javac + ['-cp',str(output)+':'+cp,'-d',output,view_file,smoke])
+        run(javac + ['-source','17','-target','17','-cp',str(output)+':'+cp,'-d',output,view_file,smoke])
         run(['java','-cp',str(output)+':'+cp,'io.github.tavataan.nowbarcolor.NoBlurTest'])
 
 
