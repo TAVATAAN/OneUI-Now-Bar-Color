@@ -597,44 +597,39 @@ public final class HookMap {
         return s != null ? s : "";
     }
 
-    @SuppressWarnings("deprecation")
     public static boolean saveFromApp(Context ctx, HookMap map) {
         if (ctx == null || map == null) return false;
         String json = map.toJson();
         if (json == null) return false;
 
-        boolean privateSaved = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-                .edit().putString(KEY_JSON, json).commit();
-        boolean worldSaved = false;
-        try {
-            SharedPreferences world = ctx.getSharedPreferences(PREF_NAME, Context.MODE_WORLD_READABLE);
-            worldSaved = world.edit().putString(KEY_JSON, json).commit();
-        } catch (SecurityException ignored) {}
-        return worldSaved || privateSaved;
+        boolean privateSaved = false;
+        if (NowBarApp.isUserUnlocked(ctx)) {
+            try {
+                privateSaved = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                        .edit().putString(KEY_JSON, json).commit();
+            } catch (Throwable ignored) {}
+        }
+        boolean remoteSaved = NowBarApp.syncRemoteString(PREF_NAME, KEY_JSON, json);
+        return remoteSaved || privateSaved;
     }
 
-    @SuppressWarnings("deprecation")
     public static HookMap loadFromApp(Context ctx) {
-        if (ctx == null) return null;
+        if (ctx == null || !NowBarApp.isUserUnlocked(ctx)) return null;
         try {
-            SharedPreferences world = ctx.getSharedPreferences(PREF_NAME, Context.MODE_WORLD_READABLE);
-            HookMap fromWorld = fromJson(world.getString(KEY_JSON, null));
-            if (fromWorld != null) return fromWorld;
-        } catch (SecurityException ignored) {}
-        SharedPreferences priv = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-        return fromJson(priv.getString(KEY_JSON, null));
+            SharedPreferences priv = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+            return fromJson(priv.getString(KEY_JSON, null));
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
-    public static HookMap loadFromXSharedPrefs(String modulePackage) {
+    public static HookMap loadFromRemotePrefs(SharedPreferences remotePrefs) {
+        if (remotePrefs == null) return null;
         try {
-            XSharedPreferences xprefs = new XSharedPreferences(modulePackage, PREF_NAME);
-            File f = xprefs.getFile();
-            if (f != null && f.canRead()) {
-                xprefs.reload();
-                return fromJson(xprefs.getString(KEY_JSON, null));
-            }
-        } catch (Throwable ignored) {}
-        return null;
+            return fromJson(remotePrefs.getString(KEY_JSON, null));
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     public static HookMap loadFromProvider(Context sysUiCtx) {
