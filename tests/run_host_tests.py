@@ -964,7 +964,7 @@ public class HostTests {
   isSettingMode.setAccessible(true);
   expandTestCard.l0 = true;
   expandTestCard.j0 = 1;
-  XposedHelpers.setAdditionalInstanceField(expandTestCard, "nb_expanded", Boolean.FALSE);
+  InstanceTags.set(expandTestCard, "nb_expanded", Boolean.FALSE);
   expandTestCard.getViewTreeObserver().draw();
   check(!Boolean.TRUE.equals(isSettingMode.invoke(null, expandTestCard)), "expanded cardState j0=1 is not misclassified as setting mode");
   check(o1Card.color == 0 && o1Card.getElevation() == 0f && expandTestCard.v1.getAlpha() == 0f && expandTestCard.w1.getAlpha() == 0f, "native l0=true and j0=1 keep o1 transparent and shader hidden");
@@ -1035,8 +1035,8 @@ public class HostTests {
   expandTestCard.j0 = 0;
   expandTestCard.M = false;
   expandTestCard.C = true;
-  XposedHelpers.setAdditionalInstanceField(expandTestCard, "nb_lockscreen_mode", Boolean.TRUE);
-  XposedHelpers.setAdditionalInstanceField(expandTestCard, "nb_dozing", Boolean.FALSE);
+  InstanceTags.set(expandTestCard, "nb_lockscreen_mode", Boolean.TRUE);
+  InstanceTags.set(expandTestCard, "nb_dozing", Boolean.FALSE);
   Method aodProg = NowBarHook.class.getDeclaredMethod("getCardAodProgress", View.class);
   aodProg.setAccessible(true);
   check(((Float) aodProg.invoke(null, expandTestCard)) == 0.0f, "tracked setLockscreenViewMode/setDozing values override stale M/C fields");
@@ -1215,14 +1215,14 @@ public class HostTests {
    aod80.hideBgOnAod = true;
    aod80.getCategory(ConfigManager.CAT_BRIEF).enabled = true;
    config.set(null, aod80);
-   XposedHelpers.setAdditionalInstanceField(ext80, "nb_dozing", Boolean.TRUE);
+   InstanceTags.set(ext80, "nb_dozing", Boolean.TRUE);
    ext80.z = true;
    ext80.r = false;
    ext80.t = 0.0f;
    check(((Float) aodProg.invoke(null, ext80)) == 0.0f, "OneUI 8.0 live baseDozingField r=false overrides stale nb_dozing=true after >5s wake");
    ext80.r = true;
-   XposedHelpers.setAdditionalInstanceField(ext80, "nb_dozing", Boolean.FALSE);
-   XposedHelpers.setAdditionalInstanceField(ext80, "nb_doze_zero_since", System.nanoTime() - 300_000_000L);
+   InstanceTags.set(ext80, "nb_dozing", Boolean.FALSE);
+   InstanceTags.set(ext80, "nb_doze_zero_since", System.nanoTime() - 300_000_000L);
    check(((Float) aodProg.invoke(null, ext80)) == 1.0f, "OneUI 8.0 live baseDozingField r=true enters AOD even when colorStateLiveData mutated r directly");
    ext80.r = false;
    check(((Float) aodProg.invoke(null, ext80)) == 0.0f, "OneUI 8.0 wakes immediately back to vis=1 when r becomes false");
@@ -1382,8 +1382,8 @@ public class HostTests {
    Drawable imgCardBorderOrig = new Drawable();
    ongoing85.F.setBackground(imgCardBorderOrig);
    ongoing85.w = 0.0f;
-   XposedHelpers.setAdditionalInstanceField(ongoing85, "nb_dozing", Boolean.FALSE);
-   XposedHelpers.setAdditionalInstanceField(ongoing85, "nb_lockscreen_mode", Boolean.TRUE);
+   InstanceTags.set(ongoing85, "nb_dozing", Boolean.FALSE);
+   InstanceTags.set(ongoing85, "nb_lockscreen_mode", Boolean.TRUE);
    applyCard.invoke(null, ongoing85);
    check(ongoing85.B.getBackground() instanceof CapsuleImageDrawable, "NowBarOngoingCardView applies CapsuleImageDrawable in MODE_IMAGE");
    check(ongoing85.F.getBackground() != null && ongoing85.F.getBackground() != imgCardBorderOrig, "MODE_IMAGE installs tinted specular border on border stroke view");
@@ -1391,7 +1391,7 @@ public class HostTests {
 
    imgHookCfg.imageScrimPercent = 60;
    ongoing85.w = 1.0f;
-   XposedHelpers.setAdditionalInstanceField(ongoing85, "nb_dozing", Boolean.TRUE);
+   InstanceTags.set(ongoing85, "nb_dozing", Boolean.TRUE);
    applyCard.invoke(null, ongoing85);
    Field cidVisField = CapsuleImageDrawable.class.getDeclaredField("visibility");
    cidVisField.setAccessible(true);
@@ -1404,7 +1404,7 @@ public class HostTests {
    check(!(ongoing85.B.getBackground() instanceof CapsuleImageDrawable) || ongoing85.B.getBackground().getAlpha() == 0, "hideBgOnAod=true removes visible image capsule on AOD");
 
    ongoing85.w = 0.0f;
-   XposedHelpers.setAdditionalInstanceField(ongoing85, "nb_dozing", Boolean.FALSE);
+   InstanceTags.set(ongoing85, "nb_dozing", Boolean.FALSE);
    imgHookCfg.hideBgOnAod = false;
    applyCard.invoke(null, ongoing85);
    check(ongoing85.F.getBackground() != null && ongoing85.F.getBackground() != imgCardBorderOrig, "waking from hideBgOnAod restores specular border");
@@ -1414,9 +1414,9 @@ public class HostTests {
 
    expandTestCard.l0 = false;
    expandTestCard.j0 = 0;
-   XposedHelpers.setAdditionalInstanceField(expandTestCard, "nb_dark_amount", 0.0f);
-   XposedHelpers.setAdditionalInstanceField(expandTestCard, "nb_dozing", Boolean.FALSE);
-   XposedHelpers.setAdditionalInstanceField(expandTestCard, "nb_lockscreen_mode", Boolean.TRUE);
+   InstanceTags.set(expandTestCard, "nb_dark_amount", 0.0f);
+   InstanceTags.set(expandTestCard, "nb_dozing", Boolean.FALSE);
+   InstanceTags.set(expandTestCard, "nb_lockscreen_mode", Boolean.TRUE);
    p1Card.setBackground(new Drawable());
    applyCard.invoke(null, expandTestCard);
    check(p1Card.getBackground() instanceof CapsuleImageDrawable && o1Card.color == 0, "NowBarMediaCardView applies CapsuleImageDrawable on p1 and keeps o1 transparent");
