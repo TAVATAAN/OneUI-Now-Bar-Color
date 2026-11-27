@@ -6,6 +6,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Resources;
@@ -19,32 +21,36 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
-import java.lang.ref.WeakReference;
-import java.util.Locale;
 import android.widget.ImageView;
 import android.widget.TextView;
 
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import io.github.libxposed.api.XposedInterface;
+import io.github.libxposed.api.XposedModule;
 
-public class NowBarHook implements IXposedHookLoadPackage {
+public class NowBarHook extends XposedModule {
     private static final String TAG = "NowBarColorHook";
     private static final Set<ClassLoader> LAYER1_CLASSLOADERS = Collections.synchronizedSet(new HashSet<ClassLoader>());
     private static final Set<ClassLoader> LAYER2_CLASSLOADERS = Collections.synchronizedSet(new HashSet<ClassLoader>());
@@ -54,12 +60,24 @@ public class NowBarHook implements IXposedHookLoadPackage {
     private static final Set<View> ACTIVE_GENUI_GUIDING_VIEWS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
     private static final Set<View> MEDIA_BACKDROP_SURFACES = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
     private static final Set<View> MEDIA_PILL_SURFACES = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
+    private static final List<XposedInterface.HookHandle> HOOK_HANDLES = new CopyOnWriteArrayList<>();
+
+    private static volatile NowBarHook sModuleInstance = null;
+    private static volatile String sProcessName = "";
+    private static volatile boolean sHotReloaded = false;
+    private static volatile boolean sLoadClassHooked = false;
 
     private static volatile ConfigManager.Config sConfig = null;
     private static volatile WallpaperColorHelper.PaletteResult sLivePalette = null;
     private static volatile boolean sReceiverRegistered = false;
     private static volatile Context sSysUiContext = null;
     private static volatile Handler sMainHandler = null;
+    private static volatile HandlerThread sIoThread = null;
+    private static volatile BroadcastReceiver sBroadcastReceiver = null;
+    private static volatile ContentObserver sConfigObserver = null;
+    private static volatile ContentObserver sReduceTransparencyObserver = null;
+    private static volatile WallpaperManager.OnColorsChangedListener sWallpaperColorsListener = null;
+
     private static volatile long sWakeUntilNs = 0L;
     private static volatile boolean sWakeWatchArmed = false;
     private static volatile long sLastLockDiagPushNs = 0L;
@@ -84,9 +102,92 @@ public class NowBarHook implements IXposedHookLoadPackage {
     private static volatile HookMap sHookMap = null;
     private static volatile NowBarCardAdapter sAdapter = NowBarAdapterFactory.fallbackForSdk();
 
+    public NowBarHook() {}
+
     private static NowBarCardAdapter activeAdapter() {
         NowBarCardAdapter adapter = sAdapter;
         return adapter != null ? adapter : NowBarAdapterFactory.fallbackForSdk();
+    }
+
+    private static void logInfo(String msg) {
+        logPriority(Log.INFO, msg);
+    }
+
+    private static void logWarn(String msg) {
+        logPriority(Log.WARN, msg);
+    }
+
+    private static void logPriority(int priority, String msg) {
+        NowBarHook mod = sModuleInstance;
+        if (mod != null) {
+            try {
+                mod.log(priority, TAG, msg);
+                return;
+            } catch (Throwable ignored) {}
+        }
+        if (priority >= Log.WARN) {
+            Log.w(TAG, msg);
+        } else {
+            Log.i(TAG, msg);
+        }
+    }
+
+    private static Object argAt(List<Object> args, int idx) {
+        return (args != null && idx >= 0 && idx < args.size()) ? args.get(idx) : null;
+    }
+
+    private static XposedInterface.HookHandle hookExecutable(
+            Executable executable, XposedInterface.Hooker hooker) {
+        NowBarHook mod = sModuleInstance;
+        if (mod == null || executable == null || hooker == null) return null;
+        try {
+            XposedInterface.HookHandle handle = mod.hook(executable).intercept(hooker);
+            if (handle != null) {
+                HOOK_HANDLES.add(handle);
+            }
+            return handle;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static int hookAllMethods(
+            Class<?> targetClass, String methodName, XposedInterface.Hooker hooker) {
+        if (targetClass == null || methodName == null || hooker == null) return 0;
+        int count = 0;
+        for (Method m : targetClass.getDeclaredMethods()) {
+            if (!m.getName().equals(methodName)) continue;
+            if (Modifier.isAbstract(m.getModifiers())) continue;
+            if (hookExecutable(m, hooker) != null) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static int hookAllConstructors(
+            Class<?> targetClass, XposedInterface.Hooker hooker) {
+        if (targetClass == null || hooker == null) return 0;
+        int count = 0;
+        for (Constructor<?> c : targetClass.getDeclaredConstructors()) {
+            if (hookExecutable(c, hooker) != null) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static SharedPreferences getModuleRemotePrefs(String group) {
+        NowBarHook mod = sModuleInstance;
+        if (mod == null || group == null) return null;
+        try {
+            if ((mod.getFrameworkProperties() & XposedInterface.PROP_CAP_REMOTE) == 0) {
+                return null;
+            }
+            return mod.getRemotePreferences(group);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     // Main-thread request state; slow provider/wallpaper work runs on one worker.
@@ -96,6 +197,20 @@ public class NowBarHook implements IXposedHookLoadPackage {
     private static boolean sRefreshPosted;
     private static boolean sLoadRunning;
     private static boolean sReloadAfterFlight;
+
+    private static synchronized Handler ensureIoHandler() {
+        Handler h = sIoHandler;
+        if (h == null) {
+            HandlerThread worker = new HandlerThread(
+                    "NowBarColor-IO", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            worker.start();
+            sIoThread = worker;
+            h = new Handler(worker.getLooper());
+            sIoHandler = h;
+        }
+        return h;
+    }
+
     private static final Runnable RELOAD = new Runnable() {
         @Override public void run() {
             final Context context = sSysUiContext;
@@ -108,20 +223,16 @@ public class NowBarHook implements IXposedHookLoadPackage {
             final int version = sConfigVersion;
             final boolean wallpaper = sWallpaperRequested || sLivePalette == null;
             sWallpaperRequested = false;
-            if (sIoHandler == null) {
-                HandlerThread worker = new HandlerThread("NowBarColor-IO", android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                worker.start();
-                sIoHandler = new Handler(worker.getLooper());
-            }
-            sIoHandler.post(new Runnable() {
+            ensureIoHandler().post(new Runnable() {
                 @Override public void run() {
                     ConfigManager.Config loadedConfig = null;
                     WallpaperColorHelper.PaletteResult loadedPalette = null;
                     try {
-                        loadedConfig = ConfigManager.loadFromSystemSettings(context);
+                        loadedConfig = ConfigManager.loadFromRemotePreferences(
+                                getModuleRemotePrefs(ConfigManager.PREFS_NAME), context);
                         if (wallpaper) loadedPalette = WallpaperColorHelper.extractLockWallpaperPalette(context, false);
                     } catch (Throwable t) {
-                        XposedBridge.log(TAG + ": background config load failed: " + t.getMessage());
+                        logWarn("background config load failed: " + t.getMessage());
                     }
                     final ConfigManager.Config config = loadedConfig;
                     final WallpaperColorHelper.PaletteResult palette = loadedPalette;
@@ -136,8 +247,10 @@ public class NowBarHook implements IXposedHookLoadPackage {
                             if (sReloadAfterFlight) {
                                 sReloadAfterFlight = false;
                                 Handler handler = getMainHandler();
-                                handler.removeCallbacks(RELOAD);
-                                handler.post(RELOAD);
+                                if (handler != null) {
+                                    handler.removeCallbacks(RELOAD);
+                                    handler.post(RELOAD);
+                                }
                             }
                         }
                     });
