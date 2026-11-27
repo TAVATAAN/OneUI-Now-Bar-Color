@@ -670,7 +670,7 @@ public class MainActivity extends Activity {
 
     private void showDiagnosticsDialog() {
         final String report = buildDiagnosticReport();
-        TextView body = new TextView(this);
+        final TextView body = new TextView(this);
         body.setText(report);
         body.setTextColor(0xFFE0E0E0);
         body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
@@ -681,15 +681,71 @@ public class MainActivity extends Activity {
         ScrollView sc = new ScrollView(this);
         sc.addView(body);
 
+        View dialogView = sc;
+        if (NowBarApp.canHotReload()) {
+            LinearLayout container = new LinearLayout(this);
+            container.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout bar = new LinearLayout(this);
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setGravity(Gravity.END);
+            bar.setPadding(dp(18), dp(10), dp(18), dp(4));
+
+            final TextView hotReloadBtn = new TextView(this);
+            hotReloadBtn.setText(I18n.get(this, "hot_reload_btn"));
+            hotReloadBtn.setTextColor(0xFF69F0AE);
+            hotReloadBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            hotReloadBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            hotReloadBtn.setPadding(dp(14), dp(7), dp(14), dp(7));
+            hotReloadBtn.setBackground(roundRect(0x2200E676, dp(16), 1, 0x5500E676));
+            hotReloadBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    hotReloadBtn.setEnabled(false);
+                    hotReloadBtn.setAlpha(0.55f);
+                    NowBarApp.hotReloadRunningTargets(new XposedService.HotReloadCallback() {
+                        @Override
+                        public void onHotReloadResult(final HookedTarget target, final HotReloadResult result) {
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    hotReloadBtn.setEnabled(true);
+                                    hotReloadBtn.setAlpha(1.0f);
+                                    boolean ok = result != null && result.status() == HotReloadResult.Status.SUCCEEDED;
+                                    String msg;
+                                    if (ok) {
+                                        msg = I18n.get(MainActivity.this, "hot_reload_ok");
+                                    } else {
+                                        String detail = result != null
+                                                ? result.status() + (result.message() != null ? " (" + result.message() + ")" : "")
+                                                : "null";
+                                        msg = I18n.get(MainActivity.this, "hot_reload_failed") + detail;
+                                    }
+                                    Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+                                    body.setText(buildDiagnosticReport());
+                                    updateStatusBadge();
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+            bar.addView(hotReloadBtn);
+            container.addView(bar);
+            container.addView(sc, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            dialogView = container;
+        }
+
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(I18n.get(this, "diag_dialog_title"))
-                .setView(sc)
+                .setView(dialogView)
                 .setPositiveButton(I18n.get(this, "copy_btn"), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                         if (cm != null) {
-                            cm.setPrimaryClip(ClipData.newPlainText("NowBarColor Diagnostics", report));
+                            cm.setPrimaryClip(ClipData.newPlainText("NowBarColor Diagnostics", body.getText()));
                             Toast.makeText(MainActivity.this, I18n.get(MainActivity.this, "diag_copied_toast"), Toast.LENGTH_SHORT).show();
                         }
                     }
@@ -709,7 +765,43 @@ public class MainActivity extends Activity {
         sb.append("=== NowBarColor Diagnostics ===\n");
         sb.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
         sb.append("Android: ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
-        sb.append("Module Active (LSPosed): ").append(isModuleActiveInLsposed()).append('\n');
+        sb.append("Module Active (API 102): ").append(isModuleActiveInLsposed()).append('\n');
+
+        XposedService service = NowBarApp.getService();
+        if (service != null) {
+            try {
+                sb.append("Framework: ").append(service.getFrameworkName())
+                        .append(' ').append(service.getFrameworkVersion())
+                        .append(" (code=").append(service.getFrameworkVersionCode())
+                        .append(", api=").append(service.getApiVersion())
+                        .append(", props=0x").append(Long.toHexString(service.getFrameworkProperties()))
+                        .append(")\n");
+                sb.append("RemotePrefs Supported: ").append(NowBarApp.isRemoteSupported(service)).append('\n');
+                sb.append("Scope: ").append(NowBarApp.getFrameworkScopeSafe()).append('\n');
+                if (!NowBarApp.hasRequiredScopes()) {
+                    sb.append("Warning: ").append(I18n.get(this, "scope_missing_warn")).append('\n');
+                }
+                List<HookedTarget> targets = service.getRunningTargets();
+                if (targets != null && !targets.isEmpty()) {
+                    sb.append("Running Targets:\n");
+                    for (HookedTarget target : targets) {
+                        if (target == null) continue;
+                        sb.append("  - ").append(target.getProcessName())
+                                .append(" (pid=").append(target.getPid())
+                                .append(", state=").append(target.getState())
+                                .append(", ver=").append(target.getLoadedVersionCode())
+                                .append(")\n");
+                    }
+                } else {
+                    sb.append("Running Targets: <none>\n");
+                }
+            } catch (Throwable t) {
+                sb.append("XposedService Error: ").append(t.getClass().getSimpleName()).append('\n');
+            }
+        } else {
+            sb.append("XposedService: <not bound>\n");
+        }
+
         sb.append(describePkg("AOD_Service", AodScanner.AOD_PKG));
         sb.append(describePkg("SystemUI", "com.android.systemui"));
         sb.append('\n');
@@ -741,6 +833,7 @@ public class MainActivity extends Activity {
     }
 
     private String readSysUiDiagnosticsDump() {
+        if (!NowBarApp.isUserUnlocked(this)) return "";
         try {
             return getSharedPreferences(HookMap.PREF_NAME, Context.MODE_PRIVATE)
                     .getString("sysui_diag_dump", "");
