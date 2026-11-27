@@ -1874,7 +1874,7 @@ public class HostTests {
    hookField("sHotReloaded").set(null, false);
    hookField("sReceiverRegistered").set(null, false);
 
-   // Subprocess :screenshot must be skipped
+   // Subprocesses (:screenshot and :provider) must be skipped
    mod.onModuleLoaded(new XposedModuleInterface.ModuleLoadedParam(){
     @Override public boolean isSystemServer(){ return false; }
     @Override public String getProcessName(){ return "com.android.systemui:screenshot"; }
@@ -1888,6 +1888,20 @@ public class HostTests {
     @Override public android.app.AppComponentFactory getAppComponentFactory(){ return null; }
    });
    check(mockFw.handles.isEmpty(), "API 102: com.android.systemui:screenshot subprocess does not install ClassLoader hook");
+
+   mod.onModuleLoaded(new XposedModuleInterface.ModuleLoadedParam(){
+    @Override public boolean isSystemServer(){ return false; }
+    @Override public String getProcessName(){ return "com.samsung.android.app.aodservice:provider"; }
+   });
+   mod.onPackageReady(new XposedModuleInterface.PackageReadyParam(){
+    @Override public String getPackageName(){ return "com.samsung.android.app.aodservice"; }
+    @Override public android.content.pm.ApplicationInfo getApplicationInfo(){ return null; }
+    @Override public boolean isFirstPackage(){ return true; }
+    @Override public ClassLoader getDefaultClassLoader(){ return HostTests.class.getClassLoader(); }
+    @Override public ClassLoader getClassLoader(){ return HostTests.class.getClassLoader(); }
+    @Override public android.app.AppComponentFactory getAppComponentFactory(){ return null; }
+   });
+   check(mockFw.handles.isEmpty(), "API 102: com.samsung.android.app.aodservice:provider subprocess does not install hooks");
 
    // Main com.android.systemui installs ClassLoader.loadClass hook
    mod.onModuleLoaded(new XposedModuleInterface.ModuleLoadedParam(){
