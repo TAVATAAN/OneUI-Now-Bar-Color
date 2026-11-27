@@ -151,6 +151,11 @@ public class I18n {
             case "diag_copied_toast": return "Diagnostics copied to clipboard";
             case "diag_dialog_title": return "Compatibility & Diagnostics";
             case "rescan_btn": return "Rescan";
+            case "hot_reload_btn": return "Hot Reload";
+            case "hot_reload_ok": return "Hot reload applied cleanly without restarting SystemUI.";
+            case "hot_reload_failed": return "Hot reload failed: ";
+            case "hot_reload_none": return "No active hooked target processes found.";
+            case "scope_missing_warn": return "Module active, but required scopes are missing (SystemUI / AOD).";
             case "copy_btn": return "Copy";
             case "sec_catalog_title": return "Now Bar Capsules Catalog (Toggle & Individual Color)";
             case "sec_catalog_desc": return "Enable or disable each capsule type. If disabled, it will keep Samsung's original background. Tap any capsule's color button to assign an exclusive color different from the global one.";
