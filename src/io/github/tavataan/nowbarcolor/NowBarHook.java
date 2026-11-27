@@ -646,7 +646,10 @@ public class NowBarHook extends XposedModule {
         }
 
         String proc = sProcessName;
-        if (proc == null || !proc.contains(":")) {
+        if (proc != null && proc.contains(":")) {
+            return;
+        }
+        if (!"com.samsung.android.app.aodservice".equals(proc)) {
             installClassLoaderHook();
         }
         for (ClassLoader cl : recoveredCls) {
