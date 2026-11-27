@@ -695,10 +695,12 @@ public class HostTests {
   Constructor<?> constructor=scheduler.getDeclaredConstructor(View.class);constructor.setAccessible(true);
   Method request=scheduler.getDeclaredMethod("request");request.setAccessible(true);
   View card=new View(); Object update=constructor.newInstance(card);
+  Field dirtyField=scheduler.getDeclaredField("dirty"); dirtyField.setAccessible(true);
+  InstanceTags.set(card, "nb_custom_applied", Boolean.TRUE);
   for(int i=0;i<100;i++)request.invoke(update);
-  check(card.getViewTreeObserver().listeners.size()==1 && card.invalidations==1,"100 requests coalesced");
-  int reads=XposedHelpers.restorationReads; card.getViewTreeObserver().draw();
-  check(XposedHelpers.restorationReads==reads+1,"one production apply for batch");
+  check(card.getViewTreeObserver().listeners.size()==1 && card.invalidations==1 && card.getViewTreeObserver().adds==1,"100 requests coalesced");
+  card.getViewTreeObserver().draw();
+  check(Boolean.FALSE.equals(InstanceTags.get(card, "nb_custom_applied")) && !dirtyField.getBoolean(update),"one production apply for batch");
   check(card.getViewTreeObserver().listeners.isEmpty(),"no idle polling");
   request.invoke(update); ViewTreeObserver old=card.getViewTreeObserver(); card.detach();
   check(old.listeners.isEmpty(),"detach removes pending listener");
