@@ -491,16 +491,20 @@ final class CapsuleImagePanelHelper {
         // 2. Scrim Style Row (Uniform vs Reading Gradient)
         LinearLayout modeRow = new LinearLayout(ctx);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setBaselineAligned(false);
         LinearLayout.LayoutParams mrLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mrLp.bottomMargin = Math.round(10f * d);
+        int modePadH = Math.round(8f * d);
+        int modePadV = Math.round(6f * d);
 
         ctrl.btnScrimUniform = new Button(ctx);
         ctrl.btnScrimUniform.setAllCaps(false);
         ctrl.btnScrimUniform.setText(I18n.get(ctx, "img_scrim_uniform"));
         ctrl.btnScrimUniform.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         ctrl.btnScrimUniform.setMinimumHeight(Math.round(38f * d));
-        ctrl.btnScrimUniform.setSingleLine(true);
+        ctrl.btnScrimUniform.setPadding(modePadH, modePadV, modePadH, modePadV);
+        ctrl.btnScrimUniform.setMaxLines(2);
         ctrl.btnScrimUniform.setEllipsize(TextUtils.TruncateAt.END);
         ctrl.btnScrimUniform.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -516,7 +520,8 @@ final class CapsuleImagePanelHelper {
         ctrl.btnScrimGradient.setText(I18n.get(ctx, "img_scrim_gradient"));
         ctrl.btnScrimGradient.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         ctrl.btnScrimGradient.setMinimumHeight(Math.round(38f * d));
-        ctrl.btnScrimGradient.setSingleLine(true);
+        ctrl.btnScrimGradient.setPadding(modePadH, modePadV, modePadH, modePadV);
+        ctrl.btnScrimGradient.setMaxLines(2);
         ctrl.btnScrimGradient.setEllipsize(TextUtils.TruncateAt.END);
         ctrl.btnScrimGradient.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -527,10 +532,10 @@ final class CapsuleImagePanelHelper {
             }
         });
 
-        modeRow.addView(ctrl.btnScrimUniform, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        modeRow.addView(ctrl.btnScrimUniform, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         View gap = new View(ctx);
-        modeRow.addView(gap, new LinearLayout.LayoutParams(Math.round(8f * d), 1));
-        modeRow.addView(ctrl.btnScrimGradient, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        modeRow.addView(gap, new LinearLayout.LayoutParams(Math.round(8f * d), ViewGroup.LayoutParams.MATCH_PARENT));
+        modeRow.addView(ctrl.btnScrimGradient, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         box.addView(modeRow, mrLp);
 
         // 3. Conditional Photo Blur slider (when Glass style is selected)
