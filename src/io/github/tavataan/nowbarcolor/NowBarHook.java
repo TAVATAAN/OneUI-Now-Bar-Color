@@ -2247,7 +2247,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                 }
             }
         } catch (Throwable t) {
-            XposedBridge.log(TAG + ": applyOrRestoreGenUiBlurView error: " + t.getMessage());
+            logWarn("applyOrRestoreGenUiBlurView error: " + t.getMessage());
         }
     }
 
@@ -2256,8 +2256,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
         if (Boolean.TRUE.equals(InstanceTags.get(view, "nb_genui_attach_listener"))) {
             return;
         }
-        InstanceTags.set(view, "nb_genui_attach_listener", Boolean.TRUE);
-        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(View v) {
                 if (isBlurNode) {
@@ -2274,7 +2273,29 @@ public class NowBarHook implements IXposedHookLoadPackage {
             @Override
             public void onViewDetachedFromWindow(View v) {
             }
-        });
+        };
+        InstanceTags.set(view, "nb_genui_attach_listener", Boolean.TRUE);
+        InstanceTags.set(view, "nb_genui_attach_obj", listener);
+        view.addOnAttachStateChangeListener(listener);
+    }
+
+    private static void cleanupGenUiAttachListeners(Set<View> views) {
+        if (views == null) return;
+        List<View> snapshot;
+        synchronized (views) {
+            snapshot = new ArrayList<>(views);
+        }
+        for (View v : snapshot) {
+            if (v == null) continue;
+            Object obj = InstanceTags.get(v, "nb_genui_attach_obj");
+            if (obj instanceof View.OnAttachStateChangeListener) {
+                try {
+                    v.removeOnAttachStateChangeListener((View.OnAttachStateChangeListener) obj);
+                } catch (Throwable ignored) {}
+            }
+            InstanceTags.set(v, "nb_genui_attach_obj", null);
+            InstanceTags.set(v, "nb_genui_attach_listener", null);
+        }
     }
 
     private static boolean hasActiveAttachedView(Set<View> trackedViews, View rootCard) {
