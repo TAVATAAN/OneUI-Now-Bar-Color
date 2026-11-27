@@ -1271,15 +1271,18 @@ public class NowBarHook extends XposedModule {
             sAdapter = adapter;
             hookAodStateSetters(cardClasses);
 
-            final XC_MethodHook wakeCardUpdateHook = new XC_MethodHook() {
+            final XposedInterface.Hooker wakeCardUpdateHook = new XposedInterface.Hooker() {
                 @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    if (param.thisObject instanceof View) {
-                        View card = (View) param.thisObject;
+                public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    Object res = chain.proceed();
+                    Object self = chain.getThisObject();
+                    if (self instanceof View) {
+                        View card = (View) self;
                         armWakeTransitionWatch(1200L);
                         syncOrKeepMediaOnTransition(card);
                         requestCardUpdate(card);
                     }
+                    return res;
                 }
             };
 
@@ -1290,111 +1293,107 @@ public class NowBarHook extends XposedModule {
             if (baseCardClass != null) {
                 int coreHookCount = 0;
                 if (map.baseBindMethod != null) {
-                    try {
-                        XposedBridge.hookAllMethods(baseCardClass, map.baseBindMethod, new XC_MethodHook() {
-                            @Override
-                            protected void afterHookedMethod(MethodHookParam param) {
-                                if (param.thisObject instanceof View) {
-                                    View card = (View) param.thisObject;
-                                    if (param.args != null && param.args.length > 0 && param.args[0] != null) {
-                                        InstanceTags.set(card, "nb_cached_item", param.args[0]);
-                                    }
-                                    syncOrKeepMediaOnTransition(card);
-                                    requestCardUpdate(card);
+                    if (hookAllMethods(baseCardClass, map.baseBindMethod, new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object res = chain.proceed();
+                            Object self = chain.getThisObject();
+                            if (self instanceof View) {
+                                View card = (View) self;
+                                Object arg0 = argAt(chain.getArgs(), 0);
+                                if (arg0 != null) {
+                                    InstanceTags.set(card, "nb_cached_item", arg0);
                                 }
+                                syncOrKeepMediaOnTransition(card);
+                                requestCardUpdate(card);
                             }
-                        });
+                            return res;
+                        }
+                    }) > 0) {
                         coreHookCount++;
-                    } catch (Throwable t) {
-                        XposedBridge.log(TAG + ": Failed to hook baseBindMethod: " + t);
                     }
                 }
 
                 if (map.baseBlurMethod != null) {
-                    try {
-                        XposedBridge.hookAllMethods(baseCardClass, map.baseBlurMethod, new XC_MethodHook() {
-                            @Override
-                            protected void beforeHookedMethod(MethodHookParam param) {
-                                if (param.thisObject instanceof View) {
-                                    View card = (View) param.thisObject;
-                                    if (param.args != null && param.args.length > 0 && param.args[0] != null) {
-                                        InstanceTags.set(card, "nb_cached_item", param.args[0]);
-                                    }
-                                    ConfigManager.Config cfg = sConfig;
-                                    String catId = resolveCategoryForCard(card);
-                                    ConfigManager.CategoryConfig catCfg = cfg != null ? cfg.getCategory(catId) : null;
-                                    boolean enabledForCard = (cfg != null && cfg.masterEnabled && catCfg != null && catCfg.enabled);
-                                    View targetView = (param.args != null && param.args.length > 1 && param.args[1] instanceof View)
-                                            ? (View) param.args[1] : null;
-                                    if (enabledForCard && isCollapsedLockscreenCapsule(card)) {
-                                        boolean useBlur = (cfg.styleMode == ConfigManager.STYLE_BLUR);
-                                        if (!useBlur && targetView != null) {
-                                            clearBlurInfo(targetView);
-                                        }
-                                        View container = adapter.resolveCardContainer(card);
-                                        if (targetView != null && targetView == container
-                                                && adapter.supportsBaseClearContainerBg()
-                                                && map.baseClearContainerBgMethod != null) {
-                                            callMethodNoArgs(card, map.baseClearContainerBgMethod);
-                                        }
-                                        // CapsuleStyle owns the blur curve, radius, and tint.
-                                        param.setResult(null);
-                                        return;
-                                    }
-                                    if (enabledForCard && card.getClass().getName().endsWith("NowBarMediaCardView")
-                                            && !isCardInSettingMode(card) && targetView != null
-                                            && (targetView == adapter.resolveMediaBackdropSurface(card)
-                                                    || targetView == adapter.resolveMediaPillSurface(card)
-                                                    || targetView == adapter.resolveMediaSettingBgSurface(card))) {
+                    if (hookAllMethods(baseCardClass, map.baseBlurMethod, new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object self = chain.getThisObject();
+                            List<Object> args = chain.getArgs();
+                            Object arg0 = argAt(args, 0);
+                            Object arg1 = argAt(args, 1);
+                            boolean skipOriginal = false;
+                            if (self instanceof View) {
+                                View card = (View) self;
+                                if (arg0 != null) {
+                                    InstanceTags.set(card, "nb_cached_item", arg0);
+                                }
+                                ConfigManager.Config cfg = sConfig;
+                                String catId = resolveCategoryForCard(card);
+                                ConfigManager.CategoryConfig catCfg = cfg != null ? cfg.getCategory(catId) : null;
+                                boolean enabledForCard = (cfg != null && cfg.masterEnabled && catCfg != null && catCfg.enabled);
+                                View targetView = (arg1 instanceof View) ? (View) arg1 : null;
+                                if (enabledForCard && isCollapsedLockscreenCapsule(card)) {
+                                    boolean useBlur = (cfg.styleMode == ConfigManager.STYLE_BLUR);
+                                    if (!useBlur && targetView != null) {
                                         clearBlurInfo(targetView);
-                                        param.setResult(null);
                                     }
+                                    View container = adapter.resolveCardContainer(card);
+                                    if (targetView != null && targetView == container
+                                            && adapter.supportsBaseClearContainerBg()
+                                            && map.baseClearContainerBgMethod != null) {
+                                        callMethodNoArgs(card, map.baseClearContainerBgMethod);
+                                    }
+                                    // CapsuleStyle owns the blur curve, radius, and tint.
+                                    skipOriginal = true;
+                                } else if (enabledForCard && card.getClass().getName().endsWith("NowBarMediaCardView")
+                                        && !isCardInSettingMode(card) && targetView != null
+                                        && (targetView == adapter.resolveMediaBackdropSurface(card)
+                                                || targetView == adapter.resolveMediaPillSurface(card)
+                                                || targetView == adapter.resolveMediaSettingBgSurface(card))) {
+                                    clearBlurInfo(targetView);
+                                    skipOriginal = true;
                                 }
                             }
-
-                            @Override
-                            protected void afterHookedMethod(MethodHookParam param) {
-                                if (param.thisObject instanceof View) {
-                                    View card = (View) param.thisObject;
-                                    if (param.args != null && param.args.length > 0 && param.args[0] != null) {
-                                        InstanceTags.set(card, "nb_cached_item", param.args[0]);
-                                    }
-                                    armWakeTransitionWatch(900L);
-                                    syncOrKeepMediaOnTransition(card);
-                                    requestCardUpdate(card);
+                            Object res = skipOriginal ? null : chain.proceed();
+                            if (self instanceof View) {
+                                View card = (View) self;
+                                if (arg0 != null) {
+                                    InstanceTags.set(card, "nb_cached_item", arg0);
                                 }
+                                armWakeTransitionWatch(900L);
+                                syncOrKeepMediaOnTransition(card);
+                                requestCardUpdate(card);
                             }
-                        });
+                            return res;
+                        }
+                    }) > 0) {
                         coreHookCount++;
-                    } catch (Throwable t) {
-                        XposedBridge.log(TAG + ": Failed to hook baseBlurMethod: " + t);
                     }
                 }
 
                 if (map.baseColorMethod != null) {
-                    try {
-                        XposedBridge.hookAllMethods(baseCardClass, map.baseColorMethod, new XC_MethodHook() {
-                            @Override
-                            protected void beforeHookedMethod(MethodHookParam param) {
-                                if (param.thisObject instanceof View) {
-                                    View card = (View) param.thisObject;
-                                    ConfigManager.Config cfg = sConfig;
-                                    String catId = resolveCategoryForCard(card);
-                                    ConfigManager.CategoryConfig catCfg = cfg != null ? cfg.getCategory(catId) : null;
-                                    if (cfg != null && cfg.masterEnabled && catCfg != null && catCfg.enabled) {
-                                        if (isCollapsedLockscreenCapsule(card)) {
-                                            param.setResult(Color.TRANSPARENT);
-                                        } else if (card.getClass().getName().endsWith("NowBarMediaCardView")
-                                                && !isCardInSettingMode(card)) {
-                                            param.setResult(Color.TRANSPARENT);
-                                        }
+                    if (hookAllMethods(baseCardClass, map.baseColorMethod, new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object self = chain.getThisObject();
+                            if (self instanceof View) {
+                                View card = (View) self;
+                                ConfigManager.Config cfg = sConfig;
+                                String catId = resolveCategoryForCard(card);
+                                ConfigManager.CategoryConfig catCfg = cfg != null ? cfg.getCategory(catId) : null;
+                                if (cfg != null && cfg.masterEnabled && catCfg != null && catCfg.enabled) {
+                                    if (isCollapsedLockscreenCapsule(card)
+                                            || (card.getClass().getName().endsWith("NowBarMediaCardView")
+                                                    && !isCardInSettingMode(card))) {
+                                        return Color.TRANSPARENT;
                                     }
                                 }
                             }
-                        });
+                            return chain.proceed();
+                        }
+                    }) > 0) {
                         coreHookCount++;
-                    } catch (Throwable t) {
-                        XposedBridge.log(TAG + ": Failed to hook baseColorMethod: " + t);
                     }
                 }
                 coreOk = (coreHookCount > 0);
@@ -1411,87 +1410,90 @@ public class NowBarHook extends XposedModule {
                     wakeCount++;
                 }
                 if (map.baseExpandMethod != null) {
-                    XC_MethodHook baseExpandHook = new XC_MethodHook() {
+                    XposedInterface.Hooker baseExpandHook = new XposedInterface.Hooker() {
                         @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            if (param.thisObject instanceof View) {
-                                View card = (View) param.thisObject;
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object self = chain.getThisObject();
+                            Object arg0 = argAt(chain.getArgs(), 0);
+                            if (self instanceof View) {
+                                View card = (View) self;
                                 Boolean nativeExp = readNativeExpandedState(card);
                                 Boolean next = nativeExp != null ? nativeExp
-                                        : ((param.args != null && param.args.length >= 1 && param.args[0] instanceof Boolean)
-                                                ? (Boolean) param.args[0] : null);
+                                        : ((arg0 instanceof Boolean) ? (Boolean) arg0 : null);
                                 handleExpandTransition(card, next, true);
                             }
-                        }
-
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            if (param.thisObject instanceof View) {
-                                View card = (View) param.thisObject;
+                            Object res = chain.proceed();
+                            if (self instanceof View) {
+                                View card = (View) self;
                                 Boolean nativeExp = readNativeExpandedState(card);
                                 Boolean next = nativeExp != null ? nativeExp
-                                        : ((param.args != null && param.args.length >= 1 && param.args[0] instanceof Boolean)
-                                                ? (Boolean) param.args[0] : null);
+                                        : ((arg0 instanceof Boolean) ? (Boolean) arg0 : null);
                                 handleExpandTransition(card, next, false);
                             }
+                            return res;
                         }
                     };
                     hookAcrossCardHierarchy(cardClasses, map.baseExpandMethod, baseExpandHook);
                     wakeCount++;
                 }
                 if (map.baseSetExpandStateMethod != null) {
-                    XC_MethodHook setExpandStateHook = new XC_MethodHook() {
+                    XposedInterface.Hooker setExpandStateHook = new XposedInterface.Hooker() {
                         @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            if (param.thisObject instanceof View) {
-                                View card = (View) param.thisObject;
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object res = chain.proceed();
+                            Object self = chain.getThisObject();
+                            if (self instanceof View) {
+                                View card = (View) self;
                                 Boolean nativeExp = readNativeExpandedState(card);
                                 handleExpandTransition(card, nativeExp, false);
                             }
+                            return res;
                         }
                     };
                     hookAcrossCardHierarchy(cardClasses, map.baseSetExpandStateMethod, setExpandStateHook);
                     wakeCount++;
                 }
                 if (map.baseStateMethod != null) {
-                    XC_MethodHook baseStateHook = new XC_MethodHook() {
+                    XposedInterface.Hooker baseStateHook = new XposedInterface.Hooker() {
                         @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            if (param.thisObject instanceof View && param.args != null
-                                    && param.args.length >= 1 && param.args[0] instanceof Integer) {
-                                InstanceTags.set(param.thisObject, "nb_card_state", (Integer) param.args[0]);
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object self = chain.getThisObject();
+                            Object arg0 = argAt(chain.getArgs(), 0);
+                            if (self instanceof View && arg0 instanceof Integer) {
+                                InstanceTags.set(self, "nb_card_state", (Integer) arg0);
                             }
-                        }
-
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            if (param.thisObject instanceof View) {
-                                View card = (View) param.thisObject;
-                                if (param.args != null && param.args.length >= 1 && param.args[0] instanceof Integer) {
-                                    InstanceTags.set(card, "nb_card_state", (Integer) param.args[0]);
+                            Object res = chain.proceed();
+                            if (self instanceof View) {
+                                View card = (View) self;
+                                if (arg0 instanceof Integer) {
+                                    InstanceTags.set(card, "nb_card_state", (Integer) arg0);
                                 }
                                 armWakeTransitionWatch(1200L);
                                 syncOrKeepMediaOnTransition(card);
                                 requestCardUpdate(card);
                             }
+                            return res;
                         }
                     };
                     hookAcrossCardHierarchy(cardClasses, map.baseStateMethod, baseStateHook);
                     wakeCount++;
                 }
                 if (adapter.supportsBaseAodDrawable() && map.baseAodDrawableMethod != null) {
-                    XC_MethodHook aodDrawableHook = new XC_MethodHook() {
+                    XposedInterface.Hooker aodDrawableHook = new XposedInterface.Hooker() {
                         @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            if (param.thisObject instanceof View) {
-                                View card = (View) param.thisObject;
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object res = chain.proceed();
+                            Object self = chain.getThisObject();
+                            if (self instanceof View) {
+                                View card = (View) self;
                                 if (Boolean.TRUE.equals(InstanceTags.get(card, "nb_restoring"))) {
-                                    return;
+                                    return res;
                                 }
                                 armWakeTransitionWatch(1200L);
                                 syncOrKeepMediaOnTransition(card);
                                 requestCardUpdate(card);
                             }
+                            return res;
                         }
                     };
                     hookAcrossCardHierarchy(cardClasses, map.baseAodDrawableMethod, aodDrawableHook);
@@ -1502,26 +1504,27 @@ public class NowBarHook extends XposedModule {
             sLayer2CoreHooked = coreOk;
 
             if (map.stackViewClass != null && map.stackRefreshMethod != null) {
-                try {
-                    Class<?> stackCls = XposedHelpers.findClassIfExists(map.stackViewClass, cl);
-                    if (stackCls != null) {
-                        XposedBridge.hookAllMethods(stackCls, map.stackRefreshMethod, new XC_MethodHook() {
-                            @Override
-                            protected void afterHookedMethod(MethodHookParam param) {
-                                if (param.thisObject instanceof ViewGroup) {
-                                    ViewGroup stack = (ViewGroup) param.thisObject;
-                                    ensureSystemUiListeners(stack.getContext());
-                                    armWakeTransitionWatch(1200L);
-                                    for (int i = 0; i < stack.getChildCount(); i++) {
-                                        View child = stack.getChildAt(i);
-                                        syncOrKeepMediaOnTransition(child);
-                                        requestCardUpdate(child);
-                                    }
+                Class<?> stackCls = ReflectionCache.findClass(map.stackViewClass, cl);
+                if (stackCls != null) {
+                    hookAllMethods(stackCls, map.stackRefreshMethod, new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object res = chain.proceed();
+                            Object self = chain.getThisObject();
+                            if (self instanceof ViewGroup) {
+                                ViewGroup stack = (ViewGroup) self;
+                                ensureSystemUiListeners(stack.getContext());
+                                armWakeTransitionWatch(1200L);
+                                for (int i = 0; i < stack.getChildCount(); i++) {
+                                    View child = stack.getChildAt(i);
+                                    syncOrKeepMediaOnTransition(child);
+                                    requestCardUpdate(child);
                                 }
                             }
-                        });
-                    }
-                } catch (Throwable ignored) {}
+                            return res;
+                        }
+                    });
+                }
             }
 
             // =========================================================================
@@ -1530,206 +1533,209 @@ public class NowBarHook extends XposedModule {
             int enhCount = 0;
             if (mediaCardClass != null) {
                 if (adapter.supportsMediaForegroundLighting() && map.mediaForegroundMethod != null) {
-                    try {
-                        XposedBridge.hookAllMethods(mediaCardClass, map.mediaForegroundMethod, new XC_MethodHook() {
-                            @Override
-                            protected void beforeHookedMethod(MethodHookParam param) {
-                                if (shouldCustomizeCatMedia()) {
-                                    if (param.thisObject instanceof View && isCollapsedLockscreenCapsule((View) param.thisObject)) {
-                                        param.setResult(null);
-                                        return;
-                                    }
-                                    if (param.args != null && param.args.length >= 4) {
-                                        param.args[3] = Integer.MAX_VALUE;
-                                    }
+                    if (hookAllMethods(mediaCardClass, map.mediaForegroundMethod, new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            if (shouldCustomizeCatMedia()) {
+                                Object self = chain.getThisObject();
+                                if (self instanceof View && isCollapsedLockscreenCapsule((View) self)) {
+                                    return null;
+                                }
+                                List<Object> args = chain.getArgs();
+                                if (args != null && args.size() >= 4) {
+                                    Object[] newArgs = args.toArray();
+                                    newArgs[3] = Integer.MAX_VALUE;
+                                    return chain.proceed(newArgs);
                                 }
                             }
-                        });
+                            return chain.proceed();
+                        }
+                    }) > 0) {
                         enhCount++;
-                    } catch (Throwable ignored) {}
+                    }
                 }
-                try {
-                    XposedBridge.hookAllMethods(mediaCardClass, "getBgColorForBlackAod", new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            if (param.thisObject instanceof View) {
-                                View card = (View) param.thisObject;
-                                ConfigManager.Config cfg = sConfig;
-                                if (cfg != null && cfg.masterEnabled && cfg.hideBgOnAod
-                                        && shouldCustomizeCatMedia()
-                                        && isCollapsedLockscreenCapsule(card)
-                                        && getCardAodVisibility(card) <= 0.005f) {
-                                    param.setResult(Color.TRANSPARENT);
-                                }
+                hookAllMethods(mediaCardClass, "getBgColorForBlackAod", new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object self = chain.getThisObject();
+                        if (self instanceof View) {
+                            View card = (View) self;
+                            ConfigManager.Config cfg = sConfig;
+                            if (cfg != null && cfg.masterEnabled && cfg.hideBgOnAod
+                                    && shouldCustomizeCatMedia()
+                                    && isCollapsedLockscreenCapsule(card)
+                                    && getCardAodVisibility(card) <= 0.005f) {
+                                return Color.TRANSPARENT;
                             }
                         }
-                    });
-                } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    }
+                });
                 if (map.mediaBlackAodMethod != null) {
-                    try {
-                        XposedBridge.hookAllMethods(mediaCardClass, map.mediaBlackAodMethod, new XC_MethodHook() {
-                            @Override
-                            protected void beforeHookedMethod(MethodHookParam param) {
-                                if (param.thisObject instanceof View) {
-                                    keepExpandedMediaBackdropIfNeeded((View) param.thisObject);
-                                }
-                            }
-
-                            @Override
-                            protected void afterHookedMethod(MethodHookParam param) {
-                                if (param.thisObject instanceof View) {
-                                    View card = (View) param.thisObject;
-                                    if (Boolean.TRUE.equals(InstanceTags.get(card, "nb_restoring"))) {
-                                        return;
-                                    }
-                                    armWakeTransitionWatch(800L);
-                                    syncOrKeepMediaOnTransition(card);
-                                    requestCardUpdate(card);
-                                }
-                            }
-                        });
-                        enhCount++;
-                    } catch (Throwable ignored) {}
-                }
-                try {
-                    XposedBridge.hookAllMethods(mediaCardClass, "setBgColor", new XC_MethodHook() {
+                    if (hookAllMethods(mediaCardClass, map.mediaBlackAodMethod, new XposedInterface.Hooker() {
                         @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            if (param.thisObject instanceof View) {
-                                View card = (View) param.thisObject;
-                                if (shouldCustomizeCatMedia() && !isCardInSettingMode(card)) {
-                                    syncMediaSurfaceProtection(card);
-                                    ConfigManager.Config cfg = sConfig;
-                                    boolean useBlur = (cfg != null && cfg.styleMode == ConfigManager.STYLE_BLUR);
-                                    boolean collapsed = isCollapsedLockscreenCapsule(card);
-                                    boolean aodHidden = collapsed && getCardAodVisibility(card) <= 0.005f;
-                                    NowBarCardAdapter adapter = activeAdapter();
-                                    View o1 = adapter.resolveMediaBackdropSurface(card);
-                                    View t1 = adapter.resolveMediaSettingBgSurface(card);
-                                    View p1 = adapter.resolveMediaPillSurface(card);
-                                    clearBackdropSurface(o1, aodHidden);
-                                    clearBackdropSurface(t1, false);
-                                    if (p1 != null) {
-                                        if (!collapsed || !useBlur) {
-                                            clearBlurInfo(p1);
-                                        }
-                                        if (!collapsed) {
-                                            setCardBackgroundColor(p1, Color.TRANSPARENT);
-                                        }
-                                    }
-                                    param.setResult(null);
-                                }
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object self = chain.getThisObject();
+                            if (self instanceof View) {
+                                keepExpandedMediaBackdropIfNeeded((View) self);
                             }
-                        }
-
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            if (param.thisObject instanceof View) {
-                                View card = (View) param.thisObject;
-                                ACTIVE_CARDS.add(card);
-                                ensureSystemUiListeners(card.getContext());
-                                syncMediaSurfaceProtection(card);
+                            Object res = chain.proceed();
+                            if (self instanceof View) {
+                                View card = (View) self;
                                 if (Boolean.TRUE.equals(InstanceTags.get(card, "nb_restoring"))) {
-                                    return;
+                                    return res;
                                 }
+                                armWakeTransitionWatch(800L);
                                 syncOrKeepMediaOnTransition(card);
                                 requestCardUpdate(card);
                             }
+                            return res;
                         }
-                    });
-                    enhCount++;
-                } catch (Throwable ignored) {}
-                try {
-                    XposedBridge.hookAllMethods(mediaCardClass, "setSettingBgColor", new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            if (param.thisObject instanceof View) {
-                                View card = (View) param.thisObject;
-                                if (shouldCustomizeCatMedia() && !isCardInSettingMode(card)) {
-                                    syncMediaSurfaceProtection(card);
-                                    View t1 = activeAdapter().resolveMediaSettingBgSurface(card);
-                                    clearBackdropSurface(t1, false);
-                                    param.setResult(null);
+                    }) > 0) {
+                        enhCount++;
+                    }
+                }
+                if (hookAllMethods(mediaCardClass, "setBgColor", new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object self = chain.getThisObject();
+                        boolean skipOriginal = false;
+                        if (self instanceof View) {
+                            View card = (View) self;
+                            if (shouldCustomizeCatMedia() && !isCardInSettingMode(card)) {
+                                syncMediaSurfaceProtection(card);
+                                ConfigManager.Config cfg = sConfig;
+                                boolean useBlur = (cfg != null && cfg.styleMode == ConfigManager.STYLE_BLUR);
+                                boolean collapsed = isCollapsedLockscreenCapsule(card);
+                                boolean aodHidden = collapsed && getCardAodVisibility(card) <= 0.005f;
+                                NowBarCardAdapter cardAdapter = activeAdapter();
+                                View o1 = cardAdapter.resolveMediaBackdropSurface(card);
+                                View t1 = cardAdapter.resolveMediaSettingBgSurface(card);
+                                View p1 = cardAdapter.resolveMediaPillSurface(card);
+                                clearBackdropSurface(o1, aodHidden);
+                                clearBackdropSurface(t1, false);
+                                if (p1 != null) {
+                                    if (!collapsed || !useBlur) {
+                                        clearBlurInfo(p1);
+                                    }
+                                    if (!collapsed) {
+                                        setCardBackgroundColor(p1, Color.TRANSPARENT);
+                                    }
                                 }
+                                skipOriginal = true;
                             }
                         }
-                    });
-                } catch (Throwable ignored) {}
+                        Object res = skipOriginal ? null : chain.proceed();
+                        if (self instanceof View) {
+                            View card = (View) self;
+                            ACTIVE_CARDS.add(card);
+                            ensureSystemUiListeners(card.getContext());
+                            syncMediaSurfaceProtection(card);
+                            if (Boolean.TRUE.equals(InstanceTags.get(card, "nb_restoring"))) {
+                                return res;
+                            }
+                            syncOrKeepMediaOnTransition(card);
+                            requestCardUpdate(card);
+                        }
+                        return res;
+                    }
+                }) > 0) {
+                    enhCount++;
+                }
+                hookAllMethods(mediaCardClass, "setSettingBgColor", new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object self = chain.getThisObject();
+                        if (self instanceof View) {
+                            View card = (View) self;
+                            if (shouldCustomizeCatMedia() && !isCardInSettingMode(card)) {
+                                syncMediaSurfaceProtection(card);
+                                View t1 = activeAdapter().resolveMediaSettingBgSurface(card);
+                                clearBackdropSurface(t1, false);
+                                return null;
+                            }
+                        }
+                        return chain.proceed();
+                    }
+                });
             }
 
             if (adapter.supportsBriefCardView() && briefCardClass != null) {
                 if (map.briefBgColorMethod != null) {
-                    try {
-                        XposedBridge.hookAllMethods(briefCardClass, map.briefBgColorMethod, new XC_MethodHook() {
-                            @Override
-                            protected void afterHookedMethod(MethodHookParam param) {
-                                if (param.thisObject instanceof View) {
-                                    View card = (View) param.thisObject;
-                                    ACTIVE_CARDS.add(card);
-                                    ensureSystemUiListeners(card.getContext());
-                                    if (isCollapsedLockscreenCapsule(card) && shouldCustomizeCatBrief()) {
-                                        ConfigManager.Config cfg = sConfig;
-                                        float vis = getCardAodVisibility(card);
-                                        int[] grad = cfg != null ? cfg.resolveGradientArgbForCategory(ConfigManager.CAT_BRIEF) : null;
-                                        if (vis <= 0.005f || grad != null || (cfg != null && cfg.styleMode == ConfigManager.STYLE_BLUR)) {
-                                            param.setResult(Color.TRANSPARENT);
-                                        } else {
-                                            Integer liveWall = getLiveWallpaperColorForConfig(cfg);
-                                            int customArgb = cfg.resolveFinalArgbForCategory(ConfigManager.CAT_BRIEF, liveWall);
-                                            param.setResult(ConfigManager.scaleAlpha(customArgb, vis));
-                                        }
+                    if (hookAllMethods(briefCardClass, map.briefBgColorMethod, new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object res = chain.proceed();
+                            Object self = chain.getThisObject();
+                            if (self instanceof View) {
+                                View card = (View) self;
+                                ACTIVE_CARDS.add(card);
+                                ensureSystemUiListeners(card.getContext());
+                                if (isCollapsedLockscreenCapsule(card) && shouldCustomizeCatBrief()) {
+                                    ConfigManager.Config cfg = sConfig;
+                                    float vis = getCardAodVisibility(card);
+                                    int[] grad = cfg != null ? cfg.resolveGradientArgbForCategory(ConfigManager.CAT_BRIEF) : null;
+                                    if (vis <= 0.005f || grad != null || (cfg != null && cfg.styleMode == ConfigManager.STYLE_BLUR)) {
+                                        return Color.TRANSPARENT;
+                                    } else {
+                                        Integer liveWall = getLiveWallpaperColorForConfig(cfg);
+                                        int customArgb = cfg.resolveFinalArgbForCategory(ConfigManager.CAT_BRIEF, liveWall);
+                                        return ConfigManager.scaleAlpha(customArgb, vis);
                                     }
                                 }
                             }
-                        });
+                            return res;
+                        }
+                    }) > 0) {
                         enhCount++;
-                    } catch (Throwable ignored) {}
+                    }
                 }
                 if (map.briefResetBgMethod != null) {
-                    try {
-                        XposedBridge.hookAllMethods(briefCardClass, map.briefResetBgMethod, new XC_MethodHook() {
-                            @Override
-                            protected void beforeHookedMethod(MethodHookParam param) {
-                                if (param.args != null && param.args.length >= 1 && param.args[0] instanceof View) {
-                                    View card = (View) param.args[0];
-                                    if (!Boolean.TRUE.equals(InstanceTags.get(card, "nb_restoring"))
-                                            && isCollapsedLockscreenCapsule(card)
-                                            && shouldCustomizeCatBrief()) {
-                                        param.setResult(null);
-                                    }
+                    if (hookAllMethods(briefCardClass, map.briefResetBgMethod, new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object arg0 = argAt(chain.getArgs(), 0);
+                            if (arg0 instanceof View) {
+                                View card = (View) arg0;
+                                if (!Boolean.TRUE.equals(InstanceTags.get(card, "nb_restoring"))
+                                        && isCollapsedLockscreenCapsule(card)
+                                        && shouldCustomizeCatBrief()) {
+                                    return null;
                                 }
                             }
-                        });
+                            return chain.proceed();
+                        }
+                    }) > 0) {
                         enhCount++;
-                    } catch (Throwable ignored) {}
+                    }
                 }
             }
 
             if (map.settingsHelperClass != null && map.showNotiLockscreenMethod != null) {
-                try {
-                    Class<?> settingsHelperClass = XposedHelpers.findClassIfExists(map.settingsHelperClass, cl);
-                    if (settingsHelperClass != null) {
-                        XposedBridge.hookAllMethods(settingsHelperClass, map.showNotiLockscreenMethod, new XC_MethodHook() {
-                            @Override
-                            protected void beforeHookedMethod(MethodHookParam param) {
-                                param.setResult(true);
-                            }
-                        });
+                Class<?> settingsHelperClass = ReflectionCache.findClass(map.settingsHelperClass, cl);
+                if (settingsHelperClass != null) {
+                    if (hookAllMethods(settingsHelperClass, map.showNotiLockscreenMethod, new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(XposedInterface.Chain chain) {
+                            return Boolean.TRUE;
+                        }
+                    }) > 0) {
                         enhCount++;
                     }
-                } catch (Throwable ignored) {}
+                }
             }
 
-            Class<?> gradViewClass = XposedHelpers.findClassIfExists(
+            Class<?> gradViewClass = ReflectionCache.findClass(
                     map.gradViewClass != null
                             ? map.gradViewClass
                             : "com.samsung.android.app.facewidget.presentation.NowBarCardGradientView", cl);
             if (gradViewClass != null) {
-                XC_MethodHook blockGradHook = new XC_MethodHook() {
+                XposedInterface.Hooker blockGradHook = new XposedInterface.Hooker() {
                     @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        if (param.thisObject instanceof View) {
-                            View gradView = (View) param.thisObject;
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object self = chain.getThisObject();
+                        if (self instanceof View) {
+                            View gradView = (View) self;
                             View card = findEnclosingNowBarCard(gradView);
                             if (card != null && isCollapsedLockscreenCapsule(card)) {
                                 ConfigManager.Config cfg = sConfig;
@@ -1738,30 +1744,28 @@ public class NowBarHook extends XposedModule {
                                 if (cfg != null && cfg.masterEnabled && catCfg != null && catCfg.enabled) {
                                     gradView.setVisibility(View.GONE);
                                     gradView.setAlpha(0.0f);
-                                    param.setResult(null);
+                                    return null;
                                 }
                             }
                         }
+                        return chain.proceed();
                     }
                 };
                 for (String m : new String[]{"setGradientBackgroundVisible", "setGradientColor"}) {
-                    try {
-                        XposedBridge.hookAllMethods(gradViewClass, m, blockGradHook);
-                    } catch (Throwable ignored) {}
+                    hookAllMethods(gradViewClass, m, blockGradHook);
                 }
                 if (map.gradHideMethod != null) {
-                    try {
-                        XposedBridge.hookAllMethods(gradViewClass, map.gradHideMethod, blockGradHook);
+                    if (hookAllMethods(gradViewClass, map.gradHideMethod, blockGradHook) > 0) {
                         enhCount++;
-                    } catch (Throwable ignored) {}
+                    }
                 }
             }
             sLayer3Count = enhCount;
 
-            XposedBridge.log(TAG + ": Installed Layer-2/3 NowBar hooks (Core=" + sLayer2CoreHooked
+            logInfo("Installed Layer-2/3 NowBar hooks (Core=" + sLayer2CoreHooked
                     + ", Wake=" + sLayer2WakeCount + ", Enh=" + sLayer3Count + ")");
         } catch (Throwable t) {
-            XposedBridge.log(TAG + ": Error installing Layer-2/3 hooks: " + t);
+            logWarn("Error installing Layer-2/3 hooks: " + t);
         }
     }
 
