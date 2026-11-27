@@ -1805,10 +1805,9 @@ public class HostTests {
    ConfigManager.Config lockedCfg = ConfigManager.loadFromAppPrefs(app);
    check(lockedCfg != null && app.sharedPrefReads == 0, "Direct Boot: loadFromAppPrefs safely avoids CE SharedPreferences when locked");
    HookMap sampleMap = new HookMap(
-     1L, 2L, "9.0", "BaseCard", "bind", "blur", "color",
-     "shape", "prog", "dark", "expand", "setExpand", "state", "aodDraw", "clearBg",
-     "StackView", "refresh", "MediaCard", "fgLight", "blackAod",
-     "BriefCard", "briefBg", "briefReset", "GradView", "gradHide", "SettingsHelper", "showNoti", "ok");
+     HookMap.SCHEMA_VERSION, 1L, "9.0", 2L, "BaseCard", "bind", "blur", "color",
+     "StackView", "refresh", "MediaCard", "fgLight",
+     "BriefCard", "briefBg", "briefReset", "GradView", "gradHide", "SettingsHelper", "showNoti");
    check(!HookMap.saveFromApp(app, sampleMap) && app.sharedPrefReads == 0, "Direct Boot: HookMap.saveFromApp skips private prefs while locked");
 
    NowBarConfigProvider provider = new NowBarConfigProvider();
@@ -1843,12 +1842,12 @@ public class HostTests {
 
   MockPrefs remoteMapPrefs = new MockPrefs();
   HookMap remoteExpectedMap = new HookMap(
-    11L, 22L, "9.1", "com.samsung.android.app.facewidget.presentation.NowBarMediaCardView",
-    "B", "updateBlur", "getColor", "shape", "prog", "dark", "setExpanded", "setState",
-    "setCardState", "aodDraw", "clearBg", "Stack", "refresh",
-    "com.samsung.android.app.facewidget.presentation.NowBarMediaCardView", "fg", "blackAod",
+    HookMap.SCHEMA_VERSION, 11L, "9.1", 22L,
+    "com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView",
+    "B", "updateBlur", "getColor", "Stack", "refresh",
+    "com.samsung.android.app.facewidget.presentation.NowBarMediaCardView", "fg",
     "com.samsung.android.app.facewidget.presentation.NowBarBriefCardView", "E", "resetBg",
-    "GradView", "hideGrad", "SettingsHelper", "showNoti", "ok");
+    "GradView", "hideGrad", "SettingsHelper", "showNoti");
   remoteMapPrefs.edit().putString(HookMap.KEY_JSON, remoteExpectedMap.toJson()).commit();
   HookMap parsedRemoteMap = HookMap.loadFromRemotePrefs(remoteMapPrefs);
   check(parsedRemoteMap != null && parsedRemoteMap.aodVersionCode == 11L && "B".equals(parsedRemoteMap.baseBindMethod),
