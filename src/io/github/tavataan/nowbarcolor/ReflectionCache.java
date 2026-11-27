@@ -63,4 +63,65 @@ final class ReflectionCache {
         }
         return value == MISSING ? null : (Method) value;
     }
+
+    static Class<?> findClass(String className, ClassLoader classLoader) {
+        if (className == null || className.isEmpty()) return null;
+        try {
+            return Class.forName(className, false, classLoader);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static Object getFieldValue(Object target, String name) {
+        if (target == null || name == null) return null;
+        Field f = field(target.getClass(), name);
+        if (f == null) return null;
+        try {
+            return f.get(target);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static Object callMethod(Object target, String name, Object... args) {
+        if (target == null || name == null) return null;
+        Object[] safeArgs = args != null ? args : new Object[0];
+        Class<?> cls = target.getClass();
+        for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            for (Method m : cur.getDeclaredMethods()) {
+                if (!m.getName().equals(name)) continue;
+                Class<?>[] params = m.getParameterTypes();
+                if (!argsMatch(params, safeArgs)) continue;
+                try {
+                    m.setAccessible(true);
+                    return m.invoke(target, safeArgs);
+                } catch (Throwable ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean argsMatch(Class<?>[] params, Object[] args) {
+        if (params.length != args.length) return false;
+        for (int i = 0; i < params.length; i++) {
+            Class<?> p = params[i];
+            Object a = args[i];
+            if (a == null) {
+                if (p.isPrimitive()) return false;
+                continue;
+            }
+            Class<?> c = a.getClass();
+            if (p.isAssignableFrom(c)) continue;
+            if (p == int.class && c == Integer.class) continue;
+            if (p == float.class && c == Float.class) continue;
+            if (p == boolean.class && c == Boolean.class) continue;
+            if (p == long.class && c == Long.class) continue;
+            if (p == double.class && c == Double.class) continue;
+            return false;
+        }
+        return true;
+    }
 }
