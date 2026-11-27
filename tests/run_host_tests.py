@@ -597,7 +597,7 @@ public class HostTests {
   public RoundRectCard(){setBackground(nativeRoundRect);}
   public void setCardBackgroundColor(int c){super.setCardBackgroundColor(c); nativeRoundRect.paintColor=c;}
  }
- public static void main(String[] args)throws Exception{
+ public static void main(String[] args)throws Throwable{
   boolean getter=Boolean.parseBoolean(args[0]);
   Child child=new Child();
   Field field=ReflectionCache.field(Child.class,"value");
