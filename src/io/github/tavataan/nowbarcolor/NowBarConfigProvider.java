@@ -66,7 +66,7 @@ public class NowBarConfigProvider extends ContentProvider {
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         Context ctx = getContext();
-        if (ctx == null) return null;
+        if (ctx == null || !NowBarApp.isUserUnlocked(ctx)) return null;
         SharedPreferences prefs = ctx.getSharedPreferences(ConfigManager.PREFS_NAME, Context.MODE_PRIVATE);
 
         if ("get_config".equals(method)) {
@@ -120,14 +120,18 @@ public class NowBarConfigProvider extends ContentProvider {
         if (mode == null || !mode.startsWith("r") || mode.contains("w") || mode.contains("t")) {
             throw new SecurityException("Read-only mode required");
         }
-        File target = resolveSafeImageFile(getContext(), uri);
+        Context ctx = getContext();
+        if (ctx == null || !NowBarApp.isUserUnlocked(ctx)) {
+            throw new FileNotFoundException("User CE storage is locked during Direct Boot");
+        }
+        File target = resolveSafeImageFile(ctx, uri);
         return ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         Context ctx = getContext();
-        if (ctx == null) return null;
+        if (ctx == null || !NowBarApp.isUserUnlocked(ctx)) return null;
         SharedPreferences prefs = ctx.getSharedPreferences(ConfigManager.PREFS_NAME, Context.MODE_PRIVATE);
         String json = prefs.getString(ConfigManager.SETTINGS_KEY, "");
         MatrixCursor cursor = new MatrixCursor(new String[]{"config_json"});
