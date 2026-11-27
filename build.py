@@ -55,7 +55,7 @@ def main():
     javac_cp = os.pathsep.join([str(android)] + [str(j) for j in compile_only_jars + runtime_jars])
     # javac also works via the JDK compiler module on hosts lacking a javac launcher.
     javac = ['javac'] if shutil.which('javac') else ['java', 'com.sun.tools.javac.Main']
-    run(javac + ['-encoding', 'UTF-8', '-source', '8', '-target', '8', '-cp', javac_cp, '-d', classes] + sources)
+    run(javac + ['-encoding', 'UTF-8', '-source', '17', '-target', '17', '-cp', javac_cp, '-d', classes] + sources)
     print('Java compilation passed.', flush=True)
     if args.check_java:
         return
@@ -69,13 +69,12 @@ def main():
             raise RuntimeError('Missing ' + name + '; set --build-tools or PATH.')
         return resolved
 
-    stubs = build / 'xposed-compile-only.jar'
-    with zipfile.ZipFile(stubs, 'w') as archive:
-        for path in sorted((classes / 'de').rglob('*.class')):
-            archive.write(path, path.relative_to(classes))
     app_classes = sorted((classes / 'io').rglob('*.class'))
-    run([tool('d8'), '--release', '--min-api', '31', '--lib', android, '--classpath', stubs,
-         '--output', dex] + app_classes + runtime_jars)
+    d8_cmd = [tool('d8'), '--release', '--min-api', '31', '--lib', android]
+    for cp_jar in compile_only_jars:
+        d8_cmd.extend(['--classpath', cp_jar])
+    d8_cmd.extend(['--output', dex] + app_classes + runtime_jars)
+    run(d8_cmd)
     unsigned = build / 'unsigned.apk'
     aligned = build / 'aligned.apk'
     final = build / 'NowBarColor.apk'
