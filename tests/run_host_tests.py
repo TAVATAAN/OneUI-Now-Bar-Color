@@ -152,18 +152,72 @@ public static Looper myLooper(){return MAIN;} }""",
 public class Handler { private Looper looper; public Handler(Looper l){looper=l;}
 public Looper getLooper(){return looper;} public boolean post(Runnable r){looper.queue.add(r);return true;}
 public boolean postDelayed(Runnable r,long t){return post(r);} public void removeCallbacks(Runnable r){looper.queue.removeIf(x->x==r);}
+public void removeCallbacksAndMessages(Object token){if(token==null)looper.queue.clear();}
 public void one(){looper.queue.remove(0).run();} public int pending(){return looper.queue.size();} }""",
 'android/os/HandlerThread.java': """package android.os;
 public class HandlerThread { private final Looper looper=new Looper();
-public HandlerThread(String n,int p){} public void start(){} public Looper getLooper(){return looper;} }""",
-'android/os/Bundle.java': """package android.os; public class Bundle {
-public String getString(String k,String fallback){return fallback;} }""",
-'android/content/Context.java': """package android.content; public class Context {
+public HandlerThread(String n,int p){} public void start(){} public Looper getLooper(){return looper;}
+public boolean quitSafely(){return true;} }""",
+'android/os/UserManager.java': """package android.os;
+public class UserManager { public static boolean unlocked=true; public boolean isUserUnlocked(){return unlocked;} }""",
+'android/os/Bundle.java': """package android.os; import java.util.HashMap; public class Bundle {
+private final HashMap<String,Object> map=new HashMap<>();
+public void putString(String k,String v){map.put(k,v);}
+public String getString(String k){return getString(k,null);}
+public String getString(String k,String fallback){Object v=map.get(k);return v instanceof String?(String)v:fallback;} }""",
+'android/content/IntentFilter.java': """package android.content; public class IntentFilter {
+public final java.util.ArrayList<String> actions=new java.util.ArrayList<>();
+public void addAction(String a){actions.add(a);} }""",
+'android/content/Intent.java': """package android.content; import java.util.HashMap; public class Intent {
+private String action; private final HashMap<String,String> extras=new HashMap<>();
+public Intent(){} public Intent(String a){action=a;} public String getAction(){return action;}
+public Intent putExtra(String k,String v){extras.put(k,v);return this;}
+public String getStringExtra(String k){return extras.get(k);} public Intent addFlags(int f){return this;} }""",
+'android/content/BroadcastReceiver.java': """package android.content;
+public abstract class BroadcastReceiver { public abstract void onReceive(Context c, Intent i); }""",
+'android/database/ContentObserver.java': """package android.database;
+public class ContentObserver { public ContentObserver(android.os.Handler h){}
+public void onChange(boolean selfChange){} public void onChange(boolean selfChange,android.net.Uri uri){} }""",
+'android/app/WallpaperColors.java': """package android.app;
+public class WallpaperColors {
+public android.graphics.Color getPrimaryColor(){return null;}
+public android.graphics.Color getSecondaryColor(){return null;}
+public android.graphics.Color getTertiaryColor(){return null;} }""",
+'android/app/WallpaperManager.java': """package android.app; import java.util.*;
+public class WallpaperManager { public static final int FLAG_LOCK=2;
+public interface OnColorsChangedListener { void onColorsChanged(WallpaperColors colors, int which); }
+private static final WallpaperManager INST=new WallpaperManager();
+public final HashSet<OnColorsChangedListener> listeners=new HashSet<>();
+public static WallpaperManager getInstance(android.content.Context c){return INST;}
+public WallpaperColors getWallpaperColors(int which){return null;}
+public void addOnColorsChangedListener(OnColorsChangedListener l,android.os.Handler h){if(l!=null)listeners.add(l);}
+public void removeOnColorsChangedListener(OnColorsChangedListener l){listeners.remove(l);} }""",
+'android/content/Context.java': """package android.content; import java.util.*; public class Context {
+public static final int MODE_PRIVATE=0, RECEIVER_EXPORTED=2;
 private java.io.File filesDir;
+public final HashSet<BroadcastReceiver> receivers=new HashSet<>();
+public final HashMap<String,SharedPreferences> prefs=new HashMap<>();
+public int sharedPrefReads=0;
+private final ContentResolver resolver=new ContentResolver();
+private final android.os.UserManager um=new android.os.UserManager();
 public void setFilesDir(java.io.File d){filesDir=d;} public java.io.File getFilesDir(){return filesDir;}
 public Context getApplicationContext(){return this;} public String getPackageName(){return "com.android.systemui";}
 public android.content.res.Resources getResources(){return new android.content.res.Resources();}
-public ContentResolver getContentResolver(){return new ContentResolver();} }""",
+public ContentResolver getContentResolver(){return resolver;}
+@SuppressWarnings("unchecked")
+public <T> T getSystemService(Class<T> cls){return cls==android.os.UserManager.class?(T)um:null;}
+public SharedPreferences getSharedPreferences(String n,int m){sharedPrefReads++;return prefs.get(n);}
+public Intent registerReceiver(BroadcastReceiver r,IntentFilter f){if(r!=null)receivers.add(r);return null;}
+public Intent registerReceiver(BroadcastReceiver r,IntentFilter f,int flags){if(r!=null)receivers.add(r);return null;}
+public void unregisterReceiver(BroadcastReceiver r){receivers.remove(r);}
+public void sendBroadcast(Intent i){} }""",
+'android/app/Application.java': """package android.app;
+public class Application extends android.content.Context { public void onCreate(){} }""",
+'android/content/ContentProvider.java': """package android.content;
+public abstract class ContentProvider {
+private Context ctx;
+public void attachTestContext(Context c){ctx=c;}
+public final Context getContext(){return ctx;} }""",
 'android/util/LruCache.java': '''package android.util;
 import java.util.*;
 public class LruCache<K,V> {
@@ -192,9 +246,13 @@ public class Uri {
   return Arrays.asList(path.split("/"));
  }
 }''',
-'android/content/ContentResolver.java': """package android.content; public class ContentResolver {
+'android/content/ContentResolver.java': """package android.content; import java.util.*; public class ContentResolver {
+public final HashSet<android.database.ContentObserver> observers=new HashSet<>();
 public android.os.Bundle call(android.net.Uri u,String m,String a,android.os.Bundle b){return new android.os.Bundle();}
-public android.os.ParcelFileDescriptor openFileDescriptor(android.net.Uri u,String m) throws java.io.FileNotFoundException {return null;} }""",
+public android.os.ParcelFileDescriptor openFileDescriptor(android.net.Uri u,String m) throws java.io.FileNotFoundException {return null;}
+public void registerContentObserver(android.net.Uri u,boolean d,android.database.ContentObserver o){if(o!=null)observers.add(o);}
+public void unregisterContentObserver(android.database.ContentObserver o){observers.remove(o);}
+public void notifyChange(android.net.Uri u,android.database.ContentObserver o){} }""",
 'android/content/res/Configuration.java': '''package android.content.res;
 public class Configuration { public static final int UI_MODE_NIGHT_MASK=48, UI_MODE_NIGHT_YES=32; public int uiMode=16; }''',
 'android/content/res/Resources.java': '''package android.content.res;
@@ -207,11 +265,23 @@ public class Resources { public final Configuration config=new Configuration(); 
  public synchronized int getIdentifier(String n,String d,String p){Integer cur=names.get(n); return cur!=null?cur:0;}
  public synchronized String getResourceEntryName(int id){String s=rev.get(id); return s!=null?s:""; } }''',
 'android/provider/Settings.java': """package android.provider; public class Settings {
-public static class System { public static int reduce;
- public static String getString(android.content.ContentResolver r,String k){return "{\\\"masterEnabled\\\":false}";}
- public static int getInt(android.content.ContentResolver r,String k,int d){return "accessibility_reduce_transparency".equals(k)?reduce:d;} }
-public static class Global { public static String getString(android.content.ContentResolver r,String k){return null;} } }""",
-'android/util/Log.java': """package android.util; public class Log { public static int e(String t,String m,Throwable e){throw new AssertionError(m,e);} }""",
+public static class System { public static int reduce; public static final java.util.HashMap<String,String> map=new java.util.HashMap<>();
+ public static android.net.Uri getUriFor(String k){return android.net.Uri.parse("content://settings/system/"+k);}
+ public static String getString(android.content.ContentResolver r,String k){return map.containsKey(k)?map.get(k):"{\\\"masterEnabled\\\":false}";}
+ public static boolean putString(android.content.ContentResolver r,String k,String v){map.put(k,v);return true;}
+ public static int getInt(android.content.ContentResolver r,String k,int d){return "accessibility_reduce_transparency".equals(k)?reduce:d;}
+ public static boolean putInt(android.content.ContentResolver r,String k,int v){return true;} }
+public static class Global {
+ public static android.net.Uri getUriFor(String k){return android.net.Uri.parse("content://settings/global/"+k);}
+ public static String getString(android.content.ContentResolver r,String k){return null;} } }""",
+'android/util/Log.java': """package android.util; public class Log {
+public static final int VERBOSE=2, DEBUG=3, INFO=4, WARN=5, ERROR=6, ASSERT=7;
+public static int i(String t,String m){return 0;}
+public static int w(String t,String m){return 0;}
+public static int d(String t,String m){return 0;}
+public static int e(String t,String m){return 0;}
+public static int println(int p,String t,String m){return 0;}
+public static int e(String t,String m,Throwable e){throw new AssertionError(m,e);} }""",
 'org/json/JSONObject.java': '''package org.json;
 import java.util.LinkedHashMap;
 import java.util.Map;
