@@ -1190,6 +1190,7 @@ public class MainActivity extends Activity {
         // Top side-by-side buttons: [ Color ] | [ Wallpaper ] | [ Degradado ] | [ Imagen ]
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setBaselineAligned(false);
         LinearLayout.LayoutParams modeRowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         modeRowLp.topMargin = dp(10);
@@ -1270,13 +1271,13 @@ public class MainActivity extends Activity {
             }
         });
 
-        modeRow.addView(mBtnFixedMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        modeRow.addView(spacer1, new LinearLayout.LayoutParams(dp(4), 1));
-        modeRow.addView(mBtnWallpaperMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
-        modeRow.addView(spacer2, new LinearLayout.LayoutParams(dp(4), 1));
-        modeRow.addView(mBtnGradientMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        modeRow.addView(spacer3, new LinearLayout.LayoutParams(dp(4), 1));
-        modeRow.addView(mBtnImageMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f));
+        modeRow.addView(mBtnFixedMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        modeRow.addView(spacer1, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
+        modeRow.addView(mBtnWallpaperMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f));
+        modeRow.addView(spacer2, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
+        modeRow.addView(mBtnGradientMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        modeRow.addView(spacer3, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
+        modeRow.addView(mBtnImageMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
         card.addView(modeRow, modeRowLp);
 
         // Container A: Wide Fixed Color Palette Grid + Custom HSV/HEX Picker Button
