@@ -17,10 +17,9 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewParent;
+import android.util.Log;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
-import de.robv.android.xposed.XposedHelpers;
-import de.robv.android.xposed.XposedBridge;
 
 /** Per-view drawables and blur objects; Samsung can still replace native state. */
 final class CapsuleStyle {
