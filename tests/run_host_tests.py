@@ -1967,10 +1967,16 @@ public class HostTests {
      "API 102: StyleBox.updateBlur absorbs native exception and still tracks blurView + styleBox");
 
    // 4. Full Hot Reload lifecycle: cleanupForHotReload -> onHotReloaded -> unhook + recovery
+   android.os.Handler mainH = new android.os.Handler(android.os.Looper.getMainLooper());
+   while(mainH.pending() > 0) { mainH.one(); }
+   hookField("sReceiverRegistered").set(null, false);
+   hookField("sBroadcastReceiver").set(null, null);
+   hookField("sConfigObserver").set(null, null);
+   hookField("sReduceTransparencyObserver").set(null, null);
+   hookField("sWallpaperColorsListener").set(null, null);
    Method ensureListeners = NowBarHook.class.getDeclaredMethod("ensureSystemUiListeners", android.content.Context.class);
    ensureListeners.setAccessible(true);
    ensureListeners.invoke(null, plainCtx);
-   android.os.Handler mainH = new android.os.Handler(android.os.Looper.getMainLooper());
    while(mainH.pending() > 0) { mainH.one(); }
    check(!plainCtx.receivers.isEmpty() && !plainCtx.getContentResolver().observers.isEmpty(),
      "Hot Reload setup: receiver and ContentObservers registered on Context");
