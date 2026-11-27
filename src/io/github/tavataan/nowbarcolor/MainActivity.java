@@ -1031,22 +1031,12 @@ public class MainActivity extends Activity {
         });
         topRow.addView(langBtn, langLp);
 
-        boolean active = isModuleActiveInLsposed();
-        String effLang = I18n.getEffectiveLanguage(this);
-        String badgeText;
-        if (active) {
-            badgeText = "es".equals(effLang) ? "● LSPosed Activo" : ("pt".equals(effLang) ? "● LSPosed Ativo" : "● LSPosed Active");
-        } else {
-            badgeText = "es".equals(effLang) ? "● Sincronización Root Activa" : ("pt".equals(effLang) ? "● Sincronização Root Ativa" : "● Root Sync Active");
-        }
-        TextView badge = new TextView(this);
-        badge.setText(badgeText);
-        badge.setTextColor(active ? 0xFF69F0AE : 0xFF82B1FF);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        badge.setTypeface(Typeface.DEFAULT_BOLD);
-        badge.setPadding(dp(12), dp(6), dp(12), dp(6));
-        badge.setBackground(roundRect(active ? 0x2200E676 : 0x22448AFF, dp(20), 1, active ? 0x5500E676 : 0x55448AFF));
-        topRow.addView(badge);
+        mStatusBadge = new TextView(this);
+        mStatusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        mStatusBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        mStatusBadge.setPadding(dp(12), dp(6), dp(12), dp(6));
+        updateStatusBadge();
+        topRow.addView(mStatusBadge);
 
         box.addView(topRow);
 
@@ -1058,6 +1048,51 @@ public class MainActivity extends Activity {
         box.addView(sub);
 
         return box;
+    }
+
+    private void updateStatusBadge() {
+        if (mStatusBadge == null) return;
+        String effLang = I18n.getEffectiveLanguage(this);
+        XposedService service = NowBarApp.getService();
+        String badgeText;
+        int textColor;
+        int bgColor;
+        int strokeColor;
+        if (service != null) {
+            String fw = "API 102";
+            try {
+                String name = service.getFrameworkName();
+                if (name != null && !name.isEmpty()) fw = name;
+            } catch (Throwable ignored) {}
+            if (NowBarApp.hasRequiredScopes()) {
+                badgeText = "es".equals(effLang) ? "● " + fw + " Activo"
+                        : ("pt".equals(effLang) ? "● " + fw + " Ativo" : "● " + fw + " Active");
+                textColor = 0xFF69F0AE;
+                bgColor = 0x2200E676;
+                strokeColor = 0x5500E676;
+            } else {
+                badgeText = "es".equals(effLang) ? "● " + fw + " (Sin alcance)"
+                        : ("pt".equals(effLang) ? "● " + fw + " (Sem escopo)" : "● " + fw + " (No Scope)");
+                textColor = 0xFFFFD54F;
+                bgColor = 0x22FFD54F;
+                strokeColor = 0x55FFD54F;
+            }
+        } else if (isModuleActiveInLsposed()) {
+            badgeText = "es".equals(effLang) ? "● Hook Activo"
+                    : ("pt".equals(effLang) ? "● Hook Ativo" : "● Hook Active");
+            textColor = 0xFF69F0AE;
+            bgColor = 0x2200E676;
+            strokeColor = 0x5500E676;
+        } else {
+            badgeText = "es".equals(effLang) ? "● Sincronización Root Activa"
+                    : ("pt".equals(effLang) ? "● Sincronização Root Ativa" : "● Root Sync Active");
+            textColor = 0xFF82B1FF;
+            bgColor = 0x22448AFF;
+            strokeColor = 0x55448AFF;
+        }
+        mStatusBadge.setText(badgeText);
+        mStatusBadge.setTextColor(textColor);
+        mStatusBadge.setBackground(roundRect(bgColor, dp(20), 1, strokeColor));
     }
 
     private View buildLivePreviewCard() {
