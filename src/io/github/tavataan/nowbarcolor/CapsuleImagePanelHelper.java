@@ -240,9 +240,12 @@ final class CapsuleImagePanelHelper {
 
         LinearLayout btnRow = new LinearLayout(ctx);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setBaselineAligned(false);
         LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         brLp.bottomMargin = Math.round(8f * d);
+        int btnPadH = Math.round(8f * d);
+        int btnPadV = Math.round(6f * d);
 
         ctrl.btnPick = new Button(ctx);
         ctrl.btnPick.setAllCaps(false);
@@ -251,6 +254,9 @@ final class CapsuleImagePanelHelper {
         ctrl.btnPick.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         ctrl.btnPick.setTypeface(Typeface.DEFAULT_BOLD);
         ctrl.btnPick.setMinimumHeight(Math.round(42f * d));
+        ctrl.btnPick.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
+        ctrl.btnPick.setMaxLines(2);
+        ctrl.btnPick.setEllipsize(TextUtils.TruncateAt.END);
         ctrl.btnPick.setBackground(pillBox(0xFF1477FF, 14f * d, 1, 0xFF3367B8, d));
         ctrl.btnPick.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -258,7 +264,7 @@ final class CapsuleImagePanelHelper {
                 ctrl.cb.onRequestPickPhoto();
             }
         });
-        btnRow.addView(ctrl.btnPick, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f));
+        btnRow.addView(ctrl.btnPick, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.35f));
 
         ctrl.btnRecrop = new Button(ctx);
         ctrl.btnRecrop.setAllCaps(false);
@@ -266,8 +272,11 @@ final class CapsuleImagePanelHelper {
         ctrl.btnRecrop.setTextColor(0xFFE0E0E5);
         ctrl.btnRecrop.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         ctrl.btnRecrop.setMinimumHeight(Math.round(42f * d));
+        ctrl.btnRecrop.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
+        ctrl.btnRecrop.setMaxLines(2);
+        ctrl.btnRecrop.setEllipsize(TextUtils.TruncateAt.END);
         ctrl.btnRecrop.setBackground(pillBox(0xFF2E2E32, 14f * d, 1, 0xFF45454A, d));
-        LinearLayout.LayoutParams recropLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f);
+        LinearLayout.LayoutParams recropLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.85f);
         recropLp.leftMargin = Math.round(8f * d);
         ctrl.btnRecrop.setOnClickListener(new View.OnClickListener() {
             @Override
