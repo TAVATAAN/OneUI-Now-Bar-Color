@@ -1458,6 +1458,7 @@ public class MainActivity extends Activity {
         // Sub-tabs: [● Primer color]  [● Color final]
         LinearLayout subtabsRow = new LinearLayout(this);
         subtabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        subtabsRow.setBaselineAligned(false);
         LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         stlp.bottomMargin = dp(12);
@@ -1512,9 +1513,9 @@ public class MainActivity extends Activity {
             }
         });
 
-        subtabsRow.addView(mBtnGlobalGradStart, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        subtabsRow.addView(subGap, new LinearLayout.LayoutParams(dp(8), 1));
-        subtabsRow.addView(mBtnGlobalGradEnd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        subtabsRow.addView(mBtnGlobalGradStart, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        subtabsRow.addView(subGap, new LinearLayout.LayoutParams(dp(8), ViewGroup.LayoutParams.MATCH_PARENT));
+        subtabsRow.addView(mBtnGlobalGradEnd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         mGradientModeContainer.addView(subtabsRow, stlp);
 
         // Gradient preset palette grid
