@@ -136,7 +136,7 @@ public abstract class NowBarCardAdapter {
         if (item != null) return item;
         item = callMethodNoArgs(card, "getNowbarItem");
         if (item != null) return item;
-        return card != null ? XposedHelpers.getAdditionalInstanceField(card, "nb_cached_item") : null;
+        return card != null ? InstanceTags.get(card, "nb_cached_item") : null;
     }
 
     public float resolveCardRadius(View card, float fallback) {
