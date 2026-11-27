@@ -1,10 +1,10 @@
 id=io.github.tavataan.nowbarcolor
 name=Now Bar Color
-version=2.1.0
-versionCode=6
+version=3.0.0
+versionCode=7
 author=tavataan
-description=Customize Samsung Now Bar Lock Screen & AOD capsules natively on One UI 8.0, 8.5, and 9.0+ with solid colors, gradients, wallpaper colors, glass Color Blur, and custom photos. Early release tested on One UI 8.0/8.5/9.0 custom ports (S23 Ultra, S20 FE, S22 Ultra) and RootTemporal (locked bootloader).
-minApi=31
-targetApi=35
-minXposedVersion=93
+minApiVersion=102
+targetApiVersion=102
 staticScope=true
+autoHotReload=true
+description=Customize Samsung Now Bar Lock Screen & AOD capsules natively on One UI 8.0, 8.5, and 9.0+ (libxposed API 102) with solid colors, gradients, wallpaper colors, glass Color Blur, and custom photos.
