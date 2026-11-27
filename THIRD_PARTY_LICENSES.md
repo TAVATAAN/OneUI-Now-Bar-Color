@@ -14,6 +14,9 @@ Prebuilt native and Java runtime dependencies bundled under [`libs/`](https://gi
 | `libs/runtime/dexkit.jar` | **DexKit Java / Kotlin Bridge API** | `2.3.0` | [LuckyPray/DexKit](https://github.com/LuckyPray/DexKit) | **Apache License 2.0** | `34a8c16d548aa7d8562128f4d2293cec4e0f9896bb1f46224dcd532e878900f5` |
 | `libs/runtime/flatbuffers-java.jar` | **FlatBuffers Java Runtime** | `23.5.26` | [google/flatbuffers](https://github.com/google/flatbuffers) | **Apache License 2.0** | `8d10cac2ea9878896077ba437d76fdb1b9a07f55a863c560bb8a024b04103f8b` |
 | `libs/runtime/kotlin-stdlib.jar` | **Kotlin Standard Library** | `1.5.0` | [JetBrains/kotlin](https://github.com/JetBrains/kotlin) | **Apache License 2.0** | `52283996fe4067cd7330288b96ae67ecd463614dc741172c54d9d349ab6a9cd` |
+| `libs/compile_only/libxposed-api-102.0.0.jar` | **libxposed Modern Xposed API (`compileOnly`)** | `102.0.0` | [libxposed/api](https://github.com/libxposed/api) | **Apache License 2.0** | `a515dd7a53cd7a47c05e101dff77d61acb3091a97b20a885b9ea3494412db985` |
+| `libs/runtime/libxposed-service-102.0.0.jar` | **libxposed Modern Xposed Service** | `102.0.0` | [libxposed/service](https://github.com/libxposed/service) | **Apache License 2.0** | `b07bc86b9da1e9adc4fd967d5f27a37f1907e8234594a20e6928c78981f0f37f` |
+| `libs/runtime/libxposed-interface-102.0.0.jar` | **libxposed Service Interface** | `102.0.0` | [libxposed/service](https://github.com/libxposed/service) | **Apache License 2.0** | `08711eceb0ffb64cbade3536fa7bb48a5fe3420dfdb1e3edde12cea006ae207f` |
 
 ---
 
