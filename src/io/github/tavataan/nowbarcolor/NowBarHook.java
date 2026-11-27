@@ -3450,6 +3450,17 @@ public class NowBarHook implements IXposedHookLoadPackage {
 
     private static void appendSystemUiTelemetry(StringBuilder sb) {
         sb.append("=== SystemUI Runtime Status ===\n");
+        NowBarHook mod = sModuleInstance;
+        if (mod != null) {
+            try {
+                sb.append("libxposed: api=").append(mod.getApiVersion())
+                  .append(" | fw=").append(mod.getFrameworkName())
+                  .append(' ').append(mod.getFrameworkVersion())
+                  .append(" | props=0x").append(Long.toHexString(mod.getFrameworkProperties()))
+                  .append(" | hotReloaded=").append(sHotReloaded)
+                  .append(" | hookHandles=").append(HOOK_HANDLES.size()).append('\n');
+            } catch (Throwable ignored) {}
+        }
         sb.append("hookTimeContext: ").append(sHookTimeContextSource)
           .append(" | sysUiContextSet=").append(sSysUiContext != null)
           .append(" | adapter=").append(activeAdapter().getAdapterName()).append('\n');
