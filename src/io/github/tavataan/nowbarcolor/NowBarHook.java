@@ -2818,7 +2818,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
             }
             captureTreeDiagnosticsIfNeeded(card, aodHiddenMode, vis);
         } catch (Throwable t) {
-            XposedBridge.log(TAG + ": applyOrRestoreCardBackground error: " + t.getMessage());
+            logWarn("applyOrRestoreCardBackground error: " + t.getMessage());
         } finally {
             InstanceTags.set(card, "nb_applying", Boolean.FALSE);
         }
