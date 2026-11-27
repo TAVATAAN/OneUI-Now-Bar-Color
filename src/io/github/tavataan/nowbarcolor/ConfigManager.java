@@ -616,14 +616,28 @@ public class ConfigManager {
     }
 
     public static Config loadFromAppPrefs(Context context) {
-        try {
-            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String json = prefs.getString(SETTINGS_KEY, null);
-            if (json != null && !json.isEmpty()) {
-                return Config.fromJsonString(json);
-            }
-        } catch (Throwable ignored) {}
+        if (context != null && NowBarApp.isUserUnlocked(context)) {
+            try {
+                SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String json = prefs.getString(SETTINGS_KEY, null);
+                if (json != null && !json.isEmpty()) {
+                    return Config.fromJsonString(json);
+                }
+            } catch (Throwable ignored) {}
+        }
         return loadFromSystemSettings(context);
+    }
+
+    public static Config loadFromRemotePreferences(SharedPreferences remotePrefs, Context fallbackContext) {
+        if (remotePrefs != null) {
+            try {
+                String json = remotePrefs.getString(SETTINGS_KEY, null);
+                if (json != null && !json.isEmpty()) {
+                    return Config.fromJsonString(json);
+                }
+            } catch (Throwable ignored) {}
+        }
+        return loadFromSystemSettings(fallbackContext);
     }
 
     public static Config loadFromSystemSettings(Context context) {
@@ -657,22 +671,31 @@ public class ConfigManager {
 
     public static void saveAndSync(final Context context, final Config config) {
         final String json = config.toJsonString();
+        if (context != null && NowBarApp.isUserUnlocked(context)) {
+            try {
+                SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit().putString(SETTINGS_KEY, json).apply();
+            } catch (Throwable ignored) {}
+        }
+
+        // 1. Sync to libxposed RemotePreferences when service supports PROP_CAP_REMOTE
         try {
-            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            prefs.edit().putString(SETTINGS_KEY, json).apply();
+            NowBarApp.syncRemoteString(PREFS_NAME, SETTINGS_KEY, json);
         } catch (Throwable ignored) {}
 
-        // 1. Write to Settings.System (WRITE_SETTINGS is granted via appops)
+        if (context == null) return;
+
+        // 2. Write to Settings.System (WRITE_SETTINGS is granted via appops)
         try {
             Settings.System.putString(context.getContentResolver(), SETTINGS_KEY, json);
         } catch (Throwable ignored) {}
 
-        // 2. Notify ContentObservers on NowBarConfigProvider
+        // 3. Notify ContentObservers on NowBarConfigProvider
         try {
             context.getContentResolver().notifyChange(NowBarConfigProvider.CONTENT_URI, null);
         } catch (Throwable ignored) {}
 
-        // 3. Send direct broadcast to SystemUI
+        // 4. Send direct broadcast to SystemUI
         try {
             Intent intent = new Intent(ACTION_CONFIG_UPDATED);
             intent.putExtra("config_json", json);
