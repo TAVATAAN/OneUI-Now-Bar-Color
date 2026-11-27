@@ -2415,6 +2415,7 @@ public class MainActivity extends Activity {
         // Subtabs: [● Primer color]  [● Color final]
         LinearLayout subtabsRow = new LinearLayout(this);
         subtabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        subtabsRow.setBaselineAligned(false);
         LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         stlp.bottomMargin = dp(10);
@@ -2453,9 +2454,9 @@ public class MainActivity extends Activity {
         txtDGradEnd.setEllipsize(TextUtils.TruncateAt.END);
         btnDialogGradEnd.addView(txtDGradEnd);
 
-        subtabsRow.addView(btnDialogGradStart, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        subtabsRow.addView(dSubGap, new LinearLayout.LayoutParams(dp(8), 1));
-        subtabsRow.addView(btnDialogGradEnd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        subtabsRow.addView(btnDialogGradStart, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        subtabsRow.addView(dSubGap, new LinearLayout.LayoutParams(dp(8), ViewGroup.LayoutParams.MATCH_PARENT));
+        subtabsRow.addView(btnDialogGradEnd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         gradContainer.addView(subtabsRow, stlp);
 
         // Gradient preset palette grid
