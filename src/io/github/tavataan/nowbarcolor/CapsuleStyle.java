@@ -152,7 +152,7 @@ final class CapsuleStyle {
         State state = (State) InstanceTags.get(view, "nb_style");
         if (state == null) {
             state = new State();
-            XposedHelpers.setAdditionalInstanceField(view, "nb_style", state);
+            InstanceTags.set(view, "nb_style", state);
         }
         return state;
     }
@@ -178,8 +178,8 @@ final class CapsuleStyle {
         Object savedFlag = InstanceTags.get(borderView, "nb_border_saved");
         if (enableGlassBorder) {
             if (!Boolean.TRUE.equals(savedFlag)) {
-                XposedHelpers.setAdditionalInstanceField(borderView, "nb_orig_border_bg", borderView.getBackground());
-                XposedHelpers.setAdditionalInstanceField(borderView, "nb_border_saved", Boolean.TRUE);
+                InstanceTags.set(borderView, "nb_orig_border_bg", borderView.getBackground());
+                InstanceTags.set(borderView, "nb_border_saved", Boolean.TRUE);
             }
             Object existing = InstanceTags.get(borderView, "nb_glass_border");
             SpecularBorderDrawable drawable;
@@ -187,7 +187,7 @@ final class CapsuleStyle {
                 drawable = (SpecularBorderDrawable) existing;
             } else {
                 drawable = new SpecularBorderDrawable();
-                XposedHelpers.setAdditionalInstanceField(borderView, "nb_glass_border", drawable);
+                InstanceTags.set(borderView, "nb_glass_border", drawable);
             }
             drawable.configure(radius(corner), strokeWidthPx(borderView), dominantAccentRgb);
             if (borderView.getBackground() != drawable) {
@@ -198,8 +198,8 @@ final class CapsuleStyle {
             if (borderView.getBackground() != orig) {
                 borderView.setBackground(orig);
             }
-            XposedHelpers.setAdditionalInstanceField(borderView, "nb_orig_border_bg", null);
-            XposedHelpers.setAdditionalInstanceField(borderView, "nb_border_saved", Boolean.FALSE);
+            InstanceTags.set(borderView, "nb_orig_border_bg", null);
+            InstanceTags.set(borderView, "nb_border_saved", Boolean.FALSE);
         }
     }
 
