@@ -425,6 +425,17 @@ public class NowBarHook extends XposedModule {
 
         @Override public void onViewAttachedToWindow(View view) { request(); }
         @Override public void onViewDetachedFromWindow(View view) { remove(); }
+
+        void dispose() {
+            remove();
+            View card = cardRef.get();
+            if (card != null) {
+                try {
+                    card.removeOnAttachStateChangeListener(this);
+                } catch (Throwable ignored) {}
+                InstanceTags.set(card, "nb_update", null);
+            }
+        }
     }
 
     private static View resolveStandardWakeSurface(View card) {
@@ -473,83 +484,385 @@ public class NowBarHook extends XposedModule {
     }
 
     @Override
-    public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
-        if ("io.github.tavataan.nowbarcolor".equals(lpparam.packageName)) {
-            hookSelfModuleStatus(lpparam.classLoader);
+    public void onModuleLoaded(ModuleLoadedParam param) {
+        sModuleInstance = this;
+        if (param != null) {
+            String proc = param.getProcessName();
+            if (proc != null) {
+                sProcessName = proc;
+            }
+        }
+    }
+
+    @Override
+    public void onPackageReady(PackageReadyParam param) {
+        sModuleInstance = this;
+        if (param == null) return;
+
+        String pkg = param.getPackageName();
+        if (!"com.android.systemui".equals(pkg)
+                && !"com.samsung.android.app.aodservice".equals(pkg)) {
             return;
         }
 
-        if (!"com.android.systemui".equals(lpparam.packageName)
-                && !"com.samsung.android.app.aodservice".equals(lpparam.packageName)) {
-            return;
-        }
+        logInfo("Loaded into package " + pkg);
 
-        XposedBridge.log(TAG + ": Loaded into package " + lpparam.packageName);
-
-        if ("com.samsung.android.app.aodservice".equals(lpparam.packageName)) {
-            hookAodPluginClassLoader(lpparam.classLoader);
+        if ("com.samsung.android.app.aodservice".equals(pkg)) {
+            hookAodPluginClassLoader(param.getClassLoader());
             return;
         }
 
         // Only hook main com.android.systemui process (skip :screenshot and :edgelighting subprocesses)
-        if (lpparam.processName != null && lpparam.processName.contains(":")) {
+        String processName = sProcessName;
+        if (processName == null || processName.isEmpty()) {
+            ApplicationInfo ai = param.getApplicationInfo();
+            if (ai != null && ai.processName != null) {
+                processName = ai.processName;
+            }
+        }
+        if (processName != null && processName.contains(":")) {
             return;
         }
 
+        installClassLoaderHook();
+    }
+
+    @Override
+    public boolean onHotReloading(HotReloadingParam param) {
+        cleanupForHotReload();
+        HashMap<String, Object> saved = new HashMap<>();
+        saved.put("context", sSysUiContext);
+        saved.put("processName", sProcessName);
+        if (sHookMap != null) {
+            String json = sHookMap.toJson();
+            if (json != null) saved.put("hookMapJson", json);
+        }
+        if (sConfig != null) {
+            saved.put("configJson", sConfig.toJsonString());
+        }
+        ArrayList<ClassLoader> classLoaders = new ArrayList<>();
+        synchronized (LAYER1_CLASSLOADERS) {
+            classLoaders.addAll(LAYER1_CLASSLOADERS);
+        }
+        synchronized (LAYER2_CLASSLOADERS) {
+            for (ClassLoader cl : LAYER2_CLASSLOADERS) {
+                if (cl != null && !classLoaders.contains(cl)) classLoaders.add(cl);
+            }
+        }
+        synchronized (PENDING_LAYER2_CLASSLOADERS) {
+            for (ClassLoader cl : PENDING_LAYER2_CLASSLOADERS) {
+                if (cl != null && !classLoaders.contains(cl)) classLoaders.add(cl);
+            }
+        }
+        saved.put("classLoaders", classLoaders);
+
+        ArrayList<View> cards;
+        synchronized (ACTIVE_CARDS) {
+            cards = new ArrayList<>(ACTIVE_CARDS);
+        }
+        saved.put("cards", cards);
+        ArrayList<View> styledCards = new ArrayList<>();
+        ArrayList<Object[]> cardStates = new ArrayList<>();
+        for (View card : cards) {
+            if (card == null) continue;
+            if (Boolean.TRUE.equals(InstanceTags.get(card, "nb_custom_applied"))) {
+                styledCards.add(card);
+            }
+            cardStates.add(new Object[]{
+                    card,
+                    InstanceTags.get(card, "nb_lockscreen_mode"),
+                    InstanceTags.get(card, "nb_dozing"),
+                    InstanceTags.get(card, "nb_initial_dozing"),
+                    InstanceTags.get(card, "nb_dark_amount"),
+                    InstanceTags.get(card, "nb_expanded"),
+                    InstanceTags.get(card, "nb_card_state"),
+                    InstanceTags.get(card, "nb_cached_item")
+            });
+        }
+        saved.put("styledCards", styledCards);
+        saved.put("cardStates", cardStates);
+
+        ArrayList<View> blurViews;
+        synchronized (ACTIVE_GENUI_BLUR_VIEWS) {
+            blurViews = new ArrayList<>(ACTIVE_GENUI_BLUR_VIEWS);
+        }
+        saved.put("blurViews", blurViews);
+        ArrayList<Object[]> blurStates = new ArrayList<>();
+        for (View bv : blurViews) {
+            if (bv == null) continue;
+            blurStates.add(new Object[]{
+                    bv,
+                    InstanceTags.get(bv, "nb_genui_stylebox"),
+                    InstanceTags.get(bv, "nb_genui_style"),
+                    InstanceTags.get(bv, "nb_genui_blur_applied")
+            });
+        }
+        saved.put("blurStates", blurStates);
+
+        synchronized (ACTIVE_GENUI_GUIDING_VIEWS) {
+            saved.put("guidingViews", new ArrayList<>(ACTIVE_GENUI_GUIDING_VIEWS));
+        }
+        if (param != null) {
+            param.setSavedInstanceState(saved);
+        }
+        return true;
+    }
+
+    @Override
+    public void onHotReloaded(HotReloadedParam param) {
+        sModuleInstance = this;
+        sHotReloaded = true;
+        if (param != null && param.getProcessName() != null && !param.getProcessName().isEmpty()) {
+            sProcessName = param.getProcessName();
+        }
+
+        List<ClassLoader> recoveredCls = new ArrayList<>();
+        if (param != null) {
+            List<XposedInterface.HookHandle> oldHandles = param.getOldHookHandles();
+            if (oldHandles != null) {
+                for (XposedInterface.HookHandle handle : oldHandles) {
+                    if (handle == null) continue;
+                    try {
+                        Executable exec = handle.getExecutable();
+                        if (exec != null) {
+                            Class<?> decl = exec.getDeclaringClass();
+                            if (decl != null && decl.getName().startsWith("com.samsung.android.")) {
+                                ClassLoader cl = decl.getClassLoader();
+                                if (cl != null && !recoveredCls.contains(cl)) {
+                                    recoveredCls.add(cl);
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                    try {
+                        handle.unhook();
+                    } catch (Throwable ignored) {}
+                }
+            }
+            Object rawSaved = param.getSavedInstanceState();
+            if (rawSaved instanceof Map<?, ?>) {
+                restoreFromHotReloadState((Map<?, ?>) rawSaved, recoveredCls);
+            }
+        }
+
+        String proc = sProcessName;
+        if (proc == null || !proc.contains(":")) {
+            installClassLoaderHook();
+        }
+        for (ClassLoader cl : recoveredCls) {
+            hookAodPluginClassLoader(cl);
+        }
+        Context ctx = resolveEarlyContext();
+        if (ctx != null) {
+            ensureSystemUiListeners(ctx);
+        }
+        armWakeTransitionWatch(900L);
+        refreshAllActiveCards();
+        logInfo("Hot reload complete (classLoaders=" + recoveredCls.size()
+                + ", activeCards=" + ACTIVE_CARDS.size()
+                + ", hookHandles=" + HOOK_HANDLES.size() + ")");
+    }
+
+    private static void cleanupForHotReload() {
+        Handler main = getMainHandler();
+        if (main != null) {
+            main.removeCallbacks(RELOAD);
+        }
+        Context ctx = sSysUiContext;
+        if (ctx != null) {
+            if (sBroadcastReceiver != null) {
+                try {
+                    ctx.unregisterReceiver(sBroadcastReceiver);
+                } catch (Throwable ignored) {}
+            }
+            if (sConfigObserver != null) {
+                try {
+                    ctx.getContentResolver().unregisterContentObserver(sConfigObserver);
+                } catch (Throwable ignored) {}
+            }
+            if (sReduceTransparencyObserver != null) {
+                try {
+                    ctx.getContentResolver().unregisterContentObserver(sReduceTransparencyObserver);
+                } catch (Throwable ignored) {}
+            }
+            if (sWallpaperColorsListener != null) {
+                try {
+                    WallpaperManager wm = WallpaperManager.getInstance(ctx);
+                    if (wm != null) {
+                        wm.removeOnColorsChangedListener(sWallpaperColorsListener);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        sBroadcastReceiver = null;
+        sConfigObserver = null;
+        sReduceTransparencyObserver = null;
+        sWallpaperColorsListener = null;
+        sReceiverRegistered = false;
+
+        if (sIoHandler != null) {
+            try {
+                sIoHandler.removeCallbacksAndMessages(null);
+            } catch (Throwable ignored) {}
+        }
+        if (sIoThread != null) {
+            try {
+                sIoThread.quitSafely();
+            } catch (Throwable ignored) {}
+        }
+        sIoHandler = null;
+        sIoThread = null;
+
+        List<View> cards;
+        synchronized (ACTIVE_CARDS) {
+            cards = new ArrayList<>(ACTIVE_CARDS);
+        }
+        for (View card : cards) {
+            if (card == null) continue;
+            Object obj = InstanceTags.get(card, "nb_update");
+            if (obj instanceof CardUpdate) {
+                ((CardUpdate) obj).dispose();
+            }
+        }
+        cleanupGenUiAttachListeners(ACTIVE_GENUI_BLUR_VIEWS);
+        cleanupGenUiAttachListeners(ACTIVE_GENUI_GUIDING_VIEWS);
+    }
+
+    private static void restoreFromHotReloadState(Map<?, ?> saved, List<ClassLoader> recoveredCls) {
+        Object ctxObj = saved.get("context");
+        if (ctxObj instanceof Context) {
+            sSysUiContext = (Context) ctxObj;
+            sHookTimeContextSource = "HotReload";
+        }
+        Object procObj = saved.get("processName");
+        if ((sProcessName == null || sProcessName.isEmpty()) && procObj instanceof String) {
+            sProcessName = (String) procObj;
+        }
+        Object mapJson = saved.get("hookMapJson");
+        if (mapJson instanceof String) {
+            HookMap restoredMap = HookMap.fromJson((String) mapJson);
+            if (restoredMap != null) {
+                sHookMap = restoredMap;
+                sHookMapSource = "HotReload";
+                sHookMapTarget = restoredMap.aodVersionName + " (" + restoredMap.aodVersionCode + ") ["
+                        + restoredMap.countResolvedSlots() + "/" + restoredMap.totalSlotCount() + "]";
+            }
+        }
+        Object cfgJson = saved.get("configJson");
+        if (cfgJson instanceof String) {
+            sConfig = ConfigManager.Config.fromJsonString((String) cfgJson);
+        }
+        Object clsObj = saved.get("classLoaders");
+        if (clsObj instanceof List<?>) {
+            for (Object item : (List<?>) clsObj) {
+                if (item instanceof ClassLoader && !recoveredCls.contains(item)) {
+                    recoveredCls.add((ClassLoader) item);
+                }
+            }
+        }
+        Object cardsObj = saved.get("cards");
+        if (cardsObj instanceof List<?>) {
+            for (Object item : (List<?>) cardsObj) {
+                if (item instanceof View) ACTIVE_CARDS.add((View) item);
+            }
+        }
+        Object styledObj = saved.get("styledCards");
+        if (styledObj instanceof List<?>) {
+            for (Object item : (List<?>) styledObj) {
+                if (item instanceof View) InstanceTags.set(item, "nb_custom_applied", Boolean.TRUE);
+            }
+        }
+        Object cardStatesObj = saved.get("cardStates");
+        if (cardStatesObj instanceof List<?>) {
+            String[] keys = new String[]{
+                    "nb_lockscreen_mode", "nb_dozing", "nb_initial_dozing",
+                    "nb_dark_amount", "nb_expanded", "nb_card_state", "nb_cached_item"
+            };
+            for (Object entry : (List<?>) cardStatesObj) {
+                if (!(entry instanceof Object[])) continue;
+                Object[] row = (Object[]) entry;
+                if (row.length < keys.length + 1 || !(row[0] instanceof View)) continue;
+                for (int i = 0; i < keys.length; i++) {
+                    if (row[i + 1] != null) {
+                        InstanceTags.set(row[0], keys[i], row[i + 1]);
+                    }
+                }
+            }
+        }
+        Object blurObj = saved.get("blurViews");
+        if (blurObj instanceof List<?>) {
+            for (Object item : (List<?>) blurObj) {
+                if (item instanceof View) {
+                    View bv = (View) item;
+                    ACTIVE_GENUI_BLUR_VIEWS.add(bv);
+                    ensureGenUiAttachListener(bv, true);
+                }
+            }
+        }
+        Object blurStatesObj = saved.get("blurStates");
+        if (blurStatesObj instanceof List<?>) {
+            for (Object entry : (List<?>) blurStatesObj) {
+                if (!(entry instanceof Object[])) continue;
+                Object[] row = (Object[]) entry;
+                if (row.length < 4 || !(row[0] instanceof View)) continue;
+                if (row[1] != null) InstanceTags.set(row[0], "nb_genui_stylebox", row[1]);
+                if (row[2] != null) InstanceTags.set(row[0], "nb_genui_style", row[2]);
+                if (Boolean.TRUE.equals(row[3])) InstanceTags.set(row[0], "nb_genui_blur_applied", Boolean.TRUE);
+            }
+        }
+        Object guidingObj = saved.get("guidingViews");
+        if (guidingObj instanceof List<?>) {
+            for (Object item : (List<?>) guidingObj) {
+                if (item instanceof View) {
+                    View gv = (View) item;
+                    ACTIVE_GENUI_GUIDING_VIEWS.add(gv);
+                    ensureGenUiAttachListener(gv, false);
+                }
+            }
+        }
+    }
+
+    private static synchronized void installClassLoaderHook() {
+        if (sLoadClassHooked) return;
         try {
-            XposedHelpers.findAndHookMethod(
-                    ClassLoader.class,
-                    "loadClass",
-                    String.class,
-                    boolean.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                            String name = (String) param.args[0];
-                            if ("com.samsung.android.app.facewidget.pages.music.FaceWidgetMusicViewModel".equals(name)
-                                    || "com.samsung.android.app.facewidget.presentation.NowBarBriefCardView".equals(name)
-                                    || "com.samsung.android.app.facewidget.presentation.NowBarMediaCardView".equals(name)
-                                    || "com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView".equals(name)
-                                    || "com.samsung.android.app.facewidget.presentation.NowBarExternalViewCardView".equals(name)
-                                    || "com.samsung.android.app.facewidget.utils.NowBarCardStackView".equals(name)) {
-                                Class<?> cls = (Class<?>) param.getResult();
-                                if (cls != null) {
-                                    final ClassLoader cl = cls.getClassLoader();
-                                    if (cl != null && (!LAYER1_CLASSLOADERS.contains(cl) || !LAYER2_CLASSLOADERS.contains(cl))) {
-                                        Handler h = getMainHandler();
-                                        if (h != null) {
-                                            h.post(new Runnable() {
-                                                @Override
-                                                public void run() {
-                                                    hookAodPluginClassLoader(cl);
-                                                }
-                                            });
-                                        } else {
+            Method loadClass = ClassLoader.class.getDeclaredMethod("loadClass", String.class, boolean.class);
+            if (hookExecutable(loadClass, new XposedInterface.Hooker() {
+                @Override
+                public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    Object res = chain.proceed();
+                    if (res instanceof Class<?>) {
+                        Object nameObj = argAt(chain.getArgs(), 0);
+                        String name = nameObj instanceof String ? (String) nameObj : null;
+                        if ("com.samsung.android.app.facewidget.pages.music.FaceWidgetMusicViewModel".equals(name)
+                                || "com.samsung.android.app.facewidget.presentation.NowBarBriefCardView".equals(name)
+                                || "com.samsung.android.app.facewidget.presentation.NowBarMediaCardView".equals(name)
+                                || "com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView".equals(name)
+                                || "com.samsung.android.app.facewidget.presentation.NowBarExternalViewCardView".equals(name)
+                                || "com.samsung.android.app.facewidget.utils.NowBarCardStackView".equals(name)) {
+                            final ClassLoader cl = ((Class<?>) res).getClassLoader();
+                            if (cl != null && (!LAYER1_CLASSLOADERS.contains(cl) || !LAYER2_CLASSLOADERS.contains(cl))) {
+                                Handler h = getMainHandler();
+                                if (h != null) {
+                                    h.post(new Runnable() {
+                                        @Override
+                                        public void run() {
                                             hookAodPluginClassLoader(cl);
                                         }
-                                    }
+                                    });
+                                } else {
+                                    hookAodPluginClassLoader(cl);
                                 }
                             }
                         }
                     }
-            );
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + ": ClassLoader.loadClass hook error: " + t.getMessage());
-        }
-    }
-
-    private void hookSelfModuleStatus(ClassLoader cl) {
-        try {
-            Class<?> mainAct = XposedHelpers.findClassIfExists("io.github.tavataan.nowbarcolor.MainActivity", cl);
-            if (mainAct != null) {
-                XposedHelpers.findAndHookMethod(mainAct, "isModuleActiveInLsposed", new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        param.setResult(true);
-                    }
-                });
+                    return res;
+                }
+            }) != null) {
+                sLoadClassHooked = true;
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            logWarn("ClassLoader.loadClass hook error: " + t.getMessage());
+        }
     }
 
     private static Context resolveEarlyContext() {
@@ -581,13 +894,13 @@ public class NowBarHook extends XposedModule {
             } catch (Throwable ignored) {}
         }
 
-        HookMap xmap = HookMap.loadFromXSharedPrefs("io.github.tavataan.nowbarcolor");
-        if (xmap != null) {
-            if (aodPi == null || xmap.matchesTarget(aodPi.getLongVersionCode(), aodPi.lastUpdateTime)) {
-                sHookMapSource = "XSharedPrefs";
-                sHookMapTarget = xmap.aodVersionName + " (" + xmap.aodVersionCode + ") ["
-                        + xmap.countResolvedSlots() + "/" + xmap.totalSlotCount() + "]";
-                return xmap;
+        HookMap rmap = HookMap.loadFromRemotePrefs(getModuleRemotePrefs(HookMap.PREF_NAME));
+        if (rmap != null) {
+            if (aodPi == null || rmap.matchesTarget(aodPi.getLongVersionCode(), aodPi.lastUpdateTime)) {
+                sHookMapSource = "RemotePrefs";
+                sHookMapTarget = rmap.aodVersionName + " (" + rmap.aodVersionCode + ") ["
+                        + rmap.countResolvedSlots() + "/" + rmap.totalSlotCount() + "]";
+                return rmap;
             }
         }
 
@@ -603,7 +916,13 @@ public class NowBarHook extends XposedModule {
             }
         }
 
-        sHookMapSource = (xmap != null) ? "STALE_XSP" : "NULL";
+        if (sHookMap != null) {
+            if (aodPi == null || sHookMap.matchesTarget(aodPi.getLongVersionCode(), aodPi.lastUpdateTime)) {
+                return sHookMap;
+            }
+        }
+
+        sHookMapSource = (rmap != null) ? "STALE_REMOTE" : "NULL";
         return null;
     }
 
@@ -611,12 +930,7 @@ public class NowBarHook extends XposedModule {
         if (ctx == null || PENDING_LAYER2_CLASSLOADERS.isEmpty()) {
             return;
         }
-        if (sIoHandler == null) {
-            HandlerThread worker = new HandlerThread("NowBarColor-IO", android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            worker.start();
-            sIoHandler = new Handler(worker.getLooper());
-        }
-        sIoHandler.post(new Runnable() {
+        ensureIoHandler().post(new Runnable() {
             @Override
             public void run() {
                 final HookMap map = resolveVerifiedHookMap(ctx);
@@ -654,7 +968,7 @@ public class NowBarHook extends XposedModule {
 
         // Layer 1 + GenUI hooks (idempotent per ClassLoader, never depends on HookMap)
         if (LAYER1_CLASSLOADERS.add(cl)) {
-            XposedBridge.log(TAG + ": Installing Layer-1 NowBar hooks in ClassLoader: " + cl);
+            logInfo("Installing Layer-1 NowBar hooks in ClassLoader: " + cl);
             installLayer1Hooks(cl);
             hookGenUiClasses(cl);
         }
@@ -673,7 +987,7 @@ public class NowBarHook extends XposedModule {
             }
         } else {
             PENDING_LAYER2_CLASSLOADERS.add(cl);
-            XposedBridge.log(TAG + ": HookMap deferred (" + sHookMapSource + "); queued ClassLoader for retry.");
+            logInfo("HookMap deferred (" + sHookMapSource + "); queued ClassLoader for retry.");
             if (ctx != null) {
                 schedulePendingLayer2Install(ctx);
             }
