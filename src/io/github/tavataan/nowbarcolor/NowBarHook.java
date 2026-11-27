@@ -1780,162 +1780,166 @@ public class NowBarHook extends XposedModule {
     private static void hookGenUiClasses(final ClassLoader cl) {
         try {
             // 6a. StyleBox.updateBlur(View, Context, BaseStyle) -> applies SemBlurInfo with preset 54/62 to the GenUI FrameLayout pill
-            final Class<?> styleBoxClass = XposedHelpers.findClassIfExists(
+            final Class<?> styleBoxClass = ReflectionCache.findClass(
                     "com.samsung.android.genui.kit.nodes.StyleBox", cl);
             if (styleBoxClass != null) {
-                XposedBridge.hookAllMethods(styleBoxClass, "updateBlur", new XC_MethodHook() {
+                hookAllMethods(styleBoxClass, "updateBlur", new XposedInterface.Hooker() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (param.getThrowable() != null) {
-                            param.setThrowable(null);
-                        }
-                        if (param.args != null && param.args.length >= 1 && param.args[0] instanceof View) {
-                            View blurView = (View) param.args[0];
+                    public Object intercept(XposedInterface.Chain chain) {
+                        Object res = null;
+                        try {
+                            res = chain.proceed();
+                        } catch (Throwable ignored) {}
+                        List<Object> args = chain.getArgs();
+                        Object arg0 = argAt(args, 0);
+                        if (arg0 instanceof View) {
+                            View blurView = (View) arg0;
                             if (Boolean.TRUE.equals(InstanceTags.get(blurView, "nb_restoring_blur"))) {
-                                return;
+                                return res;
                             }
                             ACTIVE_GENUI_BLUR_VIEWS.add(blurView);
                             ensureSystemUiListeners(blurView.getContext());
                             ensureGenUiAttachListener(blurView, true);
-                            if (param.thisObject != null) {
-                                InstanceTags.set(blurView, "nb_genui_stylebox", param.thisObject);
+                            Object self = chain.getThisObject();
+                            if (self != null) {
+                                InstanceTags.set(blurView, "nb_genui_stylebox", self);
                             }
-                            if (param.args.length >= 3 && param.args[2] != null) {
-                                InstanceTags.set(blurView, "nb_genui_style", param.args[2]);
+                            Object arg2 = argAt(args, 2);
+                            if (arg2 != null) {
+                                InstanceTags.set(blurView, "nb_genui_style", arg2);
                             }
                             applyOrRestoreGenUiBlurView(blurView);
                         }
+                        return res;
                     }
                 });
             }
 
             // 6b. GuidingLightEffectLayout -> draws animated opaque AI shader on top of the GenUI pill
-            final Class<?> guidingLightClass = XposedHelpers.findClassIfExists(
+            final Class<?> guidingLightClass = ReflectionCache.findClass(
                     "com.samsung.android.genui.kit.nodes.GuidingLightEffectLayout", cl);
             if (guidingLightClass != null) {
-                XC_MethodHook glHook = new XC_MethodHook() {
+                XposedInterface.Hooker glHook = new XposedInterface.Hooker() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (param.thisObject instanceof View) {
-                            View glView = (View) param.thisObject;
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object res = chain.proceed();
+                        Object self = chain.getThisObject();
+                        if (self instanceof View) {
+                            View glView = (View) self;
                             ACTIVE_GENUI_GUIDING_VIEWS.add(glView);
                             ensureSystemUiListeners(glView.getContext());
                             ensureGenUiAttachListener(glView, false);
                             applyOrRestoreGenUiGuidingView(glView);
                         }
+                        return res;
                     }
                 };
                 String[] glMethods = new String[]{"setConfig", "updateAnimationState", "onAttachedToWindow"};
                 for (String mName : glMethods) {
-                    try {
-                        XposedBridge.hookAllMethods(guidingLightClass, mName, glHook);
-                    } catch (Throwable ignored) {}
+                    hookAllMethods(guidingLightClass, mName, glHook);
                 }
             }
 
             // 6c. BaseStyle.getBackgroundColor(), getBackgroundDarkColor() & getBackgroundAlpha() ->
             // Supply user's custom capsule color (targetArgb) directly to Compose Modifier.background,
             // while preserving small inner icon/action backgrounds untouched!
-            final Class<?> baseStyleClass = XposedHelpers.findClassIfExists(
+            final Class<?> baseStyleClass = ReflectionCache.findClass(
                     "com.samsung.android.genui.model.style.BaseStyle", cl);
             if (baseStyleClass != null) {
-                XC_MethodHook bgListHook = new XC_MethodHook() {
+                XposedInterface.Hooker bgListHook = new XposedInterface.Hooker() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        Object orig = param.getResult();
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object orig = chain.proceed();
                         if (!(orig instanceof List) || ((List<?>) orig).isEmpty()) {
-                            return;
+                            return orig;
                         }
-                        if (shouldCustomizeCatBrief() && isCapsuleRootBaseStyle(param.thisObject) && isAnyBriefCardCollapsed()) {
+                        Object self = chain.getThisObject();
+                        if (shouldCustomizeCatBrief() && isCapsuleRootBaseStyle(self) && isAnyBriefCardCollapsed()) {
                             ConfigManager.Config gcfg = sConfig;
                             float vis = resolveBriefVisibility(null);
                             if ((gcfg != null && gcfg.styleMode == ConfigManager.STYLE_BLUR)
                                     || (gcfg != null && gcfg.hideBgOnAod && vis < 0.995f)
                                     || hasAnyAttachedGenUiView()) {
-                                param.setResult(Arrays.asList(Color.TRANSPARENT, Color.TRANSPARENT));
-                                return;
+                                return Arrays.asList(Color.TRANSPARENT, Color.TRANSPARENT);
                             }
                             int[] grad = gcfg != null ? gcfg.resolveGradientArgbForCategory(ConfigManager.CAT_BRIEF) : null;
                             if (grad != null) {
-                                param.setResult(Arrays.asList(grad[0], grad[1]));
-                            } else {
-                                int targetArgb = resolveTargetArgbForCategory(ConfigManager.CAT_BRIEF);
-                                param.setResult(Arrays.asList(targetArgb, targetArgb));
+                                return Arrays.asList(grad[0], grad[1]);
                             }
+                            int targetArgb = resolveTargetArgbForCategory(ConfigManager.CAT_BRIEF);
+                            return Arrays.asList(targetArgb, targetArgb);
                         }
+                        return orig;
                     }
                 };
-                try {
-                    XposedBridge.hookAllMethods(baseStyleClass, "getBackgroundColor", bgListHook);
-                } catch (Throwable ignored) {}
-                try {
-                    XposedBridge.hookAllMethods(baseStyleClass, "getBackgroundDarkColor", bgListHook);
-                } catch (Throwable ignored) {}
-                try {
-                    XposedBridge.hookAllMethods(baseStyleClass, "getBackgroundStyle", new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            if (shouldCustomizeCatBrief() && isCapsuleRootBaseStyle(param.thisObject) && isAnyBriefCardCollapsed()) {
-                                ConfigManager.Config gcfg = sConfig;
-                                int[] grad = gcfg != null ? gcfg.resolveGradientArgbForCategory(ConfigManager.CAT_BRIEF) : null;
-                                if (grad != null) {
-                                    param.setResult("background_gradient");
-                                }
-                            }
-                        }
-                    });
-                } catch (Throwable ignored) {}
-                try {
-                    XposedBridge.hookAllMethods(baseStyleClass, "getBackgroundAlpha", new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            if (shouldCustomizeCatBrief() && isCapsuleRootBaseStyle(param.thisObject) && isAnyBriefCardCollapsed()) {
-                                param.setResult(null);
-                            }
-                        }
-                    });
-                } catch (Throwable ignored) {}
-                try {
-                    XposedBridge.hookAllMethods(baseStyleClass, "getStrokeStyle", new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            ConfigManager.Config gcfg = sConfig;
-                            if (gcfg != null && gcfg.hideBgOnAod
-                                    && shouldCustomizeCatBrief()
-                                    && isCapsuleRootBaseStyle(param.thisObject)
-                                    && isAnyBriefCardCollapsed()
-                                    && resolveBriefVisibility(null) < 0.995f) {
-                                param.setResult("without_stroke");
-                            }
-                        }
-                    });
-                } catch (Throwable ignored) {}
-                XC_MethodHook strokeColorHook = new XC_MethodHook() {
+                hookAllMethods(baseStyleClass, "getBackgroundColor", bgListHook);
+                hookAllMethods(baseStyleClass, "getBackgroundDarkColor", bgListHook);
+                hookAllMethods(baseStyleClass, "getBackgroundStyle", new XposedInterface.Hooker() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        Object orig = param.getResult();
-                        if (!(orig instanceof List) || ((List<?>) orig).isEmpty()) {
-                            return;
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object res = chain.proceed();
+                        Object self = chain.getThisObject();
+                        if (shouldCustomizeCatBrief() && isCapsuleRootBaseStyle(self) && isAnyBriefCardCollapsed()) {
+                            ConfigManager.Config gcfg = sConfig;
+                            int[] grad = gcfg != null ? gcfg.resolveGradientArgbForCategory(ConfigManager.CAT_BRIEF) : null;
+                            if (grad != null) {
+                                return "background_gradient";
+                            }
                         }
+                        return res;
+                    }
+                });
+                hookAllMethods(baseStyleClass, "getBackgroundAlpha", new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object res = chain.proceed();
+                        Object self = chain.getThisObject();
+                        if (shouldCustomizeCatBrief() && isCapsuleRootBaseStyle(self) && isAnyBriefCardCollapsed()) {
+                            return null;
+                        }
+                        return res;
+                    }
+                });
+                hookAllMethods(baseStyleClass, "getStrokeStyle", new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object res = chain.proceed();
                         ConfigManager.Config gcfg = sConfig;
+                        Object self = chain.getThisObject();
                         if (gcfg != null && gcfg.hideBgOnAod
                                 && shouldCustomizeCatBrief()
-                                && isCapsuleRootBaseStyle(param.thisObject)
+                                && isCapsuleRootBaseStyle(self)
                                 && isAnyBriefCardCollapsed()
                                 && resolveBriefVisibility(null) < 0.995f) {
-                            param.setResult(Arrays.asList(Color.TRANSPARENT, Color.TRANSPARENT));
+                            return "without_stroke";
                         }
+                        return res;
+                    }
+                });
+                XposedInterface.Hooker strokeColorHook = new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object orig = chain.proceed();
+                        if (!(orig instanceof List) || ((List<?>) orig).isEmpty()) {
+                            return orig;
+                        }
+                        ConfigManager.Config gcfg = sConfig;
+                        Object self = chain.getThisObject();
+                        if (gcfg != null && gcfg.hideBgOnAod
+                                && shouldCustomizeCatBrief()
+                                && isCapsuleRootBaseStyle(self)
+                                && isAnyBriefCardCollapsed()
+                                && resolveBriefVisibility(null) < 0.995f) {
+                            return Arrays.asList(Color.TRANSPARENT, Color.TRANSPARENT);
+                        }
+                        return orig;
                     }
                 };
-                try {
-                    XposedBridge.hookAllMethods(baseStyleClass, "getStrokeColor", strokeColorHook);
-                } catch (Throwable ignored) {}
-                try {
-                    XposedBridge.hookAllMethods(baseStyleClass, "getStrokeDarkColor", strokeColorHook);
-                } catch (Throwable ignored) {}
+                hookAllMethods(baseStyleClass, "getStrokeColor", strokeColorHook);
+                hookAllMethods(baseStyleClass, "getStrokeDarkColor", strokeColorHook);
             }
         } catch (Throwable t) {
-            XposedBridge.log(TAG + ": Error hooking GenUI classes: " + t.getMessage());
+            logWarn("Error hooking GenUI classes: " + t.getMessage());
         }
     }
 
@@ -1964,6 +1968,8 @@ public class NowBarHook extends XposedModule {
             h.post(new Runnable() {
                 @Override
                 public void run() {
+                    if (!sReceiverRegistered || appCtx != sSysUiContext) return;
+
                     // 1. Register BroadcastReceiver for instant updates from app, wallpaper, & screen wake/sleep
                     try {
                         IntentFilter filter = new IntentFilter();
@@ -2006,8 +2012,9 @@ public class NowBarHook extends XposedModule {
                         } else {
                             appCtx.registerReceiver(receiver, filter);
                         }
+                        sBroadcastReceiver = receiver;
                     } catch (Throwable t) {
-                        XposedBridge.log(TAG + ": BroadcastReceiver registration error: " + t.getMessage());
+                        logWarn("BroadcastReceiver registration error: " + t.getMessage());
                     }
 
                     // 2. Register ContentObserver on NowBarConfigProvider, Settings.System & Settings.Global
@@ -2033,31 +2040,37 @@ public class NowBarHook extends XposedModule {
                                 false,
                                 observer
                         );
+                        sConfigObserver = observer;
                     } catch (Throwable t) {
-                        XposedBridge.log(TAG + ": ContentObserver registration error: " + t.getMessage());
+                        logWarn("ContentObserver registration error: " + t.getMessage());
                     }
 
                     try {
+                        ContentObserver rtObserver = new ContentObserver(h) {
+                            @Override public void onChange(boolean selfChange) {
+                                CapsuleStyle.refreshAccessibility(appCtx);
+                                refreshAllActiveCards();
+                            }
+                        };
                         appCtx.getContentResolver().registerContentObserver(
-                                Settings.System.getUriFor("accessibility_reduce_transparency"), false,
-                                new ContentObserver(h) {
-                                    @Override public void onChange(boolean selfChange) {
-                                        CapsuleStyle.refreshAccessibility(appCtx);
-                                        refreshAllActiveCards();
-                                    }
-                                });
+                                Settings.System.getUriFor("accessibility_reduce_transparency"),
+                                false,
+                                rtObserver);
+                        sReduceTransparencyObserver = rtObserver;
                     } catch (Throwable ignored) {}
 
                     // 3. Register WallpaperManager.OnColorsChangedListener for live Lockscreen Wallpaper updates
                     try {
                         WallpaperManager wm = WallpaperManager.getInstance(appCtx);
                         if (wm != null) {
-                            wm.addOnColorsChangedListener(new WallpaperManager.OnColorsChangedListener() {
+                            WallpaperManager.OnColorsChangedListener wpListener = new WallpaperManager.OnColorsChangedListener() {
                                 @Override
                                 public void onColorsChanged(WallpaperColors colors, int which) {
                                     reloadConfigAndRefreshAll(appCtx, true);
                                 }
-                            }, h);
+                            };
+                            wm.addOnColorsChangedListener(wpListener, h);
+                            sWallpaperColorsListener = wpListener;
                         }
                     } catch (Throwable ignored) {}
                 }
