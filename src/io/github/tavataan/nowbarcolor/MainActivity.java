@@ -2247,6 +2247,7 @@ public class MainActivity extends Activity {
         // 4. Mode Row Buttons [ Color ] | [ Wallpaper ] | [ Degradado ] | [ Imagen ]
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setBaselineAligned(false);
         LinearLayout.LayoutParams modeRowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         modeRowLp.bottomMargin = dp(12);
@@ -2294,13 +2295,13 @@ public class MainActivity extends Activity {
         btnTabImage.setMaxLines(2);
         btnTabImage.setEllipsize(TextUtils.TruncateAt.END);
 
-        modeRow.addView(btnTabFixed, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        modeRow.addView(tabSpacer1, new LinearLayout.LayoutParams(dp(4), 1));
-        modeRow.addView(btnTabWallpaper, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
-        modeRow.addView(tabSpacer2, new LinearLayout.LayoutParams(dp(4), 1));
-        modeRow.addView(btnTabGradient, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        modeRow.addView(tabSpacer3, new LinearLayout.LayoutParams(dp(4), 1));
-        modeRow.addView(btnTabImage, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f));
+        modeRow.addView(btnTabFixed, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        modeRow.addView(tabSpacer1, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
+        modeRow.addView(btnTabWallpaper, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f));
+        modeRow.addView(tabSpacer2, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
+        modeRow.addView(btnTabGradient, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        modeRow.addView(tabSpacer3, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
+        modeRow.addView(btnTabImage, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
         card.addView(modeRow, modeRowLp);
 
         // 5. Container A: Fixed Palette Grid
