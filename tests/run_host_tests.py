@@ -481,6 +481,8 @@ public class View implements ViewParent {
  public boolean failGetter; public boolean attached=true; public int invalidations, backgrounds, blurSets; private Drawable bg; private final Drawable blurBg=new Drawable(); private boolean clip;
  private SemBlurInfo blur;
  public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){attach.add(l);}
+ public void removeOnAttachStateChangeListener(OnAttachStateChangeListener l){attach.remove(l);}
+ public java.util.List<OnAttachStateChangeListener> inspectAttachListeners(){return attach;}
  public ViewTreeObserver getViewTreeObserver(){return tree;}
  public boolean isAttachedToWindow(){return attached;}
  public void invalidate(){invalidations++;}
@@ -492,8 +494,8 @@ public class View implements ViewParent {
  public void semSetBlurInfo(SemBlurInfo b){blurSets++;blur=b;if(b!=null)bg=blurBg;else if(bg==blurBg)bg=null;}
  public SemBlurInfo semGetBlurInfo(){if(failGetter)throw new IllegalStateException();return blur;}
  public SemBlurInfo inspectBlur(){return blur;}
- public void detach(){attached=false;for(OnAttachStateChangeListener l:attach)l.onViewDetachedFromWindow(this);tree.alive=false;}
- public void attach(){tree=new ViewTreeObserver();attached=true;for(OnAttachStateChangeListener l:attach)l.onViewAttachedToWindow(this);}
+ public void detach(){attached=false;for(OnAttachStateChangeListener l:new ArrayList<>(attach))l.onViewDetachedFromWindow(this);tree.alive=false;}
+ public void attach(){tree=new ViewTreeObserver();attached=true;for(OnAttachStateChangeListener l:new ArrayList<>(attach))l.onViewAttachedToWindow(this);}
 }''',
 'android/view/SemBlurInfo.java': '''package android.view;
 public class SemBlurInfo {
@@ -534,25 +536,13 @@ public class ImageView extends android.view.View {
  private ColorStateList imageTint;
  public ColorStateList getImageTintList(){return imageTint;}
  public void setImageTintList(ColorStateList t){imageTint=t;} }''',
-'de/robv/android/xposed/XposedHelpers.java': '''package de.robv.android.xposed;
-import java.util.WeakHashMap; import java.util.HashMap;
-public class XposedHelpers {
- private static final WeakHashMap<Object,HashMap<String,Object>> fields=new WeakHashMap<>();
- public static int restorationReads;
- public static Object getAdditionalInstanceField(Object o,String k){
-  if(k.equals("nb_custom_applied"))restorationReads++;
-  return fields.containsKey(o)?fields.get(o).get(k):null;
- }
- public static Object setAdditionalInstanceField(Object o,String k,Object v){
-  if(!fields.containsKey(o))fields.put(o,new HashMap<String,Object>());
-  return fields.get(o).put(k,v);
- }
-}''',
 'io/github/tavataan/nowbarcolor/HostTests.java': '''package io.github.tavataan.nowbarcolor;
 import android.view.*; import android.graphics.drawable.*;
 import android.content.res.ColorStateList;
+import android.content.SharedPreferences;
 import java.lang.reflect.*;
-import de.robv.android.xposed.XposedHelpers;
+import java.util.*;
+import io.github.libxposed.api.*;
 public class HostTests {
  static int checks;
  static Field hookField(String name)throws Exception {Field f=NowBarHook.class.getDeclaredField(name);f.setAccessible(true);return f;}
