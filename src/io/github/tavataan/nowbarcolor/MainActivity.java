@@ -162,11 +162,18 @@ public class MainActivity extends Activity {
     private int mCurrentTab = TAB_GLOBAL;
 
     private final ExecutorService mScanExecutor = Executors.newSingleThreadExecutor();
+    private TextView mStatusBadge;
     private TextView mCompatTitleText;
     private TextView mCompatDetailText;
     private volatile HookMap mCachedHookMap;
     private volatile String mLastScanError;
     private volatile boolean mScanningAod = false;
+    private final NowBarApp.ServiceStateListener mServiceListener = new NowBarApp.ServiceStateListener() {
+        @Override
+        public void onServiceStateChanged(XposedService service) {
+            updateStatusBadge();
+        }
+    };
 
     private void showLanguageSelectionDialog() {
         final String[] langCodes = new String[]{
@@ -225,8 +232,10 @@ public class MainActivity extends Activity {
     }
     private final List<CategoryRowHolder> mCategoryRowHolders = new ArrayList<>();
 
-    // Hooked by NowBarHook or verified via SystemUI active flag
     public boolean isModuleActiveInLsposed() {
+        if (NowBarApp.isServiceConnected() && NowBarApp.hasRequiredScopes()) {
+            return true;
+        }
         try {
             return android.provider.Settings.System.getInt(getContentResolver(), "nowbar_color_hook_active", 0) == 1;
         } catch (Throwable ignored) {
