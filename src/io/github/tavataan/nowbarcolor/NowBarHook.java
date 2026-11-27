@@ -352,7 +352,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
         CardUpdate update = (CardUpdate) InstanceTags.get(card, "nb_update");
         if (update == null) {
             update = new CardUpdate(card);
-            XposedHelpers.setAdditionalInstanceField(card, "nb_update", update);
+            InstanceTags.set(card, "nb_update", update);
             ACTIVE_CARDS.add(card);
         }
         ensureSystemUiListeners(card.getContext());
@@ -707,7 +707,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
             protected void beforeHookedMethod(MethodHookParam param) {
                 if (param.thisObject instanceof View && param.args != null
                         && param.args.length >= 1 && expectedType.isInstance(param.args[0])) {
-                    XposedHelpers.setAdditionalInstanceField(param.thisObject, fieldKey, param.args[0]);
+                    InstanceTags.set(param.thisObject, fieldKey, param.args[0]);
                 }
             }
 
@@ -716,7 +716,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                 if (param.thisObject instanceof View) {
                     View card = (View) param.thisObject;
                     if (param.args != null && param.args.length >= 1 && expectedType.isInstance(param.args[0])) {
-                        XposedHelpers.setAdditionalInstanceField(card, fieldKey, param.args[0]);
+                        InstanceTags.set(card, fieldKey, param.args[0]);
                     }
                     if (wakeTransition) {
                         armWakeTransitionWatch(700L);
@@ -890,7 +890,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                                 if (param.thisObject instanceof View) {
                                     View card = (View) param.thisObject;
                                     if (param.args != null && param.args.length > 0 && param.args[0] != null) {
-                                        XposedHelpers.setAdditionalInstanceField(card, "nb_cached_item", param.args[0]);
+                                        InstanceTags.set(card, "nb_cached_item", param.args[0]);
                                     }
                                     syncOrKeepMediaOnTransition(card);
                                     requestCardUpdate(card);
@@ -911,7 +911,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                                 if (param.thisObject instanceof View) {
                                     View card = (View) param.thisObject;
                                     if (param.args != null && param.args.length > 0 && param.args[0] != null) {
-                                        XposedHelpers.setAdditionalInstanceField(card, "nb_cached_item", param.args[0]);
+                                        InstanceTags.set(card, "nb_cached_item", param.args[0]);
                                     }
                                     ConfigManager.Config cfg = sConfig;
                                     String catId = resolveCategoryForCard(card);
@@ -950,7 +950,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                                 if (param.thisObject instanceof View) {
                                     View card = (View) param.thisObject;
                                     if (param.args != null && param.args.length > 0 && param.args[0] != null) {
-                                        XposedHelpers.setAdditionalInstanceField(card, "nb_cached_item", param.args[0]);
+                                        InstanceTags.set(card, "nb_cached_item", param.args[0]);
                                     }
                                     armWakeTransitionWatch(900L);
                                     syncOrKeepMediaOnTransition(card);
@@ -1052,7 +1052,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                         protected void beforeHookedMethod(MethodHookParam param) {
                             if (param.thisObject instanceof View && param.args != null
                                     && param.args.length >= 1 && param.args[0] instanceof Integer) {
-                                XposedHelpers.setAdditionalInstanceField(param.thisObject, "nb_card_state", (Integer) param.args[0]);
+                                InstanceTags.set(param.thisObject, "nb_card_state", (Integer) param.args[0]);
                             }
                         }
 
@@ -1061,7 +1061,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                             if (param.thisObject instanceof View) {
                                 View card = (View) param.thisObject;
                                 if (param.args != null && param.args.length >= 1 && param.args[0] instanceof Integer) {
-                                    XposedHelpers.setAdditionalInstanceField(card, "nb_card_state", (Integer) param.args[0]);
+                                    InstanceTags.set(card, "nb_card_state", (Integer) param.args[0]);
                                 }
                                 armWakeTransitionWatch(1200L);
                                 syncOrKeepMediaOnTransition(card);
@@ -1387,10 +1387,10 @@ public class NowBarHook implements IXposedHookLoadPackage {
                             ensureSystemUiListeners(blurView.getContext());
                             ensureGenUiAttachListener(blurView, true);
                             if (param.thisObject != null) {
-                                XposedHelpers.setAdditionalInstanceField(blurView, "nb_genui_stylebox", param.thisObject);
+                                InstanceTags.set(blurView, "nb_genui_stylebox", param.thisObject);
                             }
                             if (param.args.length >= 3 && param.args[2] != null) {
-                                XposedHelpers.setAdditionalInstanceField(blurView, "nb_genui_style", param.args[2]);
+                                InstanceTags.set(blurView, "nb_genui_style", param.args[2]);
                             }
                             applyOrRestoreGenUiBlurView(blurView);
                         }
@@ -1784,11 +1784,11 @@ public class NowBarHook implements IXposedHookLoadPackage {
         }
         Handler h = getMainHandler();
         if (h == null) return;
-        XposedHelpers.setAdditionalInstanceField(card, "nb_doze_zero_scheduled", Boolean.TRUE);
+        InstanceTags.set(card, "nb_doze_zero_scheduled", Boolean.TRUE);
         h.postDelayed(new Runnable() {
             @Override
             public void run() {
-                XposedHelpers.setAdditionalInstanceField(card, "nb_doze_zero_scheduled", Boolean.FALSE);
+                InstanceTags.set(card, "nb_doze_zero_scheduled", Boolean.FALSE);
                 if (card.isAttachedToWindow()) {
                     requestCardUpdate(card);
                 }
@@ -1866,7 +1866,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
         if (darkAmount < 0.0f) darkAmount = 0.0f;
         if (darkAmount > 1.0f) darkAmount = 1.0f;
         if (darkAmount > 0.0f) {
-            XposedHelpers.setAdditionalInstanceField(card, "nb_doze_zero_since", null);
+            InstanceTags.set(card, "nb_doze_zero_since", null);
             return darkAmount;
         }
         boolean dozing = readCardDozing(card);
@@ -1883,13 +1883,13 @@ public class NowBarHook implements IXposedHookLoadPackage {
             briefScreenOn = activeAdapter().resolveBriefScreenOn(card);
         }
         if (!dozing && briefScreenOn) {
-            XposedHelpers.setAdditionalInstanceField(card, "nb_doze_zero_since", null);
+            InstanceTags.set(card, "nb_doze_zero_since", null);
             return 0.0f;
         }
         Long sinceNs = (Long) InstanceTags.get(card, "nb_doze_zero_since");
         long nowNs = System.nanoTime();
         if (sinceNs == null) {
-            XposedHelpers.setAdditionalInstanceField(card, "nb_doze_zero_since", nowNs);
+            InstanceTags.set(card, "nb_doze_zero_since", nowNs);
             scheduleAodZeroFallbackCheck(card);
             return 0.0f;
         }
@@ -1995,11 +1995,11 @@ public class NowBarHook implements IXposedHookLoadPackage {
         if (clamped >= 0.995f) {
             if (Boolean.TRUE.equals(InstanceTags.get(card, "nb_border_faded"))) {
                 border.setAlpha(1.0f);
-                XposedHelpers.setAdditionalInstanceField(card, "nb_border_faded", Boolean.FALSE);
+                InstanceTags.set(card, "nb_border_faded", Boolean.FALSE);
             }
         } else {
             border.setAlpha(clamped);
-            XposedHelpers.setAdditionalInstanceField(card, "nb_border_faded", Boolean.TRUE);
+            InstanceTags.set(card, "nb_border_faded", Boolean.TRUE);
         }
     }
 
@@ -2015,7 +2015,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
             restoreAdaptiveContentContrast(card);
             return;
         }
-        XposedHelpers.setAdditionalInstanceField(card, "nb_contrast_applied", Boolean.TRUE);
+        InstanceTags.set(card, "nb_contrast_applied", Boolean.TRUE);
         View normalRoot = findViewByEntryName(card, "normal_content_rootview");
         View targetRoot = normalRoot != null ? normalRoot : card;
         float density = 3.0f;
@@ -2034,7 +2034,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
         if (!Boolean.TRUE.equals(InstanceTags.get(card, "nb_contrast_applied"))) {
             return;
         }
-        XposedHelpers.setAdditionalInstanceField(card, "nb_contrast_applied", Boolean.FALSE);
+        InstanceTags.set(card, "nb_contrast_applied", Boolean.FALSE);
         View normalRoot = findViewByEntryName(card, "normal_content_rootview");
         View targetRoot = normalRoot != null ? normalRoot : card;
         applyContrastRecursive(targetRoot, 0, false, false, 3.0f, null);
@@ -2074,8 +2074,8 @@ public class NowBarHook implements IXposedHookLoadPackage {
             TextView tv = (TextView) node;
             Object savedFlag = InstanceTags.get(tv, "nb_contrast_saved");
             if ((applyDark || applyShadow) && !Boolean.TRUE.equals(savedFlag)) {
-                XposedHelpers.setAdditionalInstanceField(tv, "nb_orig_text_colors", tv.getTextColors());
-                XposedHelpers.setAdditionalInstanceField(tv, "nb_contrast_saved", Boolean.TRUE);
+                InstanceTags.set(tv, "nb_orig_text_colors", tv.getTextColors());
+                InstanceTags.set(tv, "nb_contrast_saved", Boolean.TRUE);
             }
             if (applyDark) {
                 tv.setTextColor(OneUiBlurSpec.DARK_CONTENT_COLOR);
@@ -2092,23 +2092,23 @@ public class NowBarHook implements IXposedHookLoadPackage {
                     tv.setTextColor((ColorStateList) orig);
                 }
                 tv.setShadowLayer(0f, 0f, 0f, 0);
-                XposedHelpers.setAdditionalInstanceField(tv, "nb_orig_text_colors", null);
-                XposedHelpers.setAdditionalInstanceField(tv, "nb_contrast_saved", Boolean.FALSE);
+                InstanceTags.set(tv, "nb_orig_text_colors", null);
+                InstanceTags.set(tv, "nb_contrast_saved", Boolean.FALSE);
             }
         } else if (node instanceof ImageView && isMonochromeControlImage(entry)) {
             ImageView iv = (ImageView) node;
             Object savedFlag = InstanceTags.get(iv, "nb_img_contrast_saved");
             if (applyDark) {
                 if (!Boolean.TRUE.equals(savedFlag)) {
-                    XposedHelpers.setAdditionalInstanceField(iv, "nb_orig_img_tint", iv.getImageTintList());
-                    XposedHelpers.setAdditionalInstanceField(iv, "nb_img_contrast_saved", Boolean.TRUE);
+                    InstanceTags.set(iv, "nb_orig_img_tint", iv.getImageTintList());
+                    InstanceTags.set(iv, "nb_img_contrast_saved", Boolean.TRUE);
                 }
                 iv.setImageTintList(darkTint);
             } else if (Boolean.TRUE.equals(savedFlag)) {
                 ColorStateList origTint = (ColorStateList) InstanceTags.get(iv, "nb_orig_img_tint");
                 iv.setImageTintList(origTint);
-                XposedHelpers.setAdditionalInstanceField(iv, "nb_orig_img_tint", null);
-                XposedHelpers.setAdditionalInstanceField(iv, "nb_img_contrast_saved", Boolean.FALSE);
+                InstanceTags.set(iv, "nb_orig_img_tint", null);
+                InstanceTags.set(iv, "nb_img_contrast_saved", Boolean.FALSE);
             }
         }
 
@@ -2218,7 +2218,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
 
                 View card = findEnclosingNowBarCard(blurView);
                 boolean drawBorderFg = (activeAdapter().resolveBorderStrokeView(card) == null);
-                XposedHelpers.setAdditionalInstanceField(blurView, "nb_genui_blur_applied", Boolean.TRUE);
+                InstanceTags.set(blurView, "nb_genui_blur_applied", Boolean.TRUE);
                 if (isImageMode) {
                     setCardViewImageAndStyle(blurView, imgSpec, cornerPx, vis, drawBorderFg);
                 } else {
@@ -2227,8 +2227,8 @@ public class NowBarHook implements IXposedHookLoadPackage {
             } else {
                 Object applied = InstanceTags.get(blurView, "nb_genui_blur_applied");
                 if (Boolean.TRUE.equals(applied)) {
-                    XposedHelpers.setAdditionalInstanceField(blurView, "nb_genui_blur_applied", Boolean.FALSE);
-                    XposedHelpers.setAdditionalInstanceField(blurView, "nb_restoring_blur", Boolean.TRUE);
+                    InstanceTags.set(blurView, "nb_genui_blur_applied", Boolean.FALSE);
+                    InstanceTags.set(blurView, "nb_restoring_blur", Boolean.TRUE);
                     try {
                         CapsuleStyle.restoreElevation(blurView);
                         restoreGradientIfNeeded(blurView);
@@ -2242,7 +2242,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                         }
                     } catch (Throwable ignored) {
                     } finally {
-                        XposedHelpers.setAdditionalInstanceField(blurView, "nb_restoring_blur", Boolean.FALSE);
+                        InstanceTags.set(blurView, "nb_restoring_blur", Boolean.FALSE);
                     }
                 }
             }
@@ -2256,7 +2256,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
         if (Boolean.TRUE.equals(InstanceTags.get(view, "nb_genui_attach_listener"))) {
             return;
         }
-        XposedHelpers.setAdditionalInstanceField(view, "nb_genui_attach_listener", Boolean.TRUE);
+        InstanceTags.set(view, "nb_genui_attach_listener", Boolean.TRUE);
         view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(View v) {
@@ -2324,7 +2324,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                 float density = glView.getContext().getResources().getDisplayMetrics().density;
                 float cornerPx = 34.0f * (density > 0f ? density : 3.0f);
 
-                XposedHelpers.setAdditionalInstanceField(glView, "nb_genui_gl_applied", Boolean.TRUE);
+                InstanceTags.set(glView, "nb_genui_gl_applied", Boolean.TRUE);
 
                 // Stop Samsung's opaque RuntimeShader on GuidingLightEffectLayout so our solid or blur pill shows cleanly.
                 if (Build.VERSION.SDK_INT >= 31) {
@@ -2358,7 +2358,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
             } else {
                 Object applied = InstanceTags.get(glView, "nb_genui_gl_applied");
                 if (Boolean.TRUE.equals(applied)) {
-                    XposedHelpers.setAdditionalInstanceField(glView, "nb_genui_gl_applied", Boolean.FALSE);
+                    InstanceTags.set(glView, "nb_genui_gl_applied", Boolean.FALSE);
                     CapsuleStyle.restoreElevation(glView);
                     glView.setAlpha(1.0f);
                     restoreGradientIfNeeded(glView);
@@ -2399,7 +2399,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
     private static void handleExpandTransition(View card, Boolean nextExpanded, boolean beforeCall) {
         if (card == null) return;
         if (nextExpanded != null) {
-            XposedHelpers.setAdditionalInstanceField(card, "nb_expanded", nextExpanded);
+            InstanceTags.set(card, "nb_expanded", nextExpanded);
         }
         if (beforeCall) {
             if (isCollapsedLockscreenCapsule(card)) {
@@ -2497,11 +2497,11 @@ public class NowBarHook implements IXposedHookLoadPackage {
                 || Boolean.TRUE.equals(InstanceTags.get(card, "nb_restoring"))) {
             return;
         }
-        XposedHelpers.setAdditionalInstanceField(card, "nb_applying", Boolean.TRUE);
+        InstanceTags.set(card, "nb_applying", Boolean.TRUE);
         try {
             applyExpandedMediaBackdropClear(card);
         } finally {
-            XposedHelpers.setAdditionalInstanceField(card, "nb_applying", Boolean.FALSE);
+            InstanceTags.set(card, "nb_applying", Boolean.FALSE);
         }
     }
 
@@ -2752,7 +2752,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
         if (Boolean.TRUE.equals(InstanceTags.get(card, "nb_applying"))) {
             return;
         }
-        XposedHelpers.setAdditionalInstanceField(card, "nb_applying", Boolean.TRUE);
+        InstanceTags.set(card, "nb_applying", Boolean.TRUE);
         try {
             ConfigManager.Config cfg = sConfig;
             if (cfg == null || !cfg.masterEnabled || !isCollapsedLockscreenCapsule(card)) {
@@ -2790,7 +2790,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
             if (radius <= 0f) radius = 100.0f;
 
             String clsName = card.getClass().getName();
-            XposedHelpers.setAdditionalInstanceField(card, "nb_custom_applied", Boolean.TRUE);
+            InstanceTags.set(card, "nb_custom_applied", Boolean.TRUE);
             int borderTint = isImageMode ? imgSpec.domColor : 0;
             applyBorderStroke(card, (useBlur || isImageMode) && vis > 0.005f, radius, vis, borderTint);
             int contrastStart = isImageMode ? imgSpec.contrastArgb : ((grad != null && grad.length >= 2) ? grad[0] : targetArgb);
@@ -2820,7 +2820,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             XposedBridge.log(TAG + ": applyOrRestoreCardBackground error: " + t.getMessage());
         } finally {
-            XposedHelpers.setAdditionalInstanceField(card, "nb_applying", Boolean.FALSE);
+            InstanceTags.set(card, "nb_applying", Boolean.FALSE);
         }
     }
 
@@ -3005,8 +3005,8 @@ public class NowBarHook implements IXposedHookLoadPackage {
         if (!Boolean.TRUE.equals(applied)) {
             return;
         }
-        XposedHelpers.setAdditionalInstanceField(card, "nb_custom_applied", Boolean.FALSE);
-        XposedHelpers.setAdditionalInstanceField(card, "nb_restoring", Boolean.TRUE);
+        InstanceTags.set(card, "nb_custom_applied", Boolean.FALSE);
+        InstanceTags.set(card, "nb_restoring", Boolean.TRUE);
         NowBarCardAdapter adapter = activeAdapter();
         try {
             applyBorderStroke(card, false, 100.0f, 1.0f);
@@ -3146,7 +3146,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                 adapter.triggerShapeRefresh(card, sHookMap);
             }
         } finally {
-            XposedHelpers.setAdditionalInstanceField(card, "nb_restoring", Boolean.FALSE);
+            InstanceTags.set(card, "nb_restoring", Boolean.FALSE);
         }
     }
 
