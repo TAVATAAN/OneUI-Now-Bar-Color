@@ -20,9 +20,13 @@ public class I18n {
         if (sCurrentLang != null) {
             return sCurrentLang;
         }
-        if (ctx != null) {
-            SharedPreferences prefs = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-            sCurrentLang = prefs.getString(PREF_KEY_LANG, LANG_AUTO);
+        if (ctx != null && NowBarApp.isUserUnlocked(ctx)) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+                sCurrentLang = prefs.getString(PREF_KEY_LANG, LANG_AUTO);
+            } catch (Throwable ignored) {
+                sCurrentLang = LANG_AUTO;
+            }
         } else {
             sCurrentLang = LANG_AUTO;
         }
@@ -31,9 +35,11 @@ public class I18n {
 
     public static void setLanguage(Context ctx, String lang) {
         sCurrentLang = lang;
-        if (ctx != null) {
-            SharedPreferences prefs = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-            prefs.edit().putString(PREF_KEY_LANG, lang).apply();
+        if (ctx != null && NowBarApp.isUserUnlocked(ctx)) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+                prefs.edit().putString(PREF_KEY_LANG, lang).apply();
+            } catch (Throwable ignored) {}
         }
     }
 
