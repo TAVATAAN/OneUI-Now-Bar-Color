@@ -435,6 +435,11 @@ public class I18n {
             case "diag_copied_toast": return "Diagnóstico copiado para a área de transferência";
             case "diag_dialog_title": return "Compatibilidade e Diagnóstico";
             case "rescan_btn": return "Re-escanear";
+            case "hot_reload_btn": return "Recarga a quente";
+            case "hot_reload_ok": return "Recarga a quente aplicada sem reiniciar a SystemUI.";
+            case "hot_reload_failed": return "Falha na recarga a quente: ";
+            case "hot_reload_none": return "Nenhum processo alvo ativo encontrado.";
+            case "scope_missing_warn": return "Módulo ativo, mas faltam escopos obrigatórios (SystemUI / AOD).";
             case "copy_btn": return "Copiar";
             case "sec_catalog_title": return "Catálogo de Cápsulas Now Bar (Ativação e Cor Individual)";
             case "sec_catalog_desc": return "Ative ou desative cada tipo de cápsula. Se desativada, manterá o fundo original da Samsung. Toque no botão de cor de cualquier cápsula para atribuir uma cor exclusiva diferente da global.";
