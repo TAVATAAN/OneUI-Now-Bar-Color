@@ -144,12 +144,12 @@ final class CapsuleStyle {
 
     static boolean isCustomBackgroundActive(View view) {
         if (view == null) return false;
-        State state = (State) XposedHelpers.getAdditionalInstanceField(view, "nb_style");
+        State state = (State) InstanceTags.get(view, "nb_style");
         return hasCustomBackground(state);
     }
 
     private static State state(View view) {
-        State state = (State) XposedHelpers.getAdditionalInstanceField(view, "nb_style");
+        State state = (State) InstanceTags.get(view, "nb_style");
         if (state == null) {
             state = new State();
             XposedHelpers.setAdditionalInstanceField(view, "nb_style", state);
@@ -175,13 +175,13 @@ final class CapsuleStyle {
 
     static void applyGlassBorder(View borderView, boolean enableGlassBorder, float corner, int dominantAccentRgb) {
         if (borderView == null) return;
-        Object savedFlag = XposedHelpers.getAdditionalInstanceField(borderView, "nb_border_saved");
+        Object savedFlag = InstanceTags.get(borderView, "nb_border_saved");
         if (enableGlassBorder) {
             if (!Boolean.TRUE.equals(savedFlag)) {
                 XposedHelpers.setAdditionalInstanceField(borderView, "nb_orig_border_bg", borderView.getBackground());
                 XposedHelpers.setAdditionalInstanceField(borderView, "nb_border_saved", Boolean.TRUE);
             }
-            Object existing = XposedHelpers.getAdditionalInstanceField(borderView, "nb_glass_border");
+            Object existing = InstanceTags.get(borderView, "nb_glass_border");
             SpecularBorderDrawable drawable;
             if (existing instanceof SpecularBorderDrawable) {
                 drawable = (SpecularBorderDrawable) existing;
@@ -194,7 +194,7 @@ final class CapsuleStyle {
                 borderView.setBackground(drawable);
             }
         } else if (Boolean.TRUE.equals(savedFlag)) {
-            Drawable orig = (Drawable) XposedHelpers.getAdditionalInstanceField(borderView, "nb_orig_border_bg");
+            Drawable orig = (Drawable) InstanceTags.get(borderView, "nb_orig_border_bg");
             if (borderView.getBackground() != orig) {
                 borderView.setBackground(orig);
             }
@@ -243,7 +243,7 @@ final class CapsuleStyle {
 
     static void restoreElevation(View view) {
         if (view == null) return;
-        State state = (State) XposedHelpers.getAdditionalInstanceField(view, "nb_style");
+        State state = (State) InstanceTags.get(view, "nb_style");
         if (state == null || !state.elevationManaged) return;
         if (state.hasCardElevation) {
             Method setCardElev = ReflectionCache.method(view.getClass(), "setCardElevation", float.class);
@@ -294,7 +294,7 @@ final class CapsuleStyle {
 
     private static void restoreForeground(View view) {
         if (view == null) return;
-        State state = (State) XposedHelpers.getAdditionalInstanceField(view, "nb_style");
+        State state = (State) InstanceTags.get(view, "nb_style");
         if (state != null && state.foregroundApplied) {
             view.setForeground(state.originalForeground);
             if (!hasCustomBackground(state)) view.setClipToOutline(state.originalClip);
@@ -305,7 +305,7 @@ final class CapsuleStyle {
 
     private static void releaseBackgroundGradient(View view) {
         if (view == null) return;
-        State state = (State) XposedHelpers.getAdditionalInstanceField(view, "nb_style");
+        State state = (State) InstanceTags.get(view, "nb_style");
         if (!hasCustomBackground(state)) return;
         view.setBackground(state.original);
         if (!state.foregroundApplied) view.setClipToOutline(state.originalClip);
@@ -413,7 +413,7 @@ final class CapsuleStyle {
     static boolean needsGradientRepair(View view) {
         if (view == null) return false;
         // Read only: don't allocate per-view state for native/non-gradient layers.
-        State state = (State) XposedHelpers.getAdditionalInstanceField(view, "nb_style");
+        State state = (State) InstanceTags.get(view, "nb_style");
         if (state == null) return false;
         if (state.solidApplied && state.solid != null) {
             return view.getBackground() != state.solid
@@ -502,7 +502,7 @@ final class CapsuleStyle {
             clearBlur(view);
             restoreGradient(view);
             boolean nativeColor = setNativeColor(view, Color.TRANSPARENT);
-            State existing = (State) XposedHelpers.getAdditionalInstanceField(view, "nb_style");
+            State existing = (State) InstanceTags.get(view, "nb_style");
             Drawable solidDrawable = existing != null ? existing.solid : null;
             if (nativeColor && view.getBackground() != null && view.getBackground() != solidDrawable) return;
             if (view.getBackground() != null) view.setBackground(null);
@@ -597,7 +597,7 @@ final class CapsuleStyle {
 
     private static boolean hasMaterialAncestor(View view) {
         for (ViewParent parent = view.getParent(); parent instanceof View; parent = parent.getParent()) {
-            State state = (State) XposedHelpers.getAdditionalInstanceField(parent, "nb_style");
+            State state = (State) InstanceTags.get(parent, "nb_style");
             if (state != null && state.materialApplied) return true;
         }
         return false;
@@ -773,7 +773,7 @@ final class CapsuleStyle {
     /** Don't clear blur Samsung has already replaced during an expansion transition. */
     static void releaseBlur(View view) {
         if (view == null) return;
-        State state = (State) XposedHelpers.getAdditionalInstanceField(view, "nb_style");
+        State state = (State) InstanceTags.get(view, "nb_style");
         if (state != null) {
             restoreHiddenAlpha(state);
             restoreForeground(view);
@@ -783,7 +783,7 @@ final class CapsuleStyle {
 
     static void clearBlur(View view) {
         if (view == null) return;
-        State state = (State) XposedHelpers.getAdditionalInstanceField(view, "nb_style");
+        State state = (State) InstanceTags.get(view, "nb_style");
         if (state != null) {
             state.materialApplied = false;
             state.blurDrawableRef = null;
