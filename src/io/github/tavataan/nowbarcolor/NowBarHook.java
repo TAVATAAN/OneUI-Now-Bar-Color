@@ -2333,7 +2333,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                     } catch (Throwable ignored) {}
                 }
                 try {
-                    Object gle = XposedHelpers.getObjectField(glView, "guidingLightEffect");
+                    Object gle = ReflectionCache.getFieldValue(glView, "guidingLightEffect");
                     if (gle != null) {
                         ReflectionCache.callMethod(gle, "j");
                     }
