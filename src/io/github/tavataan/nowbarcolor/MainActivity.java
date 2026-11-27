@@ -373,6 +373,13 @@ public class MainActivity extends Activity {
         setContentView(rootFrame);
         rootFrame.requestApplyInsets();
         refreshEntireUi(true);
+        NowBarApp.addServiceStateListener(mServiceListener, true);
+    }
+
+    @Override
+    protected void onDestroy() {
+        NowBarApp.removeServiceStateListener(mServiceListener);
+        super.onDestroy();
     }
 
     @Override
