@@ -3,10 +3,8 @@ package io.github.tavataan.nowbarcolor;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
-import de.robv.android.xposed.XSharedPreferences;
 import org.json.JSONObject;
 
-import java.io.File;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
