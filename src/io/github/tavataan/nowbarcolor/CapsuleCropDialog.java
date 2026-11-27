@@ -157,7 +157,7 @@ final class CapsuleCropDialog {
 
         LinearLayout toolsRow = new LinearLayout(ctx);
         toolsRow.setOrientation(LinearLayout.HORIZONTAL);
-        toolsRow.setGravity(Gravity.CENTER_VERTICAL);
+        toolsRow.setBaselineAligned(false);
         LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         trLp.topMargin = Math.round(12f * d);
@@ -181,15 +181,15 @@ final class CapsuleCropDialog {
             }
         });
 
-        toolsRow.addView(btnReset, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        toolsRow.addView(btnReset, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         View tGap = new View(ctx);
-        toolsRow.addView(tGap, new LinearLayout.LayoutParams(Math.round(8f * d), 1));
-        toolsRow.addView(btnGuide, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        toolsRow.addView(tGap, new LinearLayout.LayoutParams(Math.round(8f * d), ViewGroup.LayoutParams.MATCH_PARENT));
+        toolsRow.addView(btnGuide, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         card.addView(toolsRow, trLp);
 
         LinearLayout actionsRow = new LinearLayout(ctx);
         actionsRow.setOrientation(LinearLayout.HORIZONTAL);
-        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+        actionsRow.setBaselineAligned(false);
 
         final Button btnCancel = makePillButton(ctx, I18n.get(ctx, "cancel"), false, d);
         btnCancel.setTextColor(0xFFB0B8C8);
@@ -242,10 +242,10 @@ final class CapsuleCropDialog {
             }
         });
 
-        actionsRow.addView(btnCancel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actionsRow.addView(btnCancel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         View aGap = new View(ctx);
-        actionsRow.addView(aGap, new LinearLayout.LayoutParams(Math.round(8f * d), 1));
-        actionsRow.addView(btnSave, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
+        actionsRow.addView(aGap, new LinearLayout.LayoutParams(Math.round(8f * d), ViewGroup.LayoutParams.MATCH_PARENT));
+        actionsRow.addView(btnSave, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.3f));
         card.addView(actionsRow);
 
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
