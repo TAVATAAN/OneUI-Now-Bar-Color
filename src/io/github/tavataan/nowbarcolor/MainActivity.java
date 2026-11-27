@@ -1616,6 +1616,7 @@ public class MainActivity extends Activity {
 
         LinearLayout styleRow = new LinearLayout(this);
         styleRow.setOrientation(LinearLayout.HORIZONTAL);
+        styleRow.setBaselineAligned(false);
         LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         srlp.topMargin = dp(10);
@@ -1657,9 +1658,9 @@ public class MainActivity extends Activity {
             }
         });
 
-        styleRow.addView(mBtnStyleSolid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        styleRow.addView(gap, new LinearLayout.LayoutParams(dp(10), 1));
-        styleRow.addView(mBtnStyleBlur, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        styleRow.addView(mBtnStyleSolid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        styleRow.addView(gap, new LinearLayout.LayoutParams(dp(10), ViewGroup.LayoutParams.MATCH_PARENT));
+        styleRow.addView(mBtnStyleBlur, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         mColorFinishControlsContainer.addView(styleRow, srlp);
 
         // Primary Opacity / Blur Intensity Header Row
