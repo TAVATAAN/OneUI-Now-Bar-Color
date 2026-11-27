@@ -606,7 +606,7 @@ final class CapsuleStyle {
         if (blurFailureLogged) return;
         blurFailureLogged = true;
         Throwable cause = error.getCause() != null ? error.getCause() : error;
-        XposedBridge.log("NowBarColor: native blur unavailable; using color fallback: " + cause);
+        Log.w("NowBarColor", "native blur unavailable; using color fallback: " + cause);
     }
 
     private static Object buildBlur(int blurRadiusPx, float corner, int color, boolean dark, boolean withCurve) throws Exception {
