@@ -684,7 +684,7 @@ final class CapsuleStyle {
                         // A failed builder must never be reused (Samsung tracks its fields).
                         info = buildBlur(blurRadiusPx, corner, color, dark, false);
                         curveRejected = true;
-                        XposedBridge.log("NowBarColor: color curve rejected; using native radius-only blur");
+                        Log.w("NowBarColor", "color curve rejected; using native radius-only blur");
                     }
                 } else {
                     info = buildBlur(blurRadiusPx, corner, color, dark, false);
