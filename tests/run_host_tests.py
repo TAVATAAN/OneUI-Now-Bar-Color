@@ -216,8 +216,30 @@ public class Application extends android.content.Context { public void onCreate(
 'android/content/ContentProvider.java': """package android.content;
 public abstract class ContentProvider {
 private Context ctx;
-public void attachTestContext(Context c){ctx=c;}
+public void attachInfo(Context c,android.content.pm.ProviderInfo info){ctx=c;}
 public final Context getContext(){return ctx;} }""",
+'androidx/cardview/widget/CardView.java': """package androidx.cardview.widget;
+public class CardView extends android.view.View {
+public int lastCardBg;
+public void setCardBackgroundColor(int color){lastCardBg=color;}
+public void setCardBackgroundColor(android.content.res.ColorStateList color){if(color!=null)lastCardBg=color.getDefaultColor();} }""",
+'com/samsung/android/genui/model/style/BaseStyle.java': """package com.samsung.android.genui.model.style;
+import java.util.*;
+public class BaseStyle {
+public String backgroundStyle="solid";
+public List<Integer> getBackgroundColor(){return Arrays.asList(0xff000000,0xff000000);}
+public List<Integer> getBackgroundDarkColor(){return Arrays.asList(0xff000000,0xff000000);}
+public String getBackgroundStyle(){return backgroundStyle;}
+public Float getBackgroundAlpha(){return 1.0f;}
+public String getStrokeStyle(){return "stroke";}
+public List<Integer> getStrokeColor(){return Arrays.asList(0xffffffff,0xffffffff);}
+public List<Integer> getStrokeDarkColor(){return Arrays.asList(0xffffffff,0xffffffff);} }""",
+'com/samsung/android/genui/kit/nodes/StyleBox.java': """package com.samsung.android.genui.kit.nodes;
+import android.content.Context;
+import android.view.View;
+import com.samsung.android.genui.model.style.BaseStyle;
+public class StyleBox {
+public void updateBlur(View view,Context ctx,BaseStyle style){} }""",
 'android/util/LruCache.java': '''package android.util;
 import java.util.*;
 public class LruCache<K,V> {
