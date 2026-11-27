@@ -2938,7 +2938,7 @@ public class MainActivity extends Activity {
         // 9. Bottom Actions Row: [ ✨ Avanzado ] [ Cancelar ] [ Aplicar ]
         LinearLayout actionsRow = new LinearLayout(this);
         actionsRow.setOrientation(LinearLayout.HORIZONTAL);
-        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+        actionsRow.setBaselineAligned(false);
         LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         actionsLp.topMargin = dp(14);
@@ -2983,11 +2983,11 @@ public class MainActivity extends Activity {
         btnApply.setEllipsize(TextUtils.TruncateAt.END);
         btnApply.setBackground(roundRect(0xFF1477FF, dp(14), 1, 0xFF3367B8));
 
-        actionsRow.addView(btnAdvanced, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.05f));
-        actionsRow.addView(s1, new LinearLayout.LayoutParams(dp(6), 1));
-        actionsRow.addView(btnCancel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f));
-        actionsRow.addView(s2, new LinearLayout.LayoutParams(dp(6), 1));
-        actionsRow.addView(btnApply, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+        actionsRow.addView(btnAdvanced, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.05f));
+        actionsRow.addView(s1, new LinearLayout.LayoutParams(dp(6), ViewGroup.LayoutParams.MATCH_PARENT));
+        actionsRow.addView(btnCancel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.95f));
+        actionsRow.addView(s2, new LinearLayout.LayoutParams(dp(6), ViewGroup.LayoutParams.MATCH_PARENT));
+        actionsRow.addView(btnApply, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.15f));
         card.addView(actionsRow, actionsLp);
 
         btnAdvanced.setOnClickListener(new View.OnClickListener() {
