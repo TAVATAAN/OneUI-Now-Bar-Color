@@ -505,14 +505,7 @@ public class NowBarHook extends XposedModule {
             return;
         }
 
-        logInfo("Loaded into package " + pkg);
-
-        if ("com.samsung.android.app.aodservice".equals(pkg)) {
-            hookAodPluginClassLoader(param.getClassLoader());
-            return;
-        }
-
-        // Only hook main com.android.systemui process (skip :screenshot and :edgelighting subprocesses)
+        // Skip auxiliary subprocesses (:provider, :screenshot, :edgelighting) in both SystemUI and AOD_Service
         String processName = sProcessName;
         if (processName == null || processName.isEmpty()) {
             ApplicationInfo ai = param.getApplicationInfo();
@@ -521,6 +514,13 @@ public class NowBarHook extends XposedModule {
             }
         }
         if (processName != null && processName.contains(":")) {
+            return;
+        }
+
+        logInfo("Loaded into package " + pkg);
+
+        if ("com.samsung.android.app.aodservice".equals(pkg)) {
+            hookAodPluginClassLoader(param.getClassLoader());
             return;
         }
 
