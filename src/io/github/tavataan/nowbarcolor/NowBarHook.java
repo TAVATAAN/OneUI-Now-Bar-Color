@@ -2236,7 +2236,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                         Object styleBox = InstanceTags.get(blurView, "nb_genui_stylebox");
                         Object baseStyle = InstanceTags.get(blurView, "nb_genui_style");
                         if (styleBox != null && baseStyle != null) {
-                            XposedHelpers.callMethod(styleBox, "updateBlur", blurView, blurView.getContext(), baseStyle);
+                            ReflectionCache.callMethod(styleBox, "updateBlur", blurView, blurView.getContext(), baseStyle);
                         } else {
                             clearBlurInfo(blurView);
                         }
@@ -2335,7 +2335,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                 try {
                     Object gle = XposedHelpers.getObjectField(glView, "guidingLightEffect");
                     if (gle != null) {
-                        XposedHelpers.callMethod(gle, "j");
+                        ReflectionCache.callMethod(gle, "j");
                     }
                 } catch (Throwable ignored) {}
 
@@ -2941,7 +2941,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
             View briefBg = adapter.resolveBriefBackgroundView(card);
             if (briefBg != null) {
                 try {
-                    XposedHelpers.callMethod(briefBg, "setRadius", radius);
+                    ReflectionCache.callMethod(briefBg, "setRadius", radius);
                 } catch (Throwable ignored) {}
                 if (vis <= 0.005f) {
                     restoreGradientIfNeeded(briefBg);
@@ -3064,7 +3064,7 @@ public class NowBarHook implements IXposedHookLoadPackage {
                             adapter.restoreBriefCardExtra(card, activeMap, 0.0f);
                         } else if (adapter instanceof OneUi9Adapter) {
                             try {
-                                XposedHelpers.callMethod(card, "h", 0.0f);
+                                ReflectionCache.callMethod(card, "h", 0.0f);
                             } catch (Throwable ignored) {}
                         }
                     }
@@ -3091,14 +3091,14 @@ public class NowBarHook implements IXposedHookLoadPackage {
                 float curRadius = adapter.resolveMediaBlackAodRadius(card, 100.0f);
                 if (item != null && blackAodMethod != null) {
                     try {
-                        XposedHelpers.callMethod(card, blackAodMethod, item, curRadius);
+                        ReflectionCache.callMethod(card, blackAodMethod, item, curRadius);
                     } catch (Throwable ignored) {}
                 }
                 if (activeMap != null) {
                     adapter.restoreBriefCardExtra(card, activeMap, 0.0f);
                 } else if (adapter instanceof OneUi9Adapter) {
                     try {
-                        XposedHelpers.callMethod(card, "h", 0.0f);
+                        ReflectionCache.callMethod(card, "h", 0.0f);
                     } catch (Throwable ignored) {}
                 }
                 adapter.triggerShapeRefresh(card, activeMap);
