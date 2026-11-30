@@ -496,6 +496,7 @@ public final class HookMap {
     public String formatDiagnosticsLines() {
         StringBuilder sb = new StringBuilder();
         sb.append("Schema: v").append(schemaVersion)
+          .append(" | Target Pkg: ").append(targetPkg)
           .append(" | Target AOD: ").append(aodVersionName).append(" (").append(aodVersionCode).append(")\n");
         appendSlot(sb, "Core.baseCardClass", "baseCardClass", baseCardClass);
         appendSlot(sb, "Core.baseBindMethod", "baseBindMethod", baseBindMethod);
