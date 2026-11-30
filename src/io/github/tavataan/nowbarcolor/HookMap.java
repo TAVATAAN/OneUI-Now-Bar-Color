@@ -566,6 +566,7 @@ public final class HookMap {
         try {
             JSONObject o = new JSONObject();
             o.put("schema", schemaVersion);
+            o.put("targetPkg", nullToEmpty(targetPkg));
             o.put("ver", aodVersionCode);
             o.put("verName", aodVersionName);
             o.put("ts", aodLastUpdateTime);
@@ -609,6 +610,7 @@ public final class HookMap {
             JSONObject o = new JSONObject(raw);
             return new HookMap(
                     o.optInt("schema", 0),
+                    o.optString("targetPkg", AodScanner.AOD_PKG),
                     o.optLong("ver", -1L),
                     o.optString("verName", ""),
                     o.optLong("ts", -1L),
