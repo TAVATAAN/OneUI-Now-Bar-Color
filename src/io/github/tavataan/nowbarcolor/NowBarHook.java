@@ -60,6 +60,7 @@ public class NowBarHook extends XposedModule {
     private static final Set<View> ACTIVE_GENUI_GUIDING_VIEWS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
     private static final Set<View> MEDIA_BACKDROP_SURFACES = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
     private static final Set<View> MEDIA_PILL_SURFACES = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
+    private static final Set<View> STANDARD_CARD_SURFACES = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
     private static final List<XposedInterface.HookHandle> HOOK_HANDLES = new CopyOnWriteArrayList<>();
 
     private static volatile NowBarHook sModuleInstance = null;
