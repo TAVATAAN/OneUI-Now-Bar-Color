@@ -2277,9 +2277,9 @@ public class NowBarHook extends XposedModule {
             }
         }
         if (resolvedField != null) {
-            Object resolved = getFieldValue(card, resolvedField);
-            if (resolved instanceof Boolean) {
-                return (Boolean) resolved;
+            Boolean resolved = NowBarCardAdapter.getBooleanField(card, resolvedField);
+            if (resolved != null) {
+                return resolved;
             }
         }
         Object tracked = InstanceTags.get(card, trackedKey);
@@ -2288,9 +2288,9 @@ public class NowBarHook extends XposedModule {
         }
         if (legacyField != null && (setterName == null
                 || ReflectionCache.method(card.getClass(), setterName, boolean.class) == null)) {
-            Object legacy = getFieldValue(card, legacyField);
-            if (legacy instanceof Boolean) {
-                return (Boolean) legacy;
+            Boolean legacy = NowBarCardAdapter.getBooleanField(card, legacyField);
+            if (legacy != null) {
+                return legacy;
             }
         }
         return defVal;
