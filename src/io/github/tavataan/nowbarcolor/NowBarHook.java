@@ -1222,17 +1222,46 @@ public class NowBarHook extends XposedModule {
                 public Object intercept(XposedInterface.Chain chain) throws Throwable {
                     Object self = chain.getThisObject();
                     if (CapsuleStyle.isApplyingInternalStyle()
-                            || (MEDIA_BACKDROP_SURFACES.isEmpty() && MEDIA_PILL_SURFACES.isEmpty())
+                            || (MEDIA_BACKDROP_SURFACES.isEmpty()
+                                    && MEDIA_PILL_SURFACES.isEmpty()
+                                    && STANDARD_CARD_SURFACES.isEmpty())
                             || !(self instanceof View)) {
                         return chain.proceed();
                     }
                     View v = (View) self;
                     boolean isBackdrop = MEDIA_BACKDROP_SURFACES.contains(v);
                     boolean isPill = !isBackdrop && MEDIA_PILL_SURFACES.contains(v);
-                    if (!isBackdrop && !isPill) {
+                    boolean isStandard = !isBackdrop && !isPill && STANDARD_CARD_SURFACES.contains(v);
+                    if (!isBackdrop && !isPill && !isStandard) {
                         return chain.proceed();
                     }
                     View card = findEnclosingNowBarCard(v);
+                    if (isStandard) {
+                        ConfigManager.Config cfg = sConfig;
+                        String catId = card != null ? resolveCategoryForCard(card) : null;
+                        ConfigManager.CategoryConfig catCfg = (cfg != null && catId != null)
+                                ? cfg.getCategory(catId) : null;
+                        if (card == null || cfg == null || !cfg.masterEnabled
+                                || catCfg == null || !catCfg.enabled) {
+                            STANDARD_CARD_SURFACES.remove(v);
+                            return chain.proceed();
+                        }
+                        if (!isCollapsedLockscreenCapsule(card)) {
+                            return chain.proceed();
+                        }
+                        List<Object> args = chain.getArgs();
+                        if (args != null && args.size() >= 1) {
+                            boolean isImageMode = cfg.isImageActiveForCategory(catId);
+                            boolean useBlur = !isImageMode && (cfg.styleMode == ConfigManager.STYLE_BLUR);
+                            if (useBlur && getCardEffectiveVisibility(card, false) > 0.005f) {
+                                return null;
+                            }
+                            Object[] newArgs = args.toArray();
+                            newArgs[0] = null;
+                            return chain.proceed(newArgs);
+                        }
+                        return chain.proceed();
+                    }
                     if (card == null || !shouldCustomizeCatMedia() || isCardInSettingMode(card)) {
                         MEDIA_BACKDROP_SURFACES.remove(v);
                         MEDIA_PILL_SURFACES.remove(v);
