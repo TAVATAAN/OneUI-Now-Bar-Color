@@ -309,7 +309,11 @@ final class CapsuleImageProcessor {
         if (!writeWebp(baseCrop, cropFile, 92)) {
             return null;
         }
-        return bakeAndWrite(bakedFile, baseCrop, style, blurPercent, duotonePreset, wallPrimary, wallAccent);
+        BakeResult res = bakeAndWrite(bakedFile, baseCrop, style, blurPercent, duotonePreset, wallPrimary, wallAccent);
+        if (res != null) {
+            copyFileAtomic(bakedFile, getDeBakedImageFile(ctx, slot));
+        }
+        return res;
     }
 
     static BakeResult rebakeExistingCrop(
@@ -325,7 +329,11 @@ final class CapsuleImageProcessor {
             return null;
         }
         try {
-            return bakeAndWrite(bakedFile, baseCrop, style, blurPercent, duotonePreset, wallPrimary, wallAccent);
+            BakeResult res = bakeAndWrite(bakedFile, baseCrop, style, blurPercent, duotonePreset, wallPrimary, wallAccent);
+            if (res != null) {
+                copyFileAtomic(bakedFile, getDeBakedImageFile(ctx, slot));
+            }
+            return res;
         } finally {
             baseCrop.recycle();
         }
