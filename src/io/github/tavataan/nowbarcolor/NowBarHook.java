@@ -3378,6 +3378,7 @@ public class NowBarHook extends XposedModule {
             outerGlow.setAlpha(0.0f);
         }
         if (mpsmContainer != null && (mpsmContainer.getVisibility() == View.VISIBLE || vis <= 0.005f)) {
+            STANDARD_CARD_SURFACES.add(mpsmContainer);
             if (imgSpec != null) {
                 setCardViewImageAndStyle(mpsmContainer, imgSpec, radius, vis, drawBorderInFg);
             } else {
@@ -3385,6 +3386,7 @@ public class NowBarHook extends XposedModule {
             }
         }
         if (cardContainer != null) {
+            STANDARD_CARD_SURFACES.add(cardContainer);
             if (imgSpec != null) {
                 setCardViewImageAndStyle(cardContainer, imgSpec, radius, vis, drawBorderInFg);
             } else {
