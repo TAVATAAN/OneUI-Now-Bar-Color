@@ -3594,6 +3594,8 @@ public class NowBarHook extends XposedModule {
             } else {
                 View cardContainer = adapter.resolveCardContainer(card);
                 View mpsmContainer = adapter.resolveMpsmContainer(card);
+                if (cardContainer != null) STANDARD_CARD_SURFACES.remove(cardContainer);
+                if (mpsmContainer != null) STANDARD_CARD_SURFACES.remove(mpsmContainer);
                 CapsuleStyle.restoreElevation(cardContainer);
                 CapsuleStyle.restoreElevation(mpsmContainer);
                 restoreGradientIfNeeded(cardContainer);
