@@ -322,7 +322,56 @@ public final class HookMap {
             String settingsHelperClass,
             String showNotiLockscreenMethod,
             Map<String, String> slotStatuses) {
+        this(schemaVersion, AodScanner.AOD_PKG, aodVersionCode, aodVersionName, aodLastUpdateTime,
+                baseCardClass, baseBindMethod, baseBlurMethod, baseColorMethod,
+                stackViewClass, stackRefreshMethod,
+                baseShapeMethod, baseProgressBgMethod, baseStateMethod,
+                baseExpandMethod, baseSetExpandStateMethod, baseDarkModeMethod,
+                baseClearContainerBgMethod, baseAodDrawableMethod,
+                baseLockscreenModeField, baseDozingField, baseExpandField,
+                mediaCardClass, mediaForegroundMethod, mediaBlackAodMethod,
+                briefCardClass, briefBgColorMethod, briefResetBgMethod,
+                gradViewClass, gradHideMethod,
+                settingsHelperClass, showNotiLockscreenMethod, slotStatuses);
+    }
+
+    public HookMap(
+            int schemaVersion,
+            String targetPkg,
+            long aodVersionCode,
+            String aodVersionName,
+            long aodLastUpdateTime,
+            String baseCardClass,
+            String baseBindMethod,
+            String baseBlurMethod,
+            String baseColorMethod,
+            String stackViewClass,
+            String stackRefreshMethod,
+            String baseShapeMethod,
+            String baseProgressBgMethod,
+            String baseStateMethod,
+            String baseExpandMethod,
+            String baseSetExpandStateMethod,
+            String baseDarkModeMethod,
+            String baseClearContainerBgMethod,
+            String baseAodDrawableMethod,
+            String baseLockscreenModeField,
+            String baseDozingField,
+            String baseExpandField,
+            String mediaCardClass,
+            String mediaForegroundMethod,
+            String mediaBlackAodMethod,
+            String briefCardClass,
+            String briefBgColorMethod,
+            String briefResetBgMethod,
+            String gradViewClass,
+            String gradHideMethod,
+            String settingsHelperClass,
+            String showNotiLockscreenMethod,
+            Map<String, String> slotStatuses) {
         this.schemaVersion = schemaVersion;
+        String cleanPkg = emptyToNull(targetPkg);
+        this.targetPkg = cleanPkg != null ? cleanPkg : AodScanner.AOD_PKG;
         this.aodVersionCode = aodVersionCode;
         this.aodVersionName = aodVersionName != null ? aodVersionName : "";
         this.aodLastUpdateTime = aodLastUpdateTime;
@@ -361,7 +410,13 @@ public final class HookMap {
     }
 
     public boolean matchesTarget(long installedVersionCode, long installedLastUpdate) {
+        return matchesTarget(AodScanner.AOD_PKG, installedVersionCode, installedLastUpdate);
+    }
+
+    public boolean matchesTarget(String installedPkg, long installedVersionCode, long installedLastUpdate) {
+        String pkg = emptyToNull(installedPkg);
         return schemaVersion == SCHEMA_VERSION
+                && (pkg == null || targetPkg.equals(pkg))
                 && aodVersionCode == installedVersionCode
                 && aodLastUpdateTime == installedLastUpdate;
     }
