@@ -249,9 +249,58 @@ public abstract class NowBarCardAdapter {
         return null;
     }
 
+    static Boolean getBooleanField(Object obj, String fieldName) {
+        if (obj == null || fieldName == null) return null;
+        try {
+            Field f = ReflectionCache.field(obj.getClass(), fieldName);
+            if (f == null) return null;
+            Class<?> t = f.getType();
+            if (t != boolean.class && t != Boolean.class) return null;
+            Object val = f.get(obj);
+            return (val instanceof Boolean) ? (Boolean) val : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static Float getFloatField(Object obj, String fieldName) {
+        if (obj == null || fieldName == null) return null;
+        try {
+            Field f = ReflectionCache.field(obj.getClass(), fieldName);
+            if (f == null) return null;
+            Class<?> t = f.getType();
+            if (t != float.class && t != Float.class) return null;
+            Object val = f.get(obj);
+            return (val instanceof Float) ? (Float) val : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static Integer getIntField(Object obj, String fieldName) {
+        if (obj == null || fieldName == null) return null;
+        try {
+            Field f = ReflectionCache.field(obj.getClass(), fieldName);
+            if (f == null) return null;
+            Class<?> t = f.getType();
+            if (t != int.class && t != Integer.class) return null;
+            Object val = f.get(obj);
+            return (val instanceof Integer) ? (Integer) val : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     static View getViewField(Object obj, String fieldName) {
-        Object val = getFieldValue(obj, fieldName);
-        return (val instanceof View) ? (View) val : null;
+        if (obj == null || fieldName == null) return null;
+        try {
+            Field f = ReflectionCache.field(obj.getClass(), fieldName);
+            if (f == null || !View.class.isAssignableFrom(f.getType())) return null;
+            Object val = f.get(obj);
+            return (val instanceof View) ? (View) val : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     static Object callMethodNoArgs(Object obj, String methodName) {
@@ -281,6 +330,16 @@ public abstract class NowBarCardAdapter {
     static float callFloatGetter(Object obj, String getterName, float defVal) {
         Object val = callMethodNoArgs(obj, getterName);
         return (val instanceof Float) ? (Float) val : defVal;
+    }
+
+    static Boolean callBooleanGetter(Object obj, String getterName) {
+        Object val = callMethodNoArgs(obj, getterName);
+        return (val instanceof Boolean) ? (Boolean) val : null;
+    }
+
+    static int callIntGetter(Object obj, String getterName, int defVal) {
+        Object val = callMethodNoArgs(obj, getterName);
+        return (val instanceof Integer) ? (Integer) val : defVal;
     }
 
     private static Chronometer findFirstChronometer(View node, int depth) {
