@@ -367,6 +367,7 @@ public final class AodScanner {
 
                 HookMap map = new HookMap(
                         HookMap.SCHEMA_VERSION,
+                        targetPkg,
                         verCode,
                         verName,
                         lastUpdate,
