@@ -2475,11 +2475,8 @@ public class NowBarHook extends XposedModule {
             return;
         }
         boolean applyDark = OneUiBlurSpec.needsDarkForeground(startArgb, endArgb, useBlur);
-        boolean applyShadow = !applyDark && OneUiBlurSpec.needsContrastShadow(startArgb, endArgb, useBlur);
-        if (!applyDark && !applyShadow) {
-            restoreAdaptiveContentContrast(card);
-            return;
-        }
+        boolean applyLight = !applyDark;
+        boolean applyShadow = applyLight && OneUiBlurSpec.needsContrastShadow(startArgb, endArgb, useBlur);
         InstanceTags.set(card, "nb_contrast_applied", Boolean.TRUE);
         View normalRoot = findViewByEntryName(card, "normal_content_rootview");
         View targetRoot = normalRoot != null ? normalRoot : card;
@@ -2490,8 +2487,9 @@ public class NowBarHook extends XposedModule {
                 if (d > 0f) density = d;
             }
         } catch (Throwable ignored) {}
-        ColorStateList darkTint = applyDark ? ColorStateList.valueOf(OneUiBlurSpec.DARK_CONTENT_COLOR) : null;
-        applyContrastRecursive(targetRoot, 0, applyDark, applyShadow, density, darkTint);
+        ColorStateList contentTint = ColorStateList.valueOf(
+                applyDark ? OneUiBlurSpec.DARK_CONTENT_COLOR : Color.WHITE);
+        applyContrastRecursive(targetRoot, 0, applyDark, applyLight, applyShadow, density, contentTint);
     }
 
     private static void restoreAdaptiveContentContrast(View card) {
@@ -2502,7 +2500,7 @@ public class NowBarHook extends XposedModule {
         InstanceTags.set(card, "nb_contrast_applied", Boolean.FALSE);
         View normalRoot = findViewByEntryName(card, "normal_content_rootview");
         View targetRoot = normalRoot != null ? normalRoot : card;
-        applyContrastRecursive(targetRoot, 0, false, false, 3.0f, null);
+        applyContrastRecursive(targetRoot, 0, false, false, false, 3.0f, null);
     }
 
     private static boolean shouldSkipContrastSubtree(String entryName) {
@@ -2529,28 +2527,30 @@ public class NowBarHook extends XposedModule {
     }
 
     private static void applyContrastRecursive(
-            View node, int depth, boolean applyDark, boolean applyShadow,
-            float density, ColorStateList darkTint) {
+            View node, int depth, boolean applyDark, boolean applyLight, boolean applyShadow,
+            float density, ColorStateList contentTint) {
         if (node == null || depth > 5) return;
         String entry = getResourceEntryNameSafe(node);
         if (shouldSkipContrastSubtree(entry)) return;
 
+        boolean applyingCustom = applyDark || applyLight;
         if (node instanceof TextView) {
             TextView tv = (TextView) node;
             Object savedFlag = InstanceTags.get(tv, "nb_contrast_saved");
-            if ((applyDark || applyShadow) && !Boolean.TRUE.equals(savedFlag)) {
+            if (applyingCustom && !Boolean.TRUE.equals(savedFlag)) {
                 InstanceTags.set(tv, "nb_orig_text_colors", tv.getTextColors());
                 InstanceTags.set(tv, "nb_contrast_saved", Boolean.TRUE);
             }
             if (applyDark) {
                 tv.setTextColor(OneUiBlurSpec.DARK_CONTENT_COLOR);
                 tv.setShadowLayer(0f, 0f, 0f, 0);
-            } else if (applyShadow) {
-                Object orig = InstanceTags.get(tv, "nb_orig_text_colors");
-                if (orig instanceof ColorStateList) {
-                    tv.setTextColor((ColorStateList) orig);
+            } else if (applyLight) {
+                tv.setTextColor(Color.WHITE);
+                if (applyShadow) {
+                    tv.setShadowLayer(2.2f * density, 0f, 0.7f * density, OneUiBlurSpec.CONTRAST_SHADOW_COLOR);
+                } else {
+                    tv.setShadowLayer(0f, 0f, 0f, 0);
                 }
-                tv.setShadowLayer(2.2f * density, 0f, 0.7f * density, OneUiBlurSpec.CONTRAST_SHADOW_COLOR);
             } else if (Boolean.TRUE.equals(savedFlag)) {
                 Object orig = InstanceTags.get(tv, "nb_orig_text_colors");
                 if (orig instanceof ColorStateList) {
@@ -2563,12 +2563,12 @@ public class NowBarHook extends XposedModule {
         } else if (node instanceof ImageView && isMonochromeControlImage(entry)) {
             ImageView iv = (ImageView) node;
             Object savedFlag = InstanceTags.get(iv, "nb_img_contrast_saved");
-            if (applyDark) {
+            if (applyingCustom) {
                 if (!Boolean.TRUE.equals(savedFlag)) {
                     InstanceTags.set(iv, "nb_orig_img_tint", iv.getImageTintList());
                     InstanceTags.set(iv, "nb_img_contrast_saved", Boolean.TRUE);
                 }
-                iv.setImageTintList(darkTint);
+                iv.setImageTintList(contentTint);
             } else if (Boolean.TRUE.equals(savedFlag)) {
                 ColorStateList origTint = (ColorStateList) InstanceTags.get(iv, "nb_orig_img_tint");
                 iv.setImageTintList(origTint);
@@ -2581,7 +2581,8 @@ public class NowBarHook extends XposedModule {
             ViewGroup vg = (ViewGroup) node;
             int count = vg.getChildCount();
             for (int i = 0; i < count; i++) {
-                applyContrastRecursive(vg.getChildAt(i), depth + 1, applyDark, applyShadow, density, darkTint);
+                applyContrastRecursive(
+                        vg.getChildAt(i), depth + 1, applyDark, applyLight, applyShadow, density, contentTint);
             }
         }
     }
