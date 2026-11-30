@@ -79,8 +79,29 @@ final class CapsuleImageProcessor {
         return sanitizeSlot("cat_" + categoryId);
     }
 
+    static Context getDeviceProtectedContext(Context ctx) {
+        if (ctx == null) return null;
+        if (Build.VERSION.SDK_INT >= 24 && !ctx.isDeviceProtectedStorage()) {
+            try {
+                Context de = ctx.createDeviceProtectedStorageContext();
+                if (de != null) return de;
+            } catch (Throwable ignored) {}
+        }
+        return ctx;
+    }
+
     static File getImageDir(Context ctx) {
         File dir = new File(ctx.getFilesDir(), IMAGE_DIR);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    static File getDeImageDir(Context ctx) {
+        Context deCtx = getDeviceProtectedContext(ctx);
+        if (deCtx == null) return null;
+        File dir = new File(deCtx.getFilesDir(), IMAGE_DIR);
         if (!dir.exists()) {
             dir.mkdirs();
         }
@@ -97,6 +118,56 @@ final class CapsuleImageProcessor {
         String slot = sanitizeSlot(rawSlot);
         if (ctx == null || slot == null) return null;
         return new File(getImageDir(ctx), "capsule_img_" + slot + ".webp");
+    }
+
+    static File getDeBakedImageFile(Context ctx, String rawSlot) {
+        String slot = sanitizeSlot(rawSlot);
+        if (ctx == null || slot == null) return null;
+        File dir = getDeImageDir(ctx);
+        return dir != null ? new File(dir, "capsule_img_" + slot + ".webp") : null;
+    }
+
+    static void syncExistingBakedImagesToDe(Context ctx) {
+        if (ctx == null || !NowBarApp.isUserUnlocked(ctx)) return;
+        try {
+            File ceDir = getImageDir(ctx);
+            File deDir = getDeImageDir(ctx);
+            if (ceDir == null || deDir == null || ceDir.equals(deDir)) return;
+            File[] files = ceDir.listFiles();
+            if (files == null) return;
+            for (File ceFile : files) {
+                if (ceFile == null || !ceFile.isFile()) continue;
+                String name = ceFile.getName();
+                if (!name.startsWith("capsule_img_") || !name.endsWith(".webp")) continue;
+                File deFile = new File(deDir, name);
+                if (!deFile.isFile() || ceFile.lastModified() > deFile.lastModified() || ceFile.length() != deFile.length()) {
+                    copyFileAtomic(ceFile, deFile);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    static boolean copyFileAtomic(File src, File dst) {
+        if (src == null || dst == null || !src.isFile() || src.equals(dst)) return false;
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File tmp = new File(dst.getParentFile(), dst.getName() + ".tmp");
+        try (java.io.FileInputStream in = new java.io.FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            out.getFD().sync();
+        } catch (Throwable t) {
+            tmp.delete();
+            return false;
+        }
+        if (dst.exists()) dst.delete();
+        if (tmp.renameTo(dst)) return true;
+        tmp.delete();
+        return false;
     }
 
     static boolean hasCroppedSource(Context ctx, String slot) {
