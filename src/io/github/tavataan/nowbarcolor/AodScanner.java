@@ -32,6 +32,8 @@ import java.util.Set;
  */
 public final class AodScanner {
     public static final String AOD_PKG = "com.samsung.android.app.aodservice";
+    public static final String CLOCKPACK_PKG = "com.samsung.android.app.clockpack";
+    private static final String[] TARGET_PKGS = { AOD_PKG, CLOCKPACK_PKG };
     private static final String SEARCH_PKG = "com.samsung.android.app";
     private static final Object SCAN_LOCK = new Object();
 
@@ -54,18 +56,31 @@ public final class AodScanner {
         }
     }
 
+    public static PackageInfo resolveTargetPackageInfo(Context ctx) {
+        if (ctx == null) return null;
+        PackageManager pm = ctx.getPackageManager();
+        if (pm == null) return null;
+        for (String pkg : TARGET_PKGS) {
+            try {
+                PackageInfo pi = pm.getPackageInfo(pkg, 0);
+                if (pi != null) return pi;
+            } catch (PackageManager.NameNotFoundException ignored) {
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
     public static ScanResult scanInstalledAod(Context ctx) {
         synchronized (SCAN_LOCK) {
-            PackageInfo pi;
-            try {
-                pi = ctx.getPackageManager().getPackageInfo(AOD_PKG, 0);
-            } catch (PackageManager.NameNotFoundException e) {
-                return new ScanResult(null, "AOD_Service not installed");
+            PackageInfo pi = resolveTargetPackageInfo(ctx);
+            if (pi == null) {
+                return new ScanResult(null, "AOD_Service / ClockPack not installed");
             }
 
+            String targetPkg = (pi.packageName != null && !pi.packageName.isEmpty()) ? pi.packageName : AOD_PKG;
             String apkPath = pi.applicationInfo != null ? pi.applicationInfo.sourceDir : null;
             if (apkPath == null || apkPath.isEmpty()) {
-                return new ScanResult(null, "AOD_Service sourceDir unavailable");
+                return new ScanResult(null, targetPkg + " sourceDir unavailable");
             }
 
             long verCode = pi.getLongVersionCode();
