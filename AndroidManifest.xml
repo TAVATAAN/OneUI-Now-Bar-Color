@@ -12,6 +12,7 @@
 
     <queries>
         <package android:name="com.samsung.android.app.aodservice" />
+        <package android:name="com.samsung.android.app.clockpack" />
         <package android:name="com.android.systemui" />
     </queries>
 
@@ -34,6 +35,7 @@
         <provider
             android:name=".NowBarConfigProvider"
             android:authorities="io.github.tavataan.nowbarcolor.provider"
+            android:directBootAware="true"
             android:exported="true" />
 
         <activity
