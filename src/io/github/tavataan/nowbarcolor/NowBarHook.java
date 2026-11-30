@@ -891,20 +891,26 @@ public class NowBarHook extends XposedModule {
         return null;
     }
 
+    static HookMap getHookMap() {
+        return sHookMap;
+    }
+
+    private static String formatHookMapTarget(HookMap map) {
+        if (map == null) return "NONE";
+        return map.targetPkg + " | " + map.aodVersionName + " (" + map.aodVersionCode + ") ["
+                + map.countResolvedSlots() + "/" + map.totalSlotCount() + "]";
+    }
+
     private static HookMap resolveVerifiedHookMap(Context ctx) {
-        PackageInfo aodPi = null;
-        if (ctx != null) {
-            try {
-                aodPi = ctx.getPackageManager().getPackageInfo(AodScanner.AOD_PKG, 0);
-            } catch (Throwable ignored) {}
-        }
+        PackageInfo targetPi = AodScanner.resolveTargetPackageInfo(ctx);
+        String targetPkg = targetPi != null ? targetPi.packageName : null;
 
         HookMap rmap = HookMap.loadFromRemotePrefs(getModuleRemotePrefs(HookMap.PREF_NAME));
         if (rmap != null) {
-            if (aodPi == null || rmap.matchesTarget(aodPi.getLongVersionCode(), aodPi.lastUpdateTime)) {
+            if (targetPi == null || rmap.matchesTarget(
+                    targetPkg, targetPi.getLongVersionCode(), targetPi.lastUpdateTime)) {
                 sHookMapSource = "RemotePrefs";
-                sHookMapTarget = rmap.aodVersionName + " (" + rmap.aodVersionCode + ") ["
-                        + rmap.countResolvedSlots() + "/" + rmap.totalSlotCount() + "]";
+                sHookMapTarget = formatHookMapTarget(rmap);
                 return rmap;
             }
         }
@@ -912,17 +918,18 @@ public class NowBarHook extends XposedModule {
         if (ctx != null) {
             HookMap pmap = HookMap.loadFromProvider(ctx);
             if (pmap != null) {
-                if (aodPi == null || pmap.matchesTarget(aodPi.getLongVersionCode(), aodPi.lastUpdateTime)) {
+                if (targetPi == null || pmap.matchesTarget(
+                        targetPkg, targetPi.getLongVersionCode(), targetPi.lastUpdateTime)) {
                     sHookMapSource = "Provider";
-                    sHookMapTarget = pmap.aodVersionName + " (" + pmap.aodVersionCode + ") ["
-                            + pmap.countResolvedSlots() + "/" + pmap.totalSlotCount() + "]";
+                    sHookMapTarget = formatHookMapTarget(pmap);
                     return pmap;
                 }
             }
         }
 
         if (sHookMap != null) {
-            if (aodPi == null || sHookMap.matchesTarget(aodPi.getLongVersionCode(), aodPi.lastUpdateTime)) {
+            if (targetPi == null || sHookMap.matchesTarget(
+                    targetPkg, targetPi.getLongVersionCode(), targetPi.lastUpdateTime)) {
                 return sHookMap;
             }
         }
