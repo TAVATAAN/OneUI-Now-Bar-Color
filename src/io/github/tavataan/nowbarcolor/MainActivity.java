@@ -253,6 +253,12 @@ public class MainActivity extends Activity {
         }
 
         mConfig = ConfigManager.loadFromAppPrefs(this);
+        mScanExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                CapsuleImageProcessor.syncExistingBakedImagesToDe(MainActivity.this);
+            }
+        });
         mWallpaperPalette = WallpaperColorHelper.extractLockWallpaperPalette(this, true);
         updateCachedWallpaperInConfig();
 
