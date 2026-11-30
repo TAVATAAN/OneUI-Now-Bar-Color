@@ -139,7 +139,15 @@ public final class OneUi9Adapter extends NowBarCardAdapter {
     @Override
     public View resolveBorderStrokeView(View card) {
         View v = super.resolveBorderStrokeView(card);
-        return v != null ? v : getViewField(card, "P");
+        if (v != null) return v;
+        View legacy = getViewField(card, "P");
+        if (legacy != null) {
+            String entry = getResourceEntryNameSafe(legacy);
+            if (!entry.isEmpty() && !entry.contains("border")) {
+                return null;
+            }
+        }
+        return legacy;
     }
 
     @Override
@@ -160,65 +168,79 @@ public final class OneUi9Adapter extends NowBarCardAdapter {
         if (direct > 0f) return direct;
         direct = callFloatGetter(card, "getNormalCardRadius", -1f);
         if (direct > 0f) return direct;
-        Object raw = getFieldValue(card, "w0");
-        return (raw instanceof Float && (Float) raw > 0f) ? (Float) raw : fallback;
+        Float raw = getFloatField(card, "w0");
+        return (raw != null && raw > 0f) ? raw : fallback;
     }
 
     @Override
     public float resolveMediaBlackAodRadius(View card, float fallback) {
         float direct = callFloatGetter(card, "getNormalCardRadius", -1f);
         if (direct > 0f) return direct;
-        Object raw = getFieldValue(card, "w0");
-        return (raw instanceof Float && (Float) raw > 0f) ? (Float) raw : fallback;
+        Float raw = getFloatField(card, "w0");
+        return (raw != null && raw > 0f) ? raw : fallback;
     }
 
     @Override
     public float resolveNormalCardWidth(View card) {
         float w = super.resolveNormalCardWidth(card);
         if (w > 0f) return w;
-        Object raw = getFieldValue(card, "o0");
-        return (raw instanceof Float) ? (Float) raw : 0f;
+        Float raw = getFloatField(card, "o0");
+        return raw != null ? raw : 0f;
     }
 
     @Override
     public float resolveNormalCardHeight(View card) {
         float h = super.resolveNormalCardHeight(card);
         if (h > 0f) return h;
-        Object raw = getFieldValue(card, "p0");
-        return (raw instanceof Float) ? (Float) raw : 0f;
+        Float raw = getFloatField(card, "p0");
+        return raw != null ? raw : 0f;
     }
 
     @Override
     public float readDarkAmountFallback(View card) {
-        Object raw = getFieldValue(card, "E");
-        return (raw instanceof Float) ? (Float) raw : 0.0f;
+        float direct = callFloatGetter(card, "getDarkAmount", -1.0f);
+        if (direct >= 0.0f) return direct;
+        Float raw = getFloatField(card, "E");
+        return raw != null ? raw : 0.0f;
     }
 
     @Override
     public boolean readInitialDozingFallback(View card) {
+        Boolean direct = callBooleanGetter(card, "getInitialDozing");
+        if (direct != null) return direct;
         if (card == null || ReflectionCache.method(card.getClass(), "setInitialDozing", boolean.class) != null) {
             return false;
         }
-        Object raw = getFieldValue(card, "D");
-        return (raw instanceof Boolean) ? (Boolean) raw : false;
+        Boolean raw = getBooleanField(card, "D");
+        return raw != null ? raw : false;
     }
 
     @Override
     public int readCardStateFallback(View card) {
-        Object raw = getFieldValue(card, "j0");
-        return (raw instanceof Integer) ? (Integer) raw : 0;
+        int direct = callIntGetter(card, "getCardState", Integer.MIN_VALUE);
+        if (direct != Integer.MIN_VALUE) return direct;
+        Integer raw = getIntField(card, "j0");
+        return raw != null ? raw : 0;
     }
 
     @Override
     public Boolean readExpandedFallback(View card) {
-        Object val = getFieldValue(card, "l0");
-        return (val instanceof Boolean) ? (Boolean) val : null;
+        Boolean direct = callBooleanGetter(card, "isExpanded");
+        if (direct != null) return direct;
+        direct = callBooleanGetter(card, "getExpanded");
+        if (direct != null) return direct;
+        HookMap map = NowBarHook.getHookMap();
+        if (map != null && map.baseExpandField != null) {
+            Boolean resolved = getBooleanField(card, map.baseExpandField);
+            if (resolved != null) return resolved;
+        }
+        return getBooleanField(card, "l0");
     }
 
     @Override
     public boolean resolveBriefScreenOn(View card) {
-        Object raw = getFieldValue(card, "u1");
-        return (raw instanceof Boolean) ? (Boolean) raw : true;
+        Boolean raw = getBooleanField(card, "u1");
+        return raw != null ? raw : true;
     }
 
     @Override
