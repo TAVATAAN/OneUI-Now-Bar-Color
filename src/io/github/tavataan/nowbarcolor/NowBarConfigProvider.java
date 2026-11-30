@@ -36,9 +36,31 @@ public class NowBarConfigProvider extends ContentProvider {
         if (slot == null) {
             throw new FileNotFoundException("Invalid image slot: " + segments.get(1));
         }
+        File deDir = CapsuleImageProcessor.getDeImageDir(ctx);
+        File deTarget = CapsuleImageProcessor.getDeBakedImageFile(ctx, slot);
+        if (deDir != null && deTarget != null) {
+            File verifiedDe = verifyCanonicalImageTarget(deDir, deTarget);
+            if (verifiedDe != null && verifiedDe.isFile()) {
+                return verifiedDe;
+            }
+        }
+        if (!NowBarApp.isUserUnlocked(ctx)) {
+            throw new FileNotFoundException("User CE storage is locked during Direct Boot");
+        }
         File dir = CapsuleImageProcessor.getImageDir(ctx);
         File target = CapsuleImageProcessor.getBakedImageFile(ctx, slot);
-        if (target == null) {
+        File verifiedCe = verifyCanonicalImageTarget(dir, target);
+        if (verifiedCe == null || !verifiedCe.isFile()) {
+            throw new FileNotFoundException("Image not baked yet for slot: " + slot);
+        }
+        if (deTarget != null) {
+            CapsuleImageProcessor.copyFileAtomic(verifiedCe, deTarget);
+        }
+        return verifiedCe;
+    }
+
+    private static File verifyCanonicalImageTarget(File dir, File target) throws FileNotFoundException {
+        if (dir == null || target == null) {
             throw new FileNotFoundException("Image file unavailable");
         }
         try {
@@ -47,15 +69,12 @@ public class NowBarConfigProvider extends ContentProvider {
             if (!targetCanon.startsWith(dirCanon)) {
                 throw new FileNotFoundException("Path escapes capsule_images directory");
             }
+            return target;
         } catch (FileNotFoundException fnfe) {
             throw fnfe;
         } catch (Throwable t) {
             throw new FileNotFoundException("Failed canonical path check");
         }
-        if (!target.isFile()) {
-            throw new FileNotFoundException("Image not baked yet for slot: " + slot);
-        }
-        return target;
     }
 
     @Override
@@ -77,9 +96,12 @@ public class NowBarConfigProvider extends ContentProvider {
             HookMap cached = HookMap.loadFromApp(ctx);
             boolean needsScan = (cached == null);
             try {
-                PackageInfo pi = ctx.getPackageManager().getPackageInfo(AodScanner.AOD_PKG, 0);
-                if (cached == null || !cached.matchesTarget(pi.getLongVersionCode(), pi.lastUpdateTime)) {
-                    needsScan = true;
+                PackageInfo pi = AodScanner.resolveTargetPackageInfo(ctx);
+                if (pi != null) {
+                    if (cached == null || !cached.matchesTarget(
+                            pi.packageName, pi.getLongVersionCode(), pi.lastUpdateTime)) {
+                        needsScan = true;
+                    }
                 }
             } catch (Throwable ignored) {}
 
@@ -121,8 +143,8 @@ public class NowBarConfigProvider extends ContentProvider {
             throw new SecurityException("Read-only mode required");
         }
         Context ctx = getContext();
-        if (ctx == null || !NowBarApp.isUserUnlocked(ctx)) {
-            throw new FileNotFoundException("User CE storage is locked during Direct Boot");
+        if (ctx == null) {
+            throw new FileNotFoundException("Missing provider context");
         }
         File target = resolveSafeImageFile(ctx, uri);
         return ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_ONLY);
