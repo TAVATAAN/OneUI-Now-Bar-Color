@@ -427,7 +427,8 @@ final class CapsuleStyle {
         if (state.imageApplied && state.image != null) {
             return view.getBackground() != state.image
                     || state.image.needsRepair()
-                    || view.getBackgroundTintList() != null;
+                    || view.getBackgroundTintList() != null
+                    || hasBlurInfo(view);
         }
         if (state.gradient == null) return false;
         if (state.gradientApplied && view.getBackground() == state.gradient) {
