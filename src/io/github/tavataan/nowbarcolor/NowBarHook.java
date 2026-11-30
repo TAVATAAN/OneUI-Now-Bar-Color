@@ -2864,8 +2864,8 @@ public class NowBarHook extends XposedModule {
         if (getter instanceof Boolean) return (Boolean) getter;
         HookMap map = sHookMap;
         if (map != null && map.baseExpandField != null) {
-            Object resolved = getFieldValue(card, map.baseExpandField);
-            if (resolved instanceof Boolean) return (Boolean) resolved;
+            Boolean resolved = NowBarCardAdapter.getBooleanField(card, map.baseExpandField);
+            if (resolved != null) return resolved;
         }
         return activeAdapter().readExpandedFallback(card);
     }
