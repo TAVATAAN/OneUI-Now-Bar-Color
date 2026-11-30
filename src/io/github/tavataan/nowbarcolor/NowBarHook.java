@@ -748,7 +748,8 @@ public class NowBarHook extends XposedModule {
             if (restoredMap != null) {
                 sHookMap = restoredMap;
                 sHookMapSource = "HotReload";
-                sHookMapTarget = restoredMap.aodVersionName + " (" + restoredMap.aodVersionCode + ") ["
+                sHookMapTarget = restoredMap.targetPkg + " | " + restoredMap.aodVersionName
+                        + " (" + restoredMap.aodVersionCode + ") ["
                         + restoredMap.countResolvedSlots() + "/" + restoredMap.totalSlotCount() + "]";
             }
         }
