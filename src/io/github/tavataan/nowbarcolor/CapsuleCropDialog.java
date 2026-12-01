@@ -151,15 +151,18 @@ final class CapsuleCropDialog {
         card.addView(hintTv);
 
         final CropStageView stageView = new CropStageView(ctx, sourceBitmap);
+        int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
+        int stageH = Math.min(Math.round(240f * d), Math.max(Math.round(140f * d), Math.round(screenH * 0.38f)));
+        int btnH = Math.round(42f * d);
         LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(250f * d));
+                ViewGroup.LayoutParams.MATCH_PARENT, stageH);
         card.addView(stageView, stageLp);
 
         LinearLayout toolsRow = new LinearLayout(ctx);
         toolsRow.setOrientation(LinearLayout.HORIZONTAL);
         toolsRow.setBaselineAligned(false);
         LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, btnH);
         trLp.topMargin = Math.round(12f * d);
         trLp.bottomMargin = Math.round(8f * d);
 
@@ -181,10 +184,10 @@ final class CapsuleCropDialog {
             }
         });
 
-        toolsRow.addView(btnReset, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        toolsRow.addView(btnReset, new LinearLayout.LayoutParams(0, btnH, 1f));
         View tGap = new View(ctx);
-        toolsRow.addView(tGap, new LinearLayout.LayoutParams(Math.round(8f * d), ViewGroup.LayoutParams.MATCH_PARENT));
-        toolsRow.addView(btnGuide, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        toolsRow.addView(tGap, new LinearLayout.LayoutParams(Math.round(8f * d), btnH));
+        toolsRow.addView(btnGuide, new LinearLayout.LayoutParams(0, btnH, 1f));
         card.addView(toolsRow, trLp);
 
         LinearLayout actionsRow = new LinearLayout(ctx);
@@ -242,11 +245,13 @@ final class CapsuleCropDialog {
             }
         });
 
-        actionsRow.addView(btnCancel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        actionsRow.addView(btnCancel, new LinearLayout.LayoutParams(0, btnH, 1f));
         View aGap = new View(ctx);
-        actionsRow.addView(aGap, new LinearLayout.LayoutParams(Math.round(8f * d), ViewGroup.LayoutParams.MATCH_PARENT));
-        actionsRow.addView(btnSave, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.3f));
-        card.addView(actionsRow);
+        actionsRow.addView(aGap, new LinearLayout.LayoutParams(Math.round(8f * d), btnH));
+        actionsRow.addView(btnSave, new LinearLayout.LayoutParams(0, btnH, 1.3f));
+        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, btnH);
+        card.addView(actionsRow, arLp);
 
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
@@ -265,8 +270,10 @@ final class CapsuleCropDialog {
         b.setAllCaps(false);
         b.setText(text);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        b.setMinimumHeight(Math.round(40f * d));
-        b.setPadding(Math.round(8f * d), Math.round(6f * d), Math.round(8f * d), Math.round(6f * d));
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(Math.round(8f * d), 0, Math.round(8f * d), 0);
         b.setSingleLine(true);
         b.setEllipsize(TextUtils.TruncateAt.END);
         styleButton(b, accent, d);

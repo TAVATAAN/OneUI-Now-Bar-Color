@@ -352,6 +352,9 @@ public class NowBarHook extends XposedModule {
         ViewTreeObserver observer;
         boolean applying;
         boolean dirty;
+        boolean applyingExpandedColor;
+        Method pendingExpandedColor;
+        Object pendingDarkAmount;
         final MediaPresentation media;
         final MediaLayer wakeSurface;
 
@@ -396,6 +399,20 @@ public class NowBarHook extends XposedModule {
                 remove();
                 return true;
             }
+            Method colorMethod = pendingExpandedColor;
+            Object darkAmount = pendingDarkAmount;
+            pendingExpandedColor = null;
+            pendingDarkAmount = null;
+            if (colorMethod != null) {
+                applyingExpandedColor = true;
+                try {
+                    colorMethod.invoke(card, darkAmount);
+                } catch (ReflectiveOperationException error) {
+                    logInfo("Expanded color update failed: " + error);
+                } finally {
+                    applyingExpandedColor = false;
+                }
+            }
             boolean inWakeWatch = isWakeTransitionWatchActive();
             if (media == null && !inWakeWatch) remove();
 
@@ -425,7 +442,11 @@ public class NowBarHook extends XposedModule {
         }
 
         @Override public void onViewAttachedToWindow(View view) { request(); }
-        @Override public void onViewDetachedFromWindow(View view) { remove(); }
+        @Override public void onViewDetachedFromWindow(View view) {
+            pendingExpandedColor = null;
+            pendingDarkAmount = null;
+            remove();
+        }
 
         void dispose() {
             remove();
@@ -461,6 +482,44 @@ public class NowBarHook extends XposedModule {
     private static void armWakeTransitionWatch(long durationMs) {
         sWakeUntilNs = System.nanoTime() + durationMs * 1_000_000L;
         sWakeWatchArmed = true;
+    }
+
+    static void removeOptimizationHook(XposedInterface.HookHandle handle) {
+        handle.unhook();
+        HOOK_HANDLES.remove(handle);
+    }
+
+    private static String expandedColorStatus = "NOT_INSTALLED";
+
+    private static void hookExpandedColorUpdates(ClassLoader loader, HookMap map) {
+        if (!"com.android.systemui".equals(sProcessName)) return;
+        try {
+            Class<?> type = loader.loadClass(
+                    map.optimization("ongoingClass"));
+            final Method method = type.getDeclaredMethod(map.optimization("expandedColor"), float.class);
+            if (method.getReturnType() != void.class) return;
+            method.setAccessible(true);
+            XposedInterface.HookHandle installed = hookExecutable(method, new XposedInterface.Hooker() {
+                @Override public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    View card = (View) chain.getThisObject();
+                    if (Looper.myLooper() != Looper.getMainLooper() || !card.isAttachedToWindow()) {
+                        return chain.proceed();
+                    }
+                    CardUpdate update = (CardUpdate) InstanceTags.get(card, "nb_update");
+                    if (update != null && update.applyingExpandedColor) return chain.proceed();
+                    requestCardUpdate(card);
+                    update = (CardUpdate) InstanceTags.get(card, "nb_update");
+                    if (update == null || update.observer == null) return chain.proceed();
+                    update.pendingExpandedColor = method;
+                    update.pendingDarkAmount = chain.getArgs().get(0);
+                    return null;
+                }
+            });
+            expandedColorStatus = installed == null ? "FAILED" : "ACTIVE";
+        } catch (ReflectiveOperationException | IllegalStateException error) {
+            expandedColorStatus = "SKIPPED: " + error.getMessage();
+            logInfo("Expanded color batching unavailable: " + error);
+        }
     }
 
     private static void requestCardUpdate(final View card) {
@@ -668,6 +727,7 @@ public class NowBarHook extends XposedModule {
     }
 
     private static void cleanupForHotReload() {
+        LazyPanel.cleanup();
         Handler main = getMainHandler();
         if (main != null) {
             main.removeCallbacks(RELOAD);
@@ -1311,6 +1371,9 @@ public class NowBarHook extends XposedModule {
             final NowBarCardAdapter adapter = NowBarAdapterFactory.resolve(baseCardClass, map);
             sAdapter = adapter;
             hookAodStateSetters(cardClasses);
+            hookExpandedColorUpdates(cl, map);
+            LazyPanel.install(cl, map);
+            if ("com.android.systemui".equals(sProcessName)) NativeCardResourceIds.install(cl, map);
 
             final XposedInterface.Hooker wakeCardUpdateHook = new XposedInterface.Hooker() {
                 @Override
@@ -1320,7 +1383,7 @@ public class NowBarHook extends XposedModule {
                     if (self instanceof View) {
                         View card = (View) self;
                         armWakeTransitionWatch(1200L);
-                        syncOrKeepMediaOnTransition(card);
+                        syncMediaBeforeCardUpdate(card);
                         requestCardUpdate(card);
                     }
                     return res;
@@ -1345,7 +1408,7 @@ public class NowBarHook extends XposedModule {
                                 if (arg0 != null) {
                                     InstanceTags.set(card, "nb_cached_item", arg0);
                                 }
-                                syncOrKeepMediaOnTransition(card);
+                                syncMediaBeforeCardUpdate(card);
                                 requestCardUpdate(card);
                             }
                             return res;
@@ -1403,7 +1466,7 @@ public class NowBarHook extends XposedModule {
                                     InstanceTags.set(card, "nb_cached_item", arg0);
                                 }
                                 armWakeTransitionWatch(900L);
-                                syncOrKeepMediaOnTransition(card);
+                                syncMediaBeforeCardUpdate(card);
                                 requestCardUpdate(card);
                             }
                             return res;
@@ -1510,7 +1573,7 @@ public class NowBarHook extends XposedModule {
                                     InstanceTags.set(card, "nb_card_state", (Integer) arg0);
                                 }
                                 armWakeTransitionWatch(1200L);
-                                syncOrKeepMediaOnTransition(card);
+                                syncMediaBeforeCardUpdate(card);
                                 requestCardUpdate(card);
                             }
                             return res;
@@ -1531,7 +1594,7 @@ public class NowBarHook extends XposedModule {
                                     return res;
                                 }
                                 armWakeTransitionWatch(1200L);
-                                syncOrKeepMediaOnTransition(card);
+                                syncMediaBeforeCardUpdate(card);
                                 requestCardUpdate(card);
                             }
                             return res;
@@ -1555,11 +1618,10 @@ public class NowBarHook extends XposedModule {
                             if (self instanceof ViewGroup) {
                                 ViewGroup stack = (ViewGroup) self;
                                 ensureSystemUiListeners(stack.getContext());
-                                armWakeTransitionWatch(1200L);
+                                // Several reorders can precede a draw. Resolve each card's
+                                // final item and surfaces in its coalesced pre-draw update.
                                 for (int i = 0; i < stack.getChildCount(); i++) {
-                                    View child = stack.getChildAt(i);
-                                    syncOrKeepMediaOnTransition(child);
-                                    requestCardUpdate(child);
+                                    requestCardUpdate(stack.getChildAt(i));
                                 }
                             }
                             return res;
@@ -3018,6 +3080,14 @@ public class NowBarHook extends XposedModule {
         }
     }
 
+    // Native media setters can clear the backdrop inside a transition.
+    // Other cards reconcile their final surfaces in the pending pre-draw callback.
+    private static void syncMediaBeforeCardUpdate(View card) {
+        if (card.getClass().getName().endsWith("NowBarMediaCardView")) {
+            syncOrKeepMediaOnTransition(card);
+        }
+    }
+
     private static void syncOrKeepMediaOnTransition(View card) {
         if (card == null
                 || Boolean.TRUE.equals(InstanceTags.get(card, "nb_applying"))
@@ -3357,6 +3427,14 @@ public class NowBarHook extends XposedModule {
         syncResidualAodContainers(card, vis <= 0.005f, p1, o1);
     }
 
+    private static boolean isDistinctOverlayView(
+            View overlay, View card, View cardContainer, View mpsmContainer) {
+        return overlay != null
+                && overlay != card
+                && overlay != cardContainer
+                && overlay != mpsmContainer;
+    }
+
     private static void applyToStandardCard(
             View card, ImageStyleSpec imgSpec, String clsName, int targetArgb, boolean useBlur, int blurRadiusPx,
             float radius, int[] grad, float vis, boolean drawBorderInFg) {
@@ -3367,14 +3445,14 @@ public class NowBarHook extends XposedModule {
         View gradientBg = adapter.resolveGradientBgView(card);
         View outerGlow = adapter.resolveOuterGlowView(card);
 
-        if (guidingBg != null) {
+        if (isDistinctOverlayView(guidingBg, card, cardContainer, mpsmContainer)) {
             guidingBg.setAlpha(0.0f);
         }
-        if (gradientBg != null) {
+        if (isDistinctOverlayView(gradientBg, card, cardContainer, mpsmContainer)) {
             gradientBg.setAlpha(0.0f);
             gradientBg.setVisibility(View.GONE);
         }
-        if (outerGlow != null) {
+        if (isDistinctOverlayView(outerGlow, card, cardContainer, mpsmContainer)) {
             outerGlow.setAlpha(0.0f);
         }
         if (mpsmContainer != null && (mpsmContainer.getVisibility() == View.VISIBLE || vis <= 0.005f)) {
@@ -3604,12 +3682,16 @@ public class NowBarHook extends XposedModule {
                 View guidingBg = adapter.resolveGuidingBgView(card);
                 View gradientBg = adapter.resolveGradientBgView(card);
                 View outerGlow = adapter.resolveOuterGlowView(card);
-                if (guidingBg != null) guidingBg.setAlpha(1.0f);
-                if (gradientBg != null) {
+                if (isDistinctOverlayView(guidingBg, card, cardContainer, mpsmContainer)) {
+                    guidingBg.setAlpha(1.0f);
+                }
+                if (isDistinctOverlayView(gradientBg, card, cardContainer, mpsmContainer)) {
                     gradientBg.setVisibility(View.VISIBLE);
                     gradientBg.setAlpha(1.0f);
                 }
-                if (outerGlow != null) outerGlow.setAlpha(1.0f);
+                if (isDistinctOverlayView(outerGlow, card, cardContainer, mpsmContainer)) {
+                    outerGlow.setAlpha(1.0f);
+                }
 
                 if (clsName.endsWith("NowBarBatteryCardView")) {
                     View progressBar = adapter.resolveBatteryProgressBar(card);
@@ -3941,6 +4023,9 @@ public class NowBarHook extends XposedModule {
 
     private static void appendSystemUiTelemetry(StringBuilder sb) {
         sb.append("=== SystemUI Runtime Status ===\n");
+        sb.append("expandedColorBatching=").append(expandedColorStatus).append('\n');
+        sb.append("resourceIdCache=").append(NativeCardResourceIds.status).append('\n');
+        sb.append("deferredExpandedPanel=").append(LazyPanel.status).append('\n');
         NowBarHook mod = sModuleInstance;
         if (mod != null) {
             try {

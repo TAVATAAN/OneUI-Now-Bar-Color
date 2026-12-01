@@ -35,15 +35,20 @@ public final class OneUi9Adapter extends NowBarCardAdapter {
         return true;
     }
 
+    private static View resolveCardViewFallback(View card, String fieldName) {
+        View legacy = getViewField(card, fieldName);
+        if (legacy == null || legacy == card || !legacy.getClass().getName().contains("CardView")) {
+            return null;
+        }
+        return legacy;
+    }
+
     @Override
     public View resolveMpsmContainer(View card) {
         View v = resolveByGetterOrEntry(card, "getCardViewMpsmBackground", "nowbar_cardview_mpsm_background");
         if (v != null) return v;
-        View legacy = getViewField(card, "K");
-        if (legacy != null && legacy.getClass().getName().endsWith("NowbarCardSettingView")) {
-            return null;
-        }
-        return legacy;
+        if (hasNoArgMethod(card, "getCardViewMpsmBackground")) return null;
+        return resolveCardViewFallback(card, "K");
     }
 
     @Override
@@ -79,25 +84,25 @@ public final class OneUi9Adapter extends NowBarCardAdapter {
     @Override
     public View resolveBriefBackgroundView(View card) {
         View v = super.resolveBriefBackgroundView(card);
-        return v != null ? v : getViewField(card, "s1");
+        return v != null ? v : resolveCardViewFallback(card, "s1");
     }
 
     @Override
     public View resolveMediaPillSurface(View card) {
         View v = super.resolveMediaPillSurface(card);
-        return v != null ? v : getViewField(card, "p1");
+        return v != null ? v : resolveCardViewFallback(card, "p1");
     }
 
     @Override
     public View resolveMediaBackdropSurface(View card) {
         View v = super.resolveMediaBackdropSurface(card);
-        return v != null ? v : getViewField(card, "o1");
+        return v != null ? v : resolveCardViewFallback(card, "o1");
     }
 
     @Override
     public View resolveMediaSettingBgSurface(View card) {
         View v = super.resolveMediaSettingBgSurface(card);
-        return v != null ? v : getViewField(card, "t1");
+        return v != null ? v : resolveCardViewFallback(card, "t1");
     }
 
     @Override
@@ -115,51 +120,80 @@ public final class OneUi9Adapter extends NowBarCardAdapter {
     @Override
     public View resolveCardContainer(View card) {
         View v = super.resolveCardContainer(card);
-        return v != null ? v : getViewField(card, "J");
+        if (v != null) return v;
+        if (hasNoArgMethod(card, "getCardViewContainer")) return null;
+        return resolveCardViewFallback(card, "J");
     }
 
     @Override
     public View resolveGuidingBgView(View card) {
         View v = super.resolveGuidingBgView(card);
-        return v != null ? v : getViewField(card, "F");
+        if (v != null) return v;
+        if (hasNoArgMethod(card, "getCardBGViewForGuidingEffect")) return null;
+        View legacy = getViewField(card, "F");
+        if (legacy == null || legacy == card) return null;
+        String clsName = legacy.getClass().getName();
+        if (clsName.contains("NowBar") || clsName.contains("CardView")
+                || "nowbar_item_root_view".equals(getResourceEntryNameSafe(legacy))) {
+            return null;
+        }
+        return legacy;
     }
 
     @Override
     public View resolveGradientBgView(View card) {
         View v = super.resolveGradientBgView(card);
-        return v != null ? v : getViewField(card, "x0");
+        if (v != null) return v;
+        if (hasNoArgMethod(card, "getGradientBgView")) return null;
+        View legacy = getViewField(card, "x0");
+        return (legacy != null && legacy.getClass().getName().contains("Gradient")) ? legacy : null;
     }
 
     @Override
     public View resolveOuterGlowView(View card) {
         View v = super.resolveOuterGlowView(card);
-        return v != null ? v : getViewField(card, "G");
+        if (v != null) return v;
+        if (hasNoArgMethod(card, "getCardOuterGlowView") || hasNoArgMethod(card, "getCardGuidingEffectView")) {
+            return null;
+        }
+        View legacy = getViewField(card, "G");
+        if (legacy == null || legacy == card) return null;
+        String clsName = legacy.getClass().getName();
+        return (clsName.contains("OuterGlow") || clsName.contains("GuidingEffect")) ? legacy : null;
     }
 
     @Override
     public View resolveBorderStrokeView(View card) {
         View v = super.resolveBorderStrokeView(card);
         if (v != null) return v;
+        if (hasNoArgMethod(card, "getBorderStrokeView")) return null;
         View legacy = getViewField(card, "P");
-        if (legacy != null) {
-            String entry = getResourceEntryNameSafe(legacy);
-            if (!entry.isEmpty() && !entry.contains("border")) {
-                return null;
-            }
-        }
-        return legacy;
+        if (legacy == null || legacy == card) return null;
+        return getResourceEntryNameSafe(legacy).contains("border") ? legacy : null;
     }
 
     @Override
     public View resolveNudgeContainer(View card) {
         View v = super.resolveNudgeContainer(card);
-        return v != null ? v : getViewField(card, "e0");
+        if (v != null) return v;
+        if (hasNoArgMethod(card, "getNudgeContianer") || hasNoArgMethod(card, "getNudgeContainer")) {
+            return null;
+        }
+        return getViewField(card, "e0");
     }
 
     @Override
     public Object resolveCardItem(View card) {
         Object item = super.resolveCardItem(card);
-        return item != null ? item : getFieldValue(card, "g0");
+        if (item != null) return item;
+        if (hasNoArgMethod(card, "getItem") || hasNoArgMethod(card, "getNowbarItem")) {
+            return null;
+        }
+        Object val = getFieldValue(card, "g0");
+        if (val instanceof Number || val instanceof Boolean || val instanceof CharSequence) {
+            return null;
+        }
+        return val;
     }
 
     @Override

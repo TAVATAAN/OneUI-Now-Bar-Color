@@ -8,7 +8,6 @@ import android.widget.Chronometer;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Isolated branch adapter contract decoupling NowBar view/field/method resolution
@@ -19,7 +18,6 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public abstract class NowBarCardAdapter {
     private static final Object[] NO_ARGS = new Object[0];
-    private static final ConcurrentHashMap<String, Integer> RES_ID_CACHE = new ConcurrentHashMap<>();
 
     public abstract String getAdapterName();
 
@@ -209,21 +207,7 @@ public abstract class NowBarCardAdapter {
             Resources res = root.getResources();
             if (res == null) return null;
             String pkg = ctx != null ? ctx.getPackageName() : "com.samsung.android.app.aodservice";
-            String cacheKey = pkg + ":" + entryName;
-            Integer cached = RES_ID_CACHE.get(cacheKey);
-            int id = cached != null ? cached : 0;
-            if (id == 0) {
-                id = res.getIdentifier(entryName, "id", pkg);
-                if (id == 0 && !"com.samsung.android.app.aodservice".equals(pkg)) {
-                    id = res.getIdentifier(entryName, "id", "com.samsung.android.app.aodservice");
-                }
-                if (id == 0 && !"com.android.systemui".equals(pkg)) {
-                    id = res.getIdentifier(entryName, "id", "com.android.systemui");
-                }
-                if (id != 0) {
-                    RES_ID_CACHE.putIfAbsent(cacheKey, id);
-                }
-            }
+            int id = CardResourceIds.resolve(res, pkg, entryName);
             return id != 0 ? root.findViewById(id) : null;
         } catch (Throwable ignored) {
             return null;
@@ -301,6 +285,10 @@ public abstract class NowBarCardAdapter {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    static boolean hasNoArgMethod(Object obj, String methodName) {
+        return obj != null && methodName != null && ReflectionCache.method(obj.getClass(), methodName) != null;
     }
 
     static Object callMethodNoArgs(Object obj, String methodName) {

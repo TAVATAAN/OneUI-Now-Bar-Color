@@ -365,6 +365,53 @@ public final class AodScanner {
                 String showNotiLockscreenMethod = resolveShowNotiLockscreenMethod(
                         bridge, settingsHelperClass, statuses);
 
+                Map<String, String> optimizationSymbols = new LinkedHashMap<>();
+                ClassData ongoing = findUniqueClass(bridge, FindClass.create()
+                        .searchPackages(SEARCH_PKG)
+                        .matcher(new ClassMatcher().className(".NowBarOngoingCardView", StringMatchType.EndsWith, false)),
+                        "optimization.ongoingClass", statuses);
+                if (ongoing != null) {
+                    optimizationSymbols.put("ongoingClass", ongoing.getName());
+                    optimizationSymbols.put("applyContent", findUniqueMethod(ongoing, FindMethod.create()
+                            .matcher(new MethodMatcher().returnType("void").paramCount(0)
+                                    .usingStrings("applyCardContent nowBarItem = ")), "optimization.applyContent", statuses));
+                    String expandedColorMethod = findUniqueMethod(ongoing, FindMethod.create()
+                            .matcher(new MethodMatcher().returnType("void").paramTypes("float")
+                                    .usingStrings("setOngoingExpandViewDividerColor e = ")), "optimization.expandedColor", statuses);
+                    if (expandedColorMethod == null
+                            && "MISSING(0)".equals(statuses.get("optimization.expandedColor"))) {
+                        expandedColorMethod = findUniqueMethod(ongoing, FindMethod.create()
+                                .matcher(new MethodMatcher().returnType("void").paramTypes("float")
+                                        .usingStrings("expandSecondary")), "optimization.expandedColor", statuses);
+                    }
+                    optimizationSymbols.put("expandedColor", expandedColorMethod);
+
+                    String resourceIdMethod = findUniqueMethod(ongoing, FindMethod.create()
+                            .matcher(new MethodMatcher().returnType("int").paramTypes("java.lang.String")
+                                    .invokeMethods(MethodsMatcher.create().add(new MethodMatcher()
+                                            .declaredClass("android.content.res.Resources").name("getIdentifier")))),
+                            "optimization.resourceId", statuses);
+                    if (resourceIdMethod == null
+                            && verCode > 0L && verCode < NowBarAdapterFactory.ONE_UI_85_AOD_MIN_VERSION
+                            && "MISSING(0)".equals(statuses.get("optimization.resourceId"))) {
+                        statuses.put("optimization.resourceId", HookMap.STATUS_NA_PREFIX + " (OneUI <8.5)");
+                    }
+                    optimizationSymbols.put("resourceId", resourceIdMethod);
+                }
+                if (stackCd != null) {
+                    optimizationSymbols.put("touchStart", findUniqueMethod(stackCd, FindMethod.create()
+                            .matcher(new MethodMatcher().returnType("void").paramTypes("android.view.MotionEvent")
+                                    .invokeMethods(MethodsMatcher.create().add(new MethodMatcher()
+                                            .declaredClass("android.view.VelocityTracker").name("obtain")))),
+                            "optimization.touchStart", statuses));
+                    optimizationSymbols.put("cardClick", findUniqueMethod(stackCd, FindMethod.create()
+                            .matcher(new MethodMatcher().returnType("void")
+                                    .paramTypes(stackViewClass, "android.view.View")
+                                    .usingStrings("onClick skipped: NowBarConstants.Companion.CardViewStyle.CHARGING_VI")),
+                            "optimization.cardClick", statuses));
+                }
+                optimizationSymbols.values().removeIf(java.util.Objects::isNull);
+
                 HookMap map = new HookMap(
                         HookMap.SCHEMA_VERSION,
                         targetPkg,
@@ -400,7 +447,7 @@ public final class AodScanner {
                         showNotiLockscreenMethod,
                         statuses
                 );
-                return new ScanResult(map, null);
+                return new ScanResult(map.withOptimizations(optimizationSymbols), null);
             } catch (Throwable t) {
                 return new ScanResult(null, t.getClass().getSimpleName() + ": " + t.getMessage());
             }

@@ -8,7 +8,7 @@
 
 [![One UI](https://img.shields.io/badge/One_UI-8.0_%7C_8.5_%7C_9.0+-0072DE?style=flat-square&logo=samsung&logoColor=white)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases)
 [![Framework](https://img.shields.io/badge/Framework-LSPosed_%7C_Vector-EC407A?style=flat-square)](https://modules.lsposed.org/module/io.github.tavataan.nowbarcolor)
-[![Release](https://img.shields.io/badge/Release-v2.1.0-2EA043?style=flat-square)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v3.0.0-2EA043?style=flat-square)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/latest)
 [![Languages](https://img.shields.io/badge/I18n-EN_%7C_ES_%7C_PT-8A2BE2?style=flat-square)](#features)
 [![License: MIT + Third-Party](https://img.shields.io/badge/License-MIT_%7C_LGPL--3.0_%7C_Apache--2.0-F1E05A?style=flat-square)](#license--author)
 
@@ -18,7 +18,7 @@
 
 ## Overview
 
-**Now Bar Color** is an adaptive Xposed/LSPosed module for rooted Samsung Galaxy devices running **One UI 8.0, 8.5, and One UI 9.0+**. Since **v2.0.0**, it ships as a **single universal APK with isolated version adapters** powered by on-device **DexKit** bytecode scanning—operating dynamically against your installed `SystemUI` and `AOD_Service` without requiring a separate `AOD_Service` APK or root Suite ZIP.
+**Now Bar Color** is an adaptive **libxposed API 102** (LSPosed / Vector) module for rooted Samsung Galaxy devices running **One UI 8.0, 8.5, and One UI 9.0+** (including AMOLED phones and **IPS/LCD tablets** via unified `ClockPack_v80` support). Since **v2.0.0**, it ships as a **single universal APK with isolated version adapters** powered by on-device **DexKit** bytecode scanning—operating dynamically against your installed `SystemUI` and `AOD_Service` / `ClockPack` without requiring a separate `AOD_Service` APK or root Suite ZIP. In **v3.0.0**, it adds **Hot Reload**, **RemotePreferences**, **Direct Boot** safety, and **stacked-capsule swipe performance optimizations** (`expandedColorBatching`, `deferredExpandedPanel`, and `resourceIdCache`) to eliminate stutters when swiping rapidly across multiple accumulated capsules.
 
 It gives you full control over collapsed Lock Screen and Always On Display (AOD) Now Bar capsule backgrounds—**custom cropped photos with 6 pre-baked artistic styles**, solid colors with independent opacity, calibrated One UI 8.5-style glass **Color Blur**, smooth two-stop horizontal gradients, and wallpaper-adaptive palettes—while keeping album art, icons, action buttons, text legibility, and native animations intact.
 
@@ -37,6 +37,7 @@ It also includes a native One UI companion app featuring an interactive live cap
 > | **Galaxy S23 Ultra** | **Custom ROM / Port (`SM-S938B`)** — One UI 9.0 (Android 17) | `8.9.65.90` (`896590000`) & `8.9.67.3` (`896703000`) | `OneUi9Adapter` |
 > | **Galaxy S20 FE (`SM-G780G`)** | **Custom ROM / Port** — One UI 8.5 (Android 16) | `8.9.32.89` (`893289000`) | `OneUi85Adapter` |
 > | **Galaxy S22 Ultra** | **Custom ROM / Port (`SM-S901E`)** — One UI 8.0 (Android 16) | `8.9.15.39` (`891539000`) | `OneUi80Adapter` |
+> | **Galaxy Tab S10 FE** | **One UI 9.0 (IPS/LCD Tablet)** — tested by [@ishigami98](https://github.com/ishigami98) | `ClockPack_v80` (`896597100`) | `OneUi9Adapter` |
 >
 > If you encounter missing controls, reverted colors, or unmapped diagnostics on another stock ROM or port, please reach out on Telegram **[@Tava_Mon97](https://t.me/Tava_Mon97)** (use **Copy Diagnostics** inside the app) or open an issue on GitHub!
 
@@ -70,16 +71,16 @@ Native One UI companion interface showing live capsule previews, interactive pho
 
 ---
 
-## Compatibility & Downloads (`v2.1.0`)
+## Compatibility & Downloads (`v3.0.0`)
 
-**v2.1.0 runs with a single universal APK (`NowBarColor.apk`)** across compatible **One UI 8.0, 8.5, and 9.0+** ROMs (`arm64-v8a`), including **RootTemporal** (locked bootloader) environments, factory firmware, and Custom ROM ports:
+**v3.0.0 runs with a single universal APK (`NowBarColor.apk`)** across compatible **One UI 8.0, 8.5, and 9.0+** ROMs (`arm64-v8a`), including **RootTemporal** (locked bootloader) environments, factory firmware, Custom ROM ports, and **IPS/LCD tablets (`ClockPack_v80`)**:
 
-- **No separate `AOD_Service` APK required:** `AodScanner` inspects your installed `com.samsung.android.app.aodservice` via **DexKit**, caches a per-build `HookMap`, and automatically selects the isolated adapter for your One UI generation (`OneUi80Adapter`, `OneUi85Adapter`, or `OneUi9Adapter`).
-- **No root Suite ZIP required or recommended for `v2.0.0+`:** Do **not** flash legacy `v1.x` root ZIPs over One UI 8.0 / 8.5 / 9.0+ setups—`v2.1.0` operates natively through LSPosed / Vector alone. *(Legacy `v1.3.0` artifacts remain archived strictly inside the [`4-1.3.0`](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/tag/4-1.3.0) release.)*
+- **No separate `AOD_Service` APK required:** `AodScanner` inspects your installed `com.samsung.android.app.aodservice` (or `com.samsung.android.app.clockpack` fallback) via **DexKit**, caches a schema-versioned `HookMap`, and automatically selects the isolated adapter for your One UI generation (`OneUi80Adapter`, `OneUi85Adapter`, or `OneUi9Adapter`).
+- **No root Suite ZIP required or recommended for `v2.0.0+`:** Do **not** flash legacy `v1.x` root ZIPs over One UI 8.0 / 8.5 / 9.0+ setups—`v3.0.0` operates natively through LSPosed / Vector (libxposed API 102) alone. *(Legacy `v1.3.0` artifacts remain archived strictly inside the [`4-1.3.0`](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/tag/4-1.3.0) release.)*
 
 | Channel / Target | File / Catalog Entry | Description | Link |
 | :--- | :--- | :--- | :--- |
-| **GitHub Releases (`6-2.1.0`)** | `NowBarColor.apk` | Universal Adaptive Module APK (`v2.1.0`, `versionCode 6`) | [Download APK (v2.1.0)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/download/6-2.1.0/NowBarColor.apk) |
+| **GitHub Releases (`7-3.0.0`)** | `NowBarColor.apk` | Universal Adaptive Module APK (`v3.0.0`, `versionCode 7`) | [Download APK (v3.0.0)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/download/7-3.0.0/NowBarColor.apk) |
 | **LSPosed & Vector Repo** | `io.github.tavataan.nowbarcolor` | Official online repository listing & in-manager updates | [View in LSPosed / Vector Repo](https://modules.lsposed.org/module/io.github.tavataan.nowbarcolor) |
 
 <details>
@@ -88,7 +89,7 @@ Native One UI companion interface showing live capsule previews, interactive pho
 
 If you previously installed **`v1.2.0`** or **`v1.3.0`**, remove the old system/port overrides before staying on `v2.0.0+` so your device no longer carries unnecessary `priv-app` mounts or outdated hooks:
 
-1. **Update the module APK:** Install [`NowBarColor.apk` (`v2.1.0`)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/download/6-2.1.0/NowBarColor.apk) over `v1.3.0` / `v2.0.0` (all releases share the exact same signing certificate).
+1. **Update the module APK:** Install [`NowBarColor.apk` (`v3.0.0`)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/download/7-3.0.0/NowBarColor.apk) over `v1.3.0` / `v2.x` (all releases share the exact same signing certificate).
 2. **If you flashed `NowBar_LockScreen_Suite.zip` (One UI 8.0 / 8.5):**
    - Open **KernelSU**, **Magisk**, or **APatch Manager** → **Modules**.
    - Disable or remove **`NowBar_LockScreen_Suite`** and **`LockScreenFix_OU9`**.
@@ -107,7 +108,7 @@ If you previously installed **`v1.2.0`** or **`v1.3.0`**, remove the old system/
 ## Installation Guide
 
 1. Ensure **LSPosed** (or **Vector** / JingMatrix fork) is installed and active on your Samsung Galaxy device running **One UI 8.0, 8.5, or 9.0+** (including supported **RootTemporal** locked-bootloader setups).
-2. Download and install [`NowBarColor.apk` (v2.1.0)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/download/6-2.1.0/NowBarColor.apk) from GitHub Releases or the **LSPosed / Vector Repository**.
+2. Download and install [`NowBarColor.apk` (v3.0.0)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/download/7-3.0.0/NowBarColor.apk) from GitHub Releases or the **LSPosed / Vector Repository**.
 3. Open **LSPosed Manager** (or **Vector Manager**), enable **Now Bar Color**, and ensure its recommended scopes are checked:
    - **`System UI`** (`com.android.systemui`)
    - **`Always On Display`** (`com.samsung.android.app.aodservice`)
@@ -157,10 +158,11 @@ Each of the **10 Now Bar capsule categories** includes a large One UI squircle b
 
 ### Under-the-Hood Architecture & Companion App
 
-- **1 APK + Isolated One UI Adapters:** `AodScanner` uses native **DexKit** to resolve obfuscated `AOD_Service` / `FaceWidget` classes, methods, and fields on first run, persists a schema-versioned `HookMap` via `NowBarConfigProvider`, and dispatches cleanly through `NowBarAdapterFactory` (`OneUi80Adapter`, `OneUi85Adapter`, `OneUi9Adapter`).
+- **1 APK + Isolated One UI Adapters (libxposed API 102):** `AodScanner` uses native **DexKit** to resolve obfuscated `AOD_Service` / `ClockPack` / `FaceWidget` classes, methods, and fields on first run, persists a schema-versioned `HookMap` via `RemotePreferences` and `NowBarConfigProvider` (`directBootAware`), and dispatches cleanly through `NowBarAdapterFactory` (`OneUi80Adapter`, `OneUi85Adapter`, `OneUi9Adapter`) with **Hot Reload** support.
+- **Zero-Lag Stacked-Capsule Swipe Pipeline:** Coalesces rapid `NowBarCardStackView` refreshes and expanded-color updates (`CardUpdate`), defers offscreen expanded-panel `RemoteViews` inflation during swipes (`LazyPanel`), and caches native resource ID lookups (`NativeCardResourceIds` on One UI 8.5/9.0) so scrolling across multiple stacked capsules stays smooth.
 - **Pre-Baked Image & Zero-Lag Render Pipeline:** `CapsuleImageProcessor` pre-bakes cropped photos once in the companion app (`CapsuleCropDialog`), streams them cleanly through `NowBarConfigProvider` (`openAssetFile`), and renders via lightweight LRU-cached `CapsuleImageDrawable` instances with hardware `RenderEffect`/stack blur parity and zero lag in `SystemUI` / `AOD_Service`.
 - **Managed Solid & Glass Stabilization:** Intercepts card creation inside `NowBarCardStackView`, preserves `<100%` ARGB alpha in **Pure Solid** across Samsung `RoundRectDrawable.setAlpha(255)` stack fades and media collapse animators, suppresses native glow/gradient overlays, and prevents Compose/View double-painting on GenUI `NowBarBriefCardView`.
-- **Native One UI Companion App:** Interactive `CapsulePreviewStage` replicating real wallpaper blur + glass sheen, animated `OneUIMediaCapsuleView` waveforms, `OneUIFloatingBar` navigation, `HsvColorPickerView`, built-in diagnostics export, and an **EN / ES / PT** language switcher.
+- **Native One UI Companion App:** Interactive `CapsulePreviewStage` replicating real wallpaper blur + glass sheen, animated `OneUIMediaCapsuleView` waveforms, `OneUIFloatingBar` navigation, inline expandable per-capsule color accordion in the catalog, `HsvColorPickerView`, built-in diagnostics export, and an **EN / ES / PT** language switcher.
 
 ---
 
@@ -227,7 +229,7 @@ build/NowBarColor.apk
 
 ## Feedback, Bug Reports & Support
 
-Because **v2.1.0** is an early adaptive release tested primarily on ported firmwares and **RootTemporal** setups, diagnostics logs from other Galaxy models and stock builds help shape future updates! Reach out anytime:
+Because **v3.0.0** is an active adaptive release tested across ported firmwares, **RootTemporal** setups, and tablets, diagnostics logs from other Galaxy models and stock builds help shape future updates! Reach out anytime:
 
 - **Telegram:** [@Tava_Mon97](https://t.me/Tava_Mon97) *(recommended — include **Copy Diagnostics** from the app if reporting a bug)*
 - **GitHub Issues:** [Report a bug or request a feature](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/issues)

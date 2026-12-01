@@ -201,6 +201,8 @@ public int sharedPrefReads=0;
 private final ContentResolver resolver=new ContentResolver();
 private final android.os.UserManager um=new android.os.UserManager();
 public void setFilesDir(java.io.File d){filesDir=d;} public java.io.File getFilesDir(){return filesDir;}
+public boolean isDeviceProtectedStorage(){return true;}
+public android.content.pm.PackageManager getPackageManager(){return null;}
 public Context getApplicationContext(){return this;} public String getPackageName(){return "com.android.systemui";}
 public android.content.res.Resources getResources(){return new android.content.res.Resources();}
 public ContentResolver getContentResolver(){return resolver;}
@@ -276,11 +278,15 @@ public void registerContentObserver(android.net.Uri u,boolean d,android.database
 public void unregisterContentObserver(android.database.ContentObserver o){observers.remove(o);}
 public void notifyChange(android.net.Uri u,android.database.ContentObserver o){} }""",
 'android/content/res/Configuration.java': '''package android.content.res;
-public class Configuration { public static final int UI_MODE_NIGHT_MASK=48, UI_MODE_NIGHT_YES=32; public int uiMode=16; }''',
+public class Configuration { public static final int UI_MODE_NIGHT_MASK=48, UI_MODE_NIGHT_YES=32; public int uiMode=16;
+ public Configuration(){} public Configuration(Configuration other){uiMode=other.uiMode;}
+ public boolean equals(Configuration other){return other!=null && uiMode==other.uiMode;} }''',
+'android/content/res/AssetManager.java': 'package android.content.res; public class AssetManager {}',
 'android/content/res/Resources.java': '''package android.content.res;
 import android.util.DisplayMetrics;
 import java.util.HashMap;
 public class Resources { public final Configuration config=new Configuration(); public final DisplayMetrics metrics=new DisplayMetrics(); {metrics.density=3.0f;}
+ private final AssetManager assets=new AssetManager(); public AssetManager getAssets(){return assets;}
  public Configuration getConfiguration(){return config;} public DisplayMetrics getDisplayMetrics(){return metrics;}
  private static final HashMap<String,Integer> names=new HashMap<>(); private static final HashMap<Integer,String> rev=new HashMap<>(); private static int nextId=0x7d0a0100;
  public synchronized int registerId(String n){Integer cur=names.get(n); if(cur!=null)return cur; int id=nextId++; names.put(n,id); rev.put(id,n); return id;}
@@ -599,6 +605,15 @@ public class HostTests {
  }
  public static void main(String[] args)throws Throwable{
   boolean getter=Boolean.parseBoolean(args[0]);
+  android.content.res.Resources ids = new android.content.res.Resources();
+  String optional = "only_in_other_asset_table";
+  check(CardResourceIds.resolve(ids, "test", optional)==0, "optional resource initially absent");
+  int registered = ids.registerId(optional);
+  check(CardResourceIds.resolve(ids, "test", optional)==0, "miss reused within asset table");
+  check(CardResourceIds.resolve(new android.content.res.Resources(), "test", optional)==registered,
+      "independent asset table resolves its own identifier");
+  ids.config.uiMode++;
+  check(CardResourceIds.resolve(ids, "test", optional)==registered, "configuration change expires miss");
   Child child=new Child();
   Field field=ReflectionCache.field(Child.class,"value");
   check(field.getInt(child)==7,"inherited private field");
@@ -1212,7 +1227,17 @@ public class HostTests {
      null, null, null,
      "com.samsung.android.app.facewidget.presentation.NowBarCardGradientView", "b",
      "com.samsung.android.app.aodservice.common.utils.settings.SettingsHelper", "D", st80);
+   java.util.Map<String, String> optimizationSymbols = new java.util.LinkedHashMap<>();
+   optimizationSymbols.put("applyContent", "renamedContent");
+   hm80.withOptimizations(optimizationSymbols);
+   optimizationSymbols.put("applyContent", "mutated");
    HookMap hm80Rt = HookMap.fromJson(hm80.toJson());
+   check("renamedContent".equals(hm80Rt.optimization("applyContent")),
+     "Optimization symbols survive serialization and copy input");
+   boolean missingOptimization = false;
+   try { hm80Rt.optimization("absent"); }
+   catch (IllegalStateException expected) { missingOptimization = true; }
+   check(missingOptimization, "Unresolved optimization cannot select an arbitrary method");
    check(hm80Rt != null && hm80Rt.hasCoreHooks(), "OneUI 8.0 HookMap preserves full Core with CardView baseBlurMethod G");
    check(hm80Rt.totalSlotCount() == 21 && hm80Rt.countResolvedSlots() == 21, "OneUI 8.0 HookMap counts 21/21 applicable slots");
    check("Q".equals(hm80Rt.baseExpandField) && "r".equals(hm80Rt.baseDozingField) && "z".equals(hm80Rt.baseLockscreenModeField), "OneUI 8.0 preserves Q/r/z fields cleanly");
@@ -2047,6 +2072,41 @@ public class HostTests {
      "Hot Reload recovery: active cards and nb_custom_applied state restored");
    check(!plainCtx.receivers.isEmpty() && !plainCtx.getContentResolver().observers.isEmpty(),
      "Hot Reload recovery: freshly re-registered SystemUI receivers and observers");
+
+   // 5. One UI 8.0 optimization compatibility: LazyPanel without getExpandedView + inherited onAttachedToWindow,
+   //    and NativeCardResourceIds cleanly marking N/A (OneUI <8.5)
+   class OneUi80Item {}
+   class OneUi80Base {
+    public boolean Q;
+    public OneUi80Item getItem() { return null; }
+    public void onAttachedToWindow() {}
+   }
+   class OneUi80Card extends OneUi80Base {
+    public void a() {}
+   }
+   java.util.Map<String, String> opt80 = new java.util.LinkedHashMap<>();
+   opt80.put("ongoingClass", OneUi80Card.class.getName());
+   opt80.put("applyContent", "a");
+   java.util.Map<String, String> statuses80 = new java.util.LinkedHashMap<>();
+   statuses80.put("optimization.resourceId", HookMap.STATUS_NA_PREFIX + " (OneUI <8.5)");
+   HookMap map80 = new HookMap(
+     HookMap.SCHEMA_VERSION, "com.samsung.android.app.aodservice", 891539000L, "8.9.15.39", 1L,
+     OneUi80Base.class.getName(), "M", "G", "l",
+     "Stack", "m",
+     "A", null, "H", "z", "K", "L", null, "F",
+     "e0", "d0", "Q",
+     null, null, null,
+     null, null, null,
+     null, null,
+     null, null,
+     statuses80).withOptimizations(opt80);
+   LazyPanel lp80 = new LazyPanel(OneUi80Card.class, map80);
+   check(lp80.expandedView == null && OneUi80Card.class.getMethod("onAttachedToWindow") != null,
+     "One UI 8.0 LazyPanel: tolerates missing getExpandedView() and resolves inherited onAttachedToWindow()");
+   NativeCardResourceIds.status = "NOT_INSTALLED";
+   NativeCardResourceIds.install(HostTests.class.getClassLoader(), map80);
+   check("N/A (OneUI <8.5)".equals(NativeCardResourceIds.status),
+     "One UI 8.0 NativeCardResourceIds: sets N/A (OneUI <8.5) cleanly without throwing");
   } finally {
    l1Set.clear(); l2Set.clear(); pendingSet.clear(); handlesList.clear(); blurViews.clear(); mediaBackdropSet.clear();
    InstanceTags.clearAll();

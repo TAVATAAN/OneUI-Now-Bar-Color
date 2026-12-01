@@ -226,11 +226,22 @@ public class MainActivity extends Activity {
 
     private static class CategoryRowHolder {
         String categoryId;
+        ConfigManager.CategoryMeta meta;
+        ConfigManager.CategoryConfig config;
         LinearLayout rootCard;
-        View expandSection;
+        LinearLayout expandSection;
         TextView arrowView;
     }
     private final List<CategoryRowHolder> mCategoryRowHolders = new ArrayList<>();
+    private OneUIMediaCapsuleView mActiveInlinePreview;
+    private Runnable mPendingCategoryScroll;
+
+    private void stopActiveInlinePreview() {
+        if (mActiveInlinePreview != null) {
+            mActiveInlinePreview.stopWaveAnimation();
+            mActiveInlinePreview = null;
+        }
+    }
 
     public boolean isModuleActiveInLsposed() {
         if (NowBarApp.isServiceConnected() && NowBarApp.hasRequiredScopes()) {
@@ -384,6 +395,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopActiveInlinePreview();
         NowBarApp.removeServiceStateListener(mServiceListener);
         super.onDestroy();
     }
@@ -1874,32 +1886,98 @@ public class MainActivity extends Activity {
     }
 
     private void applyCategoryExpansionWithTransition() {
+        stopActiveInlinePreview();
+        if (mIndividualsScroll != null && mPendingCategoryScroll != null) {
+            mIndividualsScroll.removeCallbacks(mPendingCategoryScroll);
+            mPendingCategoryScroll = null;
+        }
+
+        final String targetId = mExpandedCategoryId;
+        final LinearLayout[] targetCardRef = new LinearLayout[1];
+        final boolean[] scrollRan = new boolean[1];
+        final Runnable scrollToExpanded = new Runnable() {
+            @Override
+            public void run() {
+                if (scrollRan[0]) return;
+                scrollRan[0] = true;
+                mPendingCategoryScroll = null;
+                LinearLayout targetCard = targetCardRef[0];
+                if (mIndividualsScroll == null || targetCard == null || !targetCard.isAttachedToWindow()) {
+                    return;
+                }
+                if (targetId == null || !targetId.equals(mExpandedCategoryId)) {
+                    return;
+                }
+                int relTop = 0;
+                View cur = targetCard;
+                View scrollChild = mIndividualsScroll.getChildCount() > 0 ? mIndividualsScroll.getChildAt(0) : null;
+                while (cur != null && cur != scrollChild) {
+                    relTop += cur.getTop();
+                    if (!(cur.getParent() instanceof View)) break;
+                    cur = (View) cur.getParent();
+                }
+                int topSafe = (mIndividualsCol != null && mIndividualsCol.getPaddingTop() > 0)
+                        ? mIndividualsCol.getPaddingTop()
+                        : dp(28);
+                mIndividualsScroll.smoothScrollTo(0, Math.max(0, relTop - topSafe));
+            }
+        };
+
+        boolean transitionStarted = false;
         try {
             AutoTransition transition = new AutoTransition();
             transition.setDuration(220);
             transition.setInterpolator(new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f));
+            transition.addListener(new android.transition.Transition.TransitionListener() {
+                @Override public void onTransitionStart(android.transition.Transition t) {}
+                @Override public void onTransitionPause(android.transition.Transition t) {}
+                @Override public void onTransitionResume(android.transition.Transition t) {}
+                @Override public void onTransitionEnd(android.transition.Transition t) {
+                    if (mIndividualsScroll != null) {
+                        mIndividualsScroll.post(scrollToExpanded);
+                    }
+                }
+                @Override public void onTransitionCancel(android.transition.Transition t) {
+                    if (mIndividualsScroll != null) {
+                        mIndividualsScroll.post(scrollToExpanded);
+                    }
+                }
+            });
             TransitionManager.beginDelayedTransition(mCategoriesListContainer, transition);
+            transitionStarted = true;
         } catch (Throwable ignored) {}
 
         for (CategoryRowHolder holder : mCategoryRowHolders) {
             boolean isExpanded = holder.categoryId.equals(mExpandedCategoryId);
-            holder.expandSection.setVisibility(isExpanded ? View.VISIBLE : View.GONE);
+            if (isExpanded) {
+                populateInlineCategoryEditor(holder);
+                holder.expandSection.setVisibility(View.VISIBLE);
+                targetCardRef[0] = holder.rootCard;
+            } else {
+                holder.expandSection.setVisibility(View.GONE);
+                holder.expandSection.removeAllViews();
+            }
             if (holder.arrowView != null) {
                 holder.arrowView.setText(isExpanded ? "▲" : "▼");
                 holder.arrowView.setTextColor(isExpanded ? 0xFF82B1FF : 0xFF7D8597);
             }
             holder.rootCard.setBackground(roundRect(
                     isExpanded ? 0xFF2A2A2E : 0xFF232325,
-                    dp(28),
+                    dp(24),
                     1,
                     isExpanded ? 0xFF1477FF : 0xFF38383B
             ));
+        }
+        if (targetCardRef[0] != null && mIndividualsScroll != null) {
+            mPendingCategoryScroll = scrollToExpanded;
+            mIndividualsScroll.postDelayed(scrollToExpanded, transitionStarted ? 240L : 16L);
         }
         refreshPreviewOnly();
     }
 
     private void rebuildCategoriesList() {
         if (mCategoriesListContainer == null) return;
+        stopActiveInlinePreview();
         mCategoriesListContainer.removeAllViews();
         mCategoryRowHolders.clear();
 
@@ -1945,9 +2023,10 @@ public class MainActivity extends Activity {
             FrameLayout iconWrap = createCategoryIconBadge(meta, cc, resolvedRgb, iconSize);
             mainRow.addView(iconWrap, new LinearLayout.LayoutParams(iconSize, iconSize));
 
-            // Center Column (Vertical layout: Title on top, Chip underneath)
+            // Center Column (Vertical layout: Title centered)
             LinearLayout centerCol = new LinearLayout(this);
             centerCol.setOrientation(LinearLayout.VERTICAL);
+            centerCol.setGravity(Gravity.CENTER_VERTICAL);
             centerCol.setPadding(dp(12), 0, dp(8), 0);
 
             // Row 1: Title + Chevron
@@ -1973,73 +2052,6 @@ public class MainActivity extends Activity {
 
             centerCol.addView(titleRow);
 
-            // Row 2: Color Override Chip
-            LinearLayout colorChip = new LinearLayout(this);
-            colorChip.setOrientation(LinearLayout.HORIZONTAL);
-            colorChip.setGravity(Gravity.CENTER_VERTICAL);
-            colorChip.setPadding(dp(7), dp(4), dp(9), dp(4));
-            colorChip.setBackground(roundRect(
-                    cc.useCustomColor ? 0xFF263248 : 0xFF1E1E20,
-                    dp(12),
-                    1,
-                    cc.useCustomColor ? 0xFF3367B8 : 0xFF38383B
-            ));
-
-            View miniDot = new View(this);
-            boolean isCatGrad = cc.useCustomColor && (cc.customColorMode == ConfigManager.MODE_GRADIENT);
-            boolean isGlobGrad = !cc.useCustomColor && (mConfig.colorMode == ConfigManager.MODE_GRADIENT);
-            if (isCatGrad) {
-                android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                        new int[]{cc.customGradientStart | 0xFF000000, cc.customGradientEnd | 0xFF000000});
-                gd.setCornerRadius(dp(6));
-                miniDot.setBackground(gd);
-            } else if (isGlobGrad) {
-                android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                        new int[]{mConfig.gradientStartColor | 0xFF000000, mConfig.gradientEndColor | 0xFF000000});
-                gd.setCornerRadius(dp(6));
-                miniDot.setBackground(gd);
-            } else {
-                miniDot.setBackground(roundRect(resolvedRgb | 0xFF000000, dp(6), 1, 0x66FFFFFF));
-            }
-            colorChip.addView(miniDot, new LinearLayout.LayoutParams(dp(12), dp(12)));
-
-            TextView chipText = new TextView(this);
-            String chipLabel;
-            if (cc.useCustomColor) {
-                int effCatOp = (mConfig.styleMode == ConfigManager.STYLE_BLUR)
-                        ? OneUiBlurSpec.clampTintOpacity(cc.customOpacity)
-                        : cc.customOpacity;
-                if (cc.customColorMode == ConfigManager.MODE_GRADIENT) {
-                    chipLabel = " " + I18n.get(this, "tab_gradient") + (cc.useCustomOpacity ? " • " + effCatOp + "%" : "");
-                } else {
-                    String curLang = I18n.getEffectiveLanguage(this);
-                    String customWord = "es".equals(curLang) ? "Propio" : ("pt".equals(curLang) ? "Próprio" : "Custom");
-                    chipLabel = " " + customWord + (cc.useCustomOpacity ? " • " + effCatOp + "%" : "");
-                }
-            } else {
-                chipLabel = isGlobGrad ? (" Global • " + I18n.get(this, "tab_gradient")) : " Global";
-            }
-            chipText.setText(chipLabel);
-            chipText.setTextColor(cc.useCustomColor ? 0xFF90CAF9 : 0xFFB0B8C8);
-            chipText.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 10.5f : 11.5f);
-            chipText.setTypeface(Typeface.DEFAULT_BOLD);
-            chipText.setMaxLines(1);
-            chipText.setEllipsize(TextUtils.TruncateAt.END);
-            colorChip.addView(chipText);
-
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            chipLp.topMargin = dp(4);
-            colorChip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    showIndividualCategoryColorPanel(meta, cc);
-                }
-            });
-            centerCol.addView(colorChip, chipLp);
-
             mainRow.addView(centerCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             // Individual ON/OFF One UI Switch
@@ -2056,37 +2068,15 @@ public class MainActivity extends Activity {
 
             rootIsland.addView(mainRow);
 
-            // 3. Expandable Section (Shows which apps and services are affected)
+            // 3. Expandable Section (Inline color customization + affected services below)
             LinearLayout expandSection = new LinearLayout(this);
             expandSection.setOrientation(LinearLayout.VERTICAL);
-            expandSection.setPadding(dp(16), 0, dp(16), dp(14));
+            int expPadH = isCompact ? dp(12) : dp(16);
+            expandSection.setPadding(expPadH, 0, expPadH, dp(14));
             expandSection.setVisibility(isExpanded ? View.VISIBLE : View.GONE);
-
-            View divider = new View(this);
-            divider.setBackgroundColor(0x22FFFFFF);
-            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-            divLp.topMargin = dp(2);
-            divLp.bottomMargin = dp(8);
-            expandSection.addView(divider, divLp);
-
-            TextView appLabel = new TextView(this);
-            appLabel.setText(I18n.get(this, "affected_services"));
-            appLabel.setTextColor(0xFF82B1FF);
-            appLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-            appLabel.setTypeface(Typeface.DEFAULT_BOLD);
-            expandSection.addView(appLabel);
-
-            TextView appDesc = new TextView(this);
-            appDesc.setText(meta.getSubtitle(this));
-            appDesc.setTextColor(0xFFE0E0E5);
-            appDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            appDesc.setPadding(0, dp(3), 0, 0);
-            expandSection.addView(appDesc);
-
             rootIsland.addView(expandSection);
 
-            // Tapping the island expands/collapses this category
+            // Tapping the island header expands/collapses this category
             View.OnClickListener islandClick = new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -2099,20 +2089,33 @@ public class MainActivity extends Activity {
                 }
             };
             mainRow.setOnClickListener(islandClick);
-            expandSection.setOnClickListener(islandClick);
 
             CategoryRowHolder holder = new CategoryRowHolder();
             holder.categoryId = meta.id;
+            holder.meta = meta;
+            holder.config = cc;
             holder.rootCard = rootIsland;
             holder.expandSection = expandSection;
             holder.arrowView = arrowView;
             mCategoryRowHolders.add(holder);
 
+            if (isExpanded) {
+                populateInlineCategoryEditor(holder);
+            }
+
             mCategoriesListContainer.addView(rootIsland);
         }
     }
 
-    private void showIndividualCategoryColorPanel(final ConfigManager.CategoryMeta meta, final ConfigManager.CategoryConfig cc) {
+    private void populateInlineCategoryEditor(final CategoryRowHolder holder) {
+        if (holder == null || holder.expandSection == null || holder.meta == null || holder.config == null) {
+            return;
+        }
+        final ConfigManager.CategoryMeta meta = holder.meta;
+        final ConfigManager.CategoryConfig cc = holder.config;
+        final LinearLayout card = holder.expandSection;
+        card.removeAllViews();
+
         final Integer liveWall = WallpaperColorHelper.resolveForVariant(mWallpaperPalette, mConfig.wallpaperVariant);
         final int initialGlobalRgb = mConfig.resolveBaseRgbForCategory(meta.id, liveWall);
         final boolean[] isUsingGlobal = new boolean[]{ !cc.useCustomColor };
@@ -2145,85 +2148,28 @@ public class MainActivity extends Activity {
         final int[] catImgDomColor = new int[]{ cc.customImageDomColor };
         final int[] catImgLuma = new int[]{ cc.customImageLuma };
 
-        final AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        final AlertDialog dialog = builder.create();
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-        }
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        scroll.setFillViewport(true);
-        scroll.setPadding(dp(8), dp(8), dp(8), dp(8));
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundRect(0xFF232325, dp(28), 1, 0xFF38383B));
         boolean isCompact = isCompactScreen();
-        int pad = isCompact ? dp(14) : dp(18);
-        card.setPadding(pad, pad, pad, pad);
-        scroll.addView(card, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int rowH = dp(40);
 
-        // 1. Header Row (Category Icon + Title + Subtitle)
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        int iconSize = isCompact ? dp(42) : dp(48);
-        int iconInnerSize = isCompact ? dp(24) : dp(28);
-        final View headerIconBg = new View(this);
-        headerIconBg.setBackground(roundRect(meta.accentColor, isCompact ? dp(12) : dp(14), dp(1), 0x33FFFFFF));
-        FrameLayout iconWrap = new FrameLayout(this);
-        iconWrap.addView(headerIconBg, new FrameLayout.LayoutParams(iconSize, iconSize));
-
-        ImageView headerIconImg = new ImageView(this);
-        int resId = meta.getIconResId(this);
-        if (resId != 0) {
-            headerIconImg.setImageResource(resId);
-        }
-        headerIconImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        headerIconImg.setColorFilter(new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN));
-        FrameLayout.LayoutParams imgLp = new FrameLayout.LayoutParams(iconInnerSize, iconInnerSize);
-        imgLp.gravity = Gravity.CENTER;
-        iconWrap.addView(headerIconImg, imgLp);
-
-        titleRow.addView(iconWrap, new LinearLayout.LayoutParams(iconSize, iconSize));
-
-        LinearLayout titleCol = new LinearLayout(this);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        titleCol.setPadding(dp(12), 0, 0, 0);
-
-        TextView titleTxt = new TextView(this);
-        titleTxt.setText(meta.getTitle(this));
-        titleTxt.setTextColor(0xFFFFFFFF);
-        titleTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        titleTxt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        titleTxt.setMaxLines(2);
-        titleTxt.setEllipsize(TextUtils.TruncateAt.END);
-        titleCol.addView(titleTxt);
-
-        TextView subTxt = new TextView(this);
-        subTxt.setText(I18n.get(this, "individual_color_title"));
-        subTxt.setTextColor(0xFF82B1FF);
-        subTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        subTxt.setMaxLines(2);
-        subTxt.setEllipsize(TextUtils.TruncateAt.END);
-        titleCol.addView(subTxt);
-
-        titleRow.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        card.addView(titleRow);
+        // 1. Subtle Top Divider
+        View topDivider = new View(this);
+        topDivider.setBackgroundColor(0x22FFFFFF);
+        LinearLayout.LayoutParams topDivLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        topDivLp.topMargin = dp(2);
+        topDivLp.bottomMargin = dp(10);
+        card.addView(topDivider, topDivLp);
 
         // 2. "Restablecer a Color Global" Button
         final Button btnResetGlobal = new Button(this);
         btnResetGlobal.setAllCaps(false);
         btnResetGlobal.setText(I18n.get(this, "reset_global_btn"));
         btnResetGlobal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        btnResetGlobal.setGravity(Gravity.CENTER);
+        btnResetGlobal.setMinHeight(0);
+        btnResetGlobal.setMinimumHeight(0);
         LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        resetLp.topMargin = dp(12);
         resetLp.bottomMargin = dp(12);
         card.addView(btnResetGlobal, resetLp);
 
@@ -2248,6 +2194,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         dialogStage.addView(dialogCapsule, dclp);
         card.addView(dialogStage, dStageLp);
+        mActiveInlinePreview = dialogCapsule;
         dialogCapsule.startWaveAnimation();
 
         // 4. Mode Row Buttons [ Color ] | [ Wallpaper ] | [ Degradado ] | [ Imagen ]
@@ -2255,7 +2202,7 @@ public class MainActivity extends Activity {
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         modeRow.setBaselineAligned(false);
         LinearLayout.LayoutParams modeRowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, rowH);
         modeRowLp.bottomMargin = dp(12);
         float mTabSp = isCompact ? 10f : 11f;
 
@@ -2263,8 +2210,10 @@ public class MainActivity extends Activity {
         btnTabFixed.setAllCaps(false);
         btnTabFixed.setText(I18n.get(this, "tab_solid"));
         btnTabFixed.setTextSize(TypedValue.COMPLEX_UNIT_SP, mTabSp);
-        btnTabFixed.setMinimumHeight(dp(40));
-        btnTabFixed.setPadding(dp(3), dp(6), dp(3), dp(6));
+        btnTabFixed.setGravity(Gravity.CENTER);
+        btnTabFixed.setMinHeight(0);
+        btnTabFixed.setMinimumHeight(0);
+        btnTabFixed.setPadding(dp(3), dp(4), dp(3), dp(4));
         btnTabFixed.setMaxLines(2);
         btnTabFixed.setEllipsize(TextUtils.TruncateAt.END);
 
@@ -2274,8 +2223,10 @@ public class MainActivity extends Activity {
         btnTabWallpaper.setAllCaps(false);
         btnTabWallpaper.setText(I18n.get(this, "tab_wallpaper"));
         btnTabWallpaper.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 9.5f : 10.5f);
-        btnTabWallpaper.setMinimumHeight(dp(40));
-        btnTabWallpaper.setPadding(dp(3), dp(6), dp(3), dp(6));
+        btnTabWallpaper.setGravity(Gravity.CENTER);
+        btnTabWallpaper.setMinHeight(0);
+        btnTabWallpaper.setMinimumHeight(0);
+        btnTabWallpaper.setPadding(dp(3), dp(4), dp(3), dp(4));
         btnTabWallpaper.setMaxLines(2);
         btnTabWallpaper.setEllipsize(TextUtils.TruncateAt.END);
 
@@ -2285,8 +2236,10 @@ public class MainActivity extends Activity {
         btnTabGradient.setAllCaps(false);
         btnTabGradient.setText(I18n.get(this, "tab_gradient"));
         btnTabGradient.setTextSize(TypedValue.COMPLEX_UNIT_SP, mTabSp);
-        btnTabGradient.setMinimumHeight(dp(40));
-        btnTabGradient.setPadding(dp(3), dp(6), dp(3), dp(6));
+        btnTabGradient.setGravity(Gravity.CENTER);
+        btnTabGradient.setMinHeight(0);
+        btnTabGradient.setMinimumHeight(0);
+        btnTabGradient.setPadding(dp(3), dp(4), dp(3), dp(4));
         btnTabGradient.setMaxLines(2);
         btnTabGradient.setEllipsize(TextUtils.TruncateAt.END);
 
@@ -2296,18 +2249,20 @@ public class MainActivity extends Activity {
         btnTabImage.setAllCaps(false);
         btnTabImage.setText(I18n.get(this, "tab_image"));
         btnTabImage.setTextSize(TypedValue.COMPLEX_UNIT_SP, mTabSp);
-        btnTabImage.setMinimumHeight(dp(40));
-        btnTabImage.setPadding(dp(3), dp(6), dp(3), dp(6));
+        btnTabImage.setGravity(Gravity.CENTER);
+        btnTabImage.setMinHeight(0);
+        btnTabImage.setMinimumHeight(0);
+        btnTabImage.setPadding(dp(3), dp(4), dp(3), dp(4));
         btnTabImage.setMaxLines(2);
         btnTabImage.setEllipsize(TextUtils.TruncateAt.END);
 
-        modeRow.addView(btnTabFixed, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        modeRow.addView(tabSpacer1, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
-        modeRow.addView(btnTabWallpaper, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f));
-        modeRow.addView(tabSpacer2, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
-        modeRow.addView(btnTabGradient, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        modeRow.addView(tabSpacer3, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
-        modeRow.addView(btnTabImage, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
+        modeRow.addView(btnTabFixed, new LinearLayout.LayoutParams(0, rowH, 1f));
+        modeRow.addView(tabSpacer1, new LinearLayout.LayoutParams(dp(4), rowH));
+        modeRow.addView(btnTabWallpaper, new LinearLayout.LayoutParams(0, rowH, 1.1f));
+        modeRow.addView(tabSpacer2, new LinearLayout.LayoutParams(dp(4), rowH));
+        modeRow.addView(btnTabGradient, new LinearLayout.LayoutParams(0, rowH, 1f));
+        modeRow.addView(tabSpacer3, new LinearLayout.LayoutParams(dp(4), rowH));
+        modeRow.addView(btnTabImage, new LinearLayout.LayoutParams(0, rowH, 0.9f));
         card.addView(modeRow, modeRowLp);
 
         // 5. Container A: Fixed Palette Grid
@@ -2641,27 +2596,17 @@ public class MainActivity extends Activity {
                         int gDom = mConfig.imageDomColor | 0xFF000000;
                         dialogCapsule.setCapsuleImage(
                                 gBmp, gDom, mConfig.imageLuma, mConfig.imageScrimPercent, mConfig.imageScrimMode);
-                        CapsuleImageDrawable badgeDrawable = new CapsuleImageDrawable();
-                        badgeDrawable.configure(gBmp, gDom, dp(14), 35, ConfigManager.SCRIM_UNIFORM, true, dp(1), 1.0f);
-                        headerIconBg.setBackground(badgeDrawable);
                     } else if (mConfig.colorMode == ConfigManager.MODE_GRADIENT) {
                         int[] g = isBlur
                                 ? mConfig.resolveGlobalBlurGradientArgb()
                                 : mConfig.resolveGlobalGradientArgb();
                         if (g != null) {
                             dialogCapsule.setCapsuleGradient(g[0], g[1], isBlur, blurRadiusPx, strokeColor);
-                            GradientDrawable gd = new GradientDrawable(
-                                    GradientDrawable.Orientation.LEFT_RIGHT,
-                                    new int[]{mConfig.gradientStartColor | 0xFF000000, mConfig.gradientEndColor | 0xFF000000});
-                            gd.setCornerRadius(dp(14));
-                            gd.setStroke(dp(1), 0x33FFFFFF);
-                            headerIconBg.setBackground(gd);
                         }
                     } else {
                         int baseRgb = mConfig.resolveBaseRgbForCategory(meta.id, liveWall);
                         int finalArgb = (alpha << 24) | (baseRgb & 0x00FFFFFF);
                         dialogCapsule.setCapsuleColor(finalArgb, isBlur, blurRadiusPx, strokeColor);
-                        headerIconBg.setBackground(roundRect(baseRgb | 0xFF000000, dp(14), dp(1), 0x33FFFFFF));
                     }
                 } else {
                     if (selectedMode[0] == ConfigManager.MODE_IMAGE) {
@@ -2671,23 +2616,13 @@ public class MainActivity extends Activity {
                         int cDom = catImgDomColor[0] | 0xFF000000;
                         dialogCapsule.setCapsuleImage(
                                 cBmp, cDom, catImgLuma[0], catImgScrimPct[0], catImgScrimMode[0]);
-                        CapsuleImageDrawable badgeDrawable = new CapsuleImageDrawable();
-                        badgeDrawable.configure(cBmp, cDom, dp(14), 35, ConfigManager.SCRIM_UNIFORM, true, dp(1), 1.0f);
-                        headerIconBg.setBackground(badgeDrawable);
                     } else if (selectedMode[0] == ConfigManager.MODE_GRADIENT) {
                         int startArgb = (alpha << 24) | (gradStart[0] & 0x00FFFFFF);
                         int endArgb = (alpha << 24) | (gradEnd[0] & 0x00FFFFFF);
                         dialogCapsule.setCapsuleGradient(startArgb, endArgb, isBlur, blurRadiusPx, strokeColor);
-                        GradientDrawable gd = new GradientDrawable(
-                                GradientDrawable.Orientation.LEFT_RIGHT,
-                                new int[]{gradStart[0] | 0xFF000000, gradEnd[0] | 0xFF000000});
-                        gd.setCornerRadius(dp(14));
-                        gd.setStroke(dp(1), 0x33FFFFFF);
-                        headerIconBg.setBackground(gd);
                     } else {
                         int finalArgb = (alpha << 24) | (selectedColor[0] & 0x00FFFFFF);
                         dialogCapsule.setCapsuleColor(finalArgb, isBlur, blurRadiusPx, strokeColor);
-                        headerIconBg.setBackground(roundRect(selectedColor[0] | 0xFF000000, dp(14), dp(1), 0x33FFFFFF));
                     }
                 }
 
@@ -2946,7 +2881,7 @@ public class MainActivity extends Activity {
         actionsRow.setOrientation(LinearLayout.HORIZONTAL);
         actionsRow.setBaselineAligned(false);
         LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, rowH);
         actionsLp.topMargin = dp(14);
 
         Button btnAdvanced = new Button(this);
@@ -2955,7 +2890,9 @@ public class MainActivity extends Activity {
         btnAdvanced.setText(I18n.get(this, "btn_advanced"));
         btnAdvanced.setTextColor(0xFFFFFFFF);
         btnAdvanced.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        btnAdvanced.setMinimumHeight(dp(40));
+        btnAdvanced.setGravity(Gravity.CENTER);
+        btnAdvanced.setMinHeight(0);
+        btnAdvanced.setMinimumHeight(0);
         btnAdvanced.setPadding(dp(4), dp(4), dp(4), dp(4));
         btnAdvanced.setSingleLine(true);
         btnAdvanced.setEllipsize(TextUtils.TruncateAt.END);
@@ -2969,7 +2906,9 @@ public class MainActivity extends Activity {
         btnCancel.setText(I18n.get(this, "cancel"));
         btnCancel.setTextColor(0xFFB0B8C8);
         btnCancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        btnCancel.setMinimumHeight(dp(40));
+        btnCancel.setGravity(Gravity.CENTER);
+        btnCancel.setMinHeight(0);
+        btnCancel.setMinimumHeight(0);
         btnCancel.setPadding(dp(4), dp(4), dp(4), dp(4));
         btnCancel.setSingleLine(true);
         btnCancel.setEllipsize(TextUtils.TruncateAt.END);
@@ -2983,17 +2922,19 @@ public class MainActivity extends Activity {
         btnApply.setTextColor(0xFFFFFFFF);
         btnApply.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         btnApply.setTypeface(Typeface.DEFAULT_BOLD);
-        btnApply.setMinimumHeight(dp(40));
+        btnApply.setGravity(Gravity.CENTER);
+        btnApply.setMinHeight(0);
+        btnApply.setMinimumHeight(0);
         btnApply.setPadding(dp(4), dp(4), dp(4), dp(4));
         btnApply.setSingleLine(true);
         btnApply.setEllipsize(TextUtils.TruncateAt.END);
         btnApply.setBackground(roundRect(0xFF1477FF, dp(14), 1, 0xFF3367B8));
 
-        actionsRow.addView(btnAdvanced, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.05f));
-        actionsRow.addView(s1, new LinearLayout.LayoutParams(dp(6), ViewGroup.LayoutParams.MATCH_PARENT));
-        actionsRow.addView(btnCancel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.95f));
-        actionsRow.addView(s2, new LinearLayout.LayoutParams(dp(6), ViewGroup.LayoutParams.MATCH_PARENT));
-        actionsRow.addView(btnApply, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.15f));
+        actionsRow.addView(btnAdvanced, new LinearLayout.LayoutParams(0, rowH, 1.05f));
+        actionsRow.addView(s1, new LinearLayout.LayoutParams(dp(6), rowH));
+        actionsRow.addView(btnCancel, new LinearLayout.LayoutParams(0, rowH, 0.95f));
+        actionsRow.addView(s2, new LinearLayout.LayoutParams(dp(6), rowH));
+        actionsRow.addView(btnApply, new LinearLayout.LayoutParams(0, rowH, 1.15f));
         card.addView(actionsRow, actionsLp);
 
         btnAdvanced.setOnClickListener(new View.OnClickListener() {
@@ -3045,7 +2986,8 @@ public class MainActivity extends Activity {
         btnCancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                dialog.dismiss();
+                mExpandedCategoryId = null;
+                applyCategoryExpansionWithTransition();
             }
         });
 
@@ -3077,21 +3019,35 @@ public class MainActivity extends Activity {
                     cc.customOpacity = selectedOpacity[0];
                     cc.enabled = true;
                 }
+                mExpandedCategoryId = null;
                 ConfigManager.saveAndSync(MainActivity.this, mConfig);
                 refreshEntireUi(true);
-                dialog.dismiss();
             }
         });
 
-        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface d) {
-                dialogCapsule.stopWaveAnimation();
-            }
-        });
+        // 8. Affected Services info below customization controls
+        View servicesDivider = new View(this);
+        servicesDivider.setBackgroundColor(0x22FFFFFF);
+        LinearLayout.LayoutParams srvDivLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        srvDivLp.topMargin = dp(14);
+        srvDivLp.bottomMargin = dp(10);
+        card.addView(servicesDivider, srvDivLp);
 
-        dialog.setView(scroll);
-        dialog.show();
+        TextView appLabel = new TextView(this);
+        appLabel.setText(I18n.get(this, "affected_services"));
+        appLabel.setTextColor(0xFF82B1FF);
+        appLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        appLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(appLabel);
+
+        TextView appDesc = new TextView(this);
+        appDesc.setText(meta.getSubtitle(this));
+        appDesc.setTextColor(0xFFE0E0E5);
+        appDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        appDesc.setPadding(0, dp(3), 0, 0);
+        card.addView(appDesc);
+
         updateDialogState.run();
     }
 

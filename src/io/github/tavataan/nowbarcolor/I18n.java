@@ -157,8 +157,8 @@ public class I18n {
             case "hot_reload_none": return "No active hooked target processes found.";
             case "scope_missing_warn": return "Module active, but required scopes are missing (SystemUI / AOD).";
             case "copy_btn": return "Copy";
-            case "sec_catalog_title": return "Now Bar Capsules Catalog (Toggle & Individual Color)";
-            case "sec_catalog_desc": return "Enable or disable each capsule type. If disabled, it will keep Samsung's original background. Tap any capsule's color button to assign an exclusive color different from the global one.";
+            case "sec_catalog_title": return "Now Bar Capsules Catalog";
+            case "sec_catalog_desc": return "Enable or disable each capsule type. If disabled, it will keep Samsung's original background. Tap any capsule to expand its settings and choose custom colors or use the global color.";
             case "affected_services": return "AFFECTED APPS AND SERVICES";
             case "individual_color_title": return "Individual background color";
             case "reset_global_btn": return "Reset to Global Color";
@@ -299,8 +299,8 @@ public class I18n {
             case "hot_reload_none": return "No hay procesos objetivo activos.";
             case "scope_missing_warn": return "Módulo activo, pero faltan alcances requeridos (SystemUI / AOD).";
             case "copy_btn": return "Copiar";
-            case "sec_catalog_title": return "Catálogo de Cápsulas Now Bar (Activación y Color Individual)";
-            case "sec_catalog_desc": return "Activa o desactiva cada tipo de cápsula. Si está desactivada, conservará el fondo original de Samsung. Toca el botón de color de cualquier cápsula si deseas asignarle un color exclusivo distinto al global.";
+            case "sec_catalog_title": return "Catálogo de Cápsulas Now Bar";
+            case "sec_catalog_desc": return "Activa o desactiva cada tipo de cápsula. Si está desactivada, conservará el fondo original de Samsung. Toca cualquier cápsula para desplegar sus ajustes y elegir colores propios o usar el color global.";
             case "affected_services": return "APLICACIONES Y SERVICIOS AFECTADOS";
             case "individual_color_title": return "Color de fondo individual";
             case "reset_global_btn": return "Restablecer a Color Global";
@@ -441,8 +441,8 @@ public class I18n {
             case "hot_reload_none": return "Nenhum processo alvo ativo encontrado.";
             case "scope_missing_warn": return "Módulo ativo, mas faltam escopos obrigatórios (SystemUI / AOD).";
             case "copy_btn": return "Copiar";
-            case "sec_catalog_title": return "Catálogo de Cápsulas Now Bar (Ativação e Cor Individual)";
-            case "sec_catalog_desc": return "Ative ou desative cada tipo de cápsula. Se desativada, manterá o fundo original da Samsung. Toque no botão de cor de cualquier cápsula para atribuir uma cor exclusiva diferente da global.";
+            case "sec_catalog_title": return "Catálogo de Cápsulas Now Bar";
+            case "sec_catalog_desc": return "Ative ou desative cada tipo de cápsula. Se desativada, manterá o fundo original da Samsung. Toque em qualquer cápsula para abrir suas configurações e escolher cores próprias ou usar a cor global.";
             case "affected_services": return "APLICATIVOS E SERVIÇOS AFETADOS";
             case "individual_color_title": return "Cor de fundo individual";
             case "reset_global_btn": return "Redefinir para a Cor Global";
