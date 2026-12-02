@@ -427,7 +427,7 @@ public class Paint {
  public float getStrokeWidth(){return strokeWidth;}
  public Shader setShader(Shader s){shader=s;return s;}
  public Shader getShader(){return shader;}
- public void setColor(int c){color=c;}
+ public void setColor(int c){color=c;alpha=(c>>>24)&0xff;}
  public int getColor(){return color;}
  public void setAlpha(int a){alpha=a;}
  public int getAlpha(){return alpha;}
@@ -2107,6 +2107,18 @@ public class HostTests {
    NativeCardResourceIds.install(HostTests.class.getClassLoader(), map80);
    check("N/A (OneUI <8.5)".equals(NativeCardResourceIds.status),
      "One UI 8.0 NativeCardResourceIds: sets N/A (OneUI <8.5) cleanly without throwing");
+
+   // 6. CapsuleImageDrawable: SCRIM_GRADIENT restores Paint alpha=255 after 0% scrimPaint.setColor(0)
+   CapsuleImageDrawable imgDr = new CapsuleImageDrawable();
+   imgDr.getBounds().right = 300;
+   imgDr.getBounds().bottom = 100;
+   imgDr.configure(null, 0xFF1E88E5, 50f, 0, ConfigManager.SCRIM_GRADIENT, false, 0f, 1.0f);
+   imgDr.configure(null, 0xFF1E88E5, 50f, 50, ConfigManager.SCRIM_GRADIENT, false, 0f, 1.0f);
+   Field scrimPaintField = CapsuleImageDrawable.class.getDeclaredField("scrimPaint");
+   scrimPaintField.setAccessible(true);
+   android.graphics.Paint scrimPaint = (android.graphics.Paint) scrimPaintField.get(imgDr);
+   check(scrimPaint.getAlpha() == 255 && scrimPaint.getShader() != null,
+     "CapsuleImageDrawable: SCRIM_GRADIENT restores Paint alpha=255 and LinearGradient after 0%");
   } finally {
    l1Set.clear(); l2Set.clear(); pendingSet.clear(); handlesList.clear(); blurViews.clear(); mediaBackdropSet.clear();
    InstanceTags.clearAll();

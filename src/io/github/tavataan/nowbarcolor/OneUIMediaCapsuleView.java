@@ -481,13 +481,14 @@ public class OneUIMediaCapsuleView extends View {
                 if (mImageScrimPercent > 0) {
                     if (mImageScrimMode == ConfigManager.SCRIM_GRADIENT) {
                         float baseA = mImageScrimPercent / 100.0f;
-                        int aLeft = Math.min(217, Math.round(baseA * 0.50f * 255f));
-                        int aMid = Math.min(217, Math.round(baseA * 1.06f * 255f));
-                        int aRight = Math.min(217, Math.round(baseA * 0.90f * 255f));
+                        int aPhoto = Math.min(235, Math.round(baseA * 0.08f * 255f));
+                        int aText = Math.min(235, Math.round(baseA * 0.85f * 255f));
+                        int aRight = Math.min(235, Math.round(baseA * 1.20f * 255f));
+                        mImageScrimPaint.setAlpha(255);
                         mImageScrimPaint.setShader(new LinearGradient(
                                 0f, 0f, width, 0f,
-                                new int[]{aLeft << 24, aMid << 24, aRight << 24},
-                                new float[]{0f, 0.52f, 1f},
+                                new int[]{0x00000000, aPhoto << 24, aText << 24, aRight << 24},
+                                new float[]{0f, 0.30f, 0.68f, 1f},
                                 Shader.TileMode.CLAMP));
                     } else {
                         mImageScrimPaint.setShader(null);

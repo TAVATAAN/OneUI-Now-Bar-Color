@@ -171,13 +171,14 @@ final class CapsuleImageDrawable extends Drawable {
         if (scrimPercent > 0 && visibility > 0.005f) {
             if (scrimMode == ConfigManager.SCRIM_GRADIENT) {
                 float baseA = (scrimPercent / 100.0f) * visibility;
-                int aLeft = clampByte(Math.round(Math.min(0.85f, baseA * 0.50f) * 255.0f));
-                int aMid = clampByte(Math.round(Math.min(0.85f, baseA * 1.06f) * 255.0f));
-                int aRight = clampByte(Math.round(Math.min(0.85f, baseA * 0.90f) * 255.0f));
+                int aPhoto = clampByte(Math.round(Math.min(0.92f, baseA * 0.08f) * 255.0f));
+                int aText = clampByte(Math.round(Math.min(0.92f, baseA * 0.85f) * 255.0f));
+                int aRight = clampByte(Math.round(Math.min(0.92f, baseA * 1.20f) * 255.0f));
+                scrimPaint.setAlpha(255);
                 scrimPaint.setShader(new LinearGradient(
                         bounds.left, 0f, bounds.right, 0f,
-                        new int[]{aLeft << 24, aMid << 24, aRight << 24},
-                        new float[]{0.0f, 0.52f, 1.0f},
+                        new int[]{0x00000000, aPhoto << 24, aText << 24, aRight << 24},
+                        new float[]{0.0f, 0.30f, 0.68f, 1.0f},
                         Shader.TileMode.CLAMP));
             } else {
                 scrimPaint.setShader(null);
