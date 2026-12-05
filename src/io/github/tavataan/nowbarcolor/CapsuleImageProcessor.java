@@ -1,32 +1,48 @@
 package io.github.tavataan.nowbarcolor;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.ImageDecoder;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
+import android.graphics.drawable.AnimatedImageDrawable;
+import android.graphics.drawable.Drawable;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Companion-side image cropping, artistic style baking, WebP persistence, and color analysis.
- * Keeps heavy decoding and filtering inside MainActivity so SystemUI/AOD only render pre-baked bitmaps.
+ * Companion-side image cropping, artistic style baking, WebP persistence, animated GIF/WebP validation,
+ * shared crop Matrix math, and color analysis.
  */
 final class CapsuleImageProcessor {
     static final int BAKED_WIDTH = 800;
     static final int BAKED_HEIGHT = 200;
+    static final int ANIMATED_MAX_WIDTH = 480;
+    static final int ANIMATED_FRAME0_WIDTH = 640;
+    static final int ANIMATED_FRAME0_HEIGHT = 160;
+    static final int GIF_TARGET_WIDTH = 480;
+    static final int GIF_TARGET_HEIGHT = 120;
+    static final int GIF_FALLBACK_WIDTH = 400;
+    static final int GIF_FALLBACK_HEIGHT = 100;
+    static final int CROP_PREVIEW_MAX_WIDTH = 640;
+    static final long MAX_ANIMATED_FILE_BYTES = 4L * 1024L * 1024L;
     private static final int MAX_SOURCE_SIDE = 1600;
     private static final String IMAGE_DIR = "capsule_images";
 
@@ -45,13 +61,64 @@ final class CapsuleImageProcessor {
         final int dominantColor;
         final int avgLuma;
         final long revision;
+        final boolean animated;
+        final boolean animPrebaked;
+        final float cropZoom;
+        final float cropPanX;
+        final float cropPanY;
 
         BakeResult(Bitmap bitmap, int dominantColor, int avgLuma, long revision) {
+            this(bitmap, dominantColor, avgLuma, revision, false, false, 1.0f, 0.5f, 0.5f);
+        }
+
+        BakeResult(Bitmap bitmap, int dominantColor, int avgLuma, long revision,
+                   boolean animated, float cropZoom, float cropPanX, float cropPanY) {
+            this(bitmap, dominantColor, avgLuma, revision, animated, false, cropZoom, cropPanX, cropPanY);
+        }
+
+        BakeResult(Bitmap bitmap, int dominantColor, int avgLuma, long revision,
+                   boolean animated, boolean animPrebaked,
+                   float cropZoom, float cropPanX, float cropPanY) {
             this.bitmap = bitmap;
             this.dominantColor = dominantColor;
             this.avgLuma = avgLuma;
             this.revision = revision;
+            this.animated = animated;
+            this.animPrebaked = animated && animPrebaked;
+            this.cropZoom = ConfigManager.clampCropZoom(cropZoom);
+            this.cropPanX = ConfigManager.clampCropPan(cropPanX);
+            this.cropPanY = ConfigManager.clampCropPan(cropPanY);
         }
+    }
+
+    static final class MediaInspection {
+        final boolean animated;
+        final boolean isGif;
+        final boolean tooLarge;
+        final boolean gifTooLarge;
+        final boolean gifCorrupt;
+        final Bitmap staticBitmap;
+        final File tempAnimatedFile;
+
+        MediaInspection(boolean animated, boolean tooLarge, Bitmap staticBitmap, File tempAnimatedFile) {
+            this(animated, false, tooLarge, false, false, staticBitmap, tempAnimatedFile);
+        }
+
+        MediaInspection(boolean animated, boolean isGif, boolean tooLarge,
+                        boolean gifTooLarge, boolean gifCorrupt,
+                        Bitmap staticBitmap, File tempAnimatedFile) {
+            this.animated = animated;
+            this.isGif = isGif;
+            this.tooLarge = tooLarge;
+            this.gifTooLarge = gifTooLarge;
+            this.gifCorrupt = gifCorrupt;
+            this.staticBitmap = staticBitmap;
+            this.tempAnimatedFile = tempAnimatedFile;
+        }
+    }
+
+    interface TranscodeProgress {
+        void onProgress(int percent, int currentFrame, int maxFrames);
     }
 
     private CapsuleImageProcessor() {}
@@ -127,6 +194,83 @@ final class CapsuleImageProcessor {
         return dir != null ? new File(dir, "capsule_img_" + slot + ".webp") : null;
     }
 
+    static File getAnimatedImageFile(Context ctx, String rawSlot) {
+        String slot = sanitizeSlot(rawSlot);
+        if (ctx == null || slot == null) return null;
+        return new File(getImageDir(ctx), "capsule_anim_" + slot + ".anim");
+    }
+
+    static File getDeAnimatedImageFile(Context ctx, String rawSlot) {
+        String slot = sanitizeSlot(rawSlot);
+        if (ctx == null || slot == null) return null;
+        File dir = getDeImageDir(ctx);
+        return dir != null ? new File(dir, "capsule_anim_" + slot + ".anim") : null;
+    }
+
+    static boolean hasAnimatedSource(Context ctx, String slot) {
+        File f = getAnimatedImageFile(ctx, slot);
+        return f != null && f.isFile() && f.length() > 0L;
+    }
+
+    static File getGifSourceFile(Context ctx, String rawSlot) {
+        String slot = sanitizeSlot(rawSlot);
+        if (ctx == null || slot == null) return null;
+        return new File(getImageDir(ctx), "gif_src_" + slot + ".gif");
+    }
+
+    static boolean hasGifSource(Context ctx, String slot) {
+        File f = getGifSourceFile(ctx, slot);
+        return f != null && f.isFile() && f.length() > 0L;
+    }
+
+    static void deleteAnimatedFiles(Context ctx, String rawSlot) {
+        if (ctx == null) return;
+        File ce = getAnimatedImageFile(ctx, rawSlot);
+        if (ce != null && ce.exists()) ce.delete();
+        File de = getDeAnimatedImageFile(ctx, rawSlot);
+        if (de != null && de.exists()) de.delete();
+        File gifSrc = getGifSourceFile(ctx, rawSlot);
+        if (gifSrc != null && gifSrc.exists()) gifSrc.delete();
+    }
+
+    static void clearSlotMedia(Context ctx, String rawSlot) {
+        if (ctx == null) return;
+        deleteAnimatedFiles(ctx, rawSlot);
+        File crop = getBaseCropFile(ctx, rawSlot);
+        if (crop != null && crop.exists()) crop.delete();
+        File ceImg = getBakedImageFile(ctx, rawSlot);
+        if (ceImg != null && ceImg.exists()) ceImg.delete();
+        File deImg = getDeBakedImageFile(ctx, rawSlot);
+        if (deImg != null && deImg.exists()) deImg.delete();
+    }
+
+    static boolean isFileSizeWithinAnimatedLimit(long bytes) {
+        return bytes > 0L && bytes <= MAX_ANIMATED_FILE_BYTES;
+    }
+
+    /**
+     * Shared CENTER_CROP + normalized zoom/pan Matrix used identically when baking frame_0.webp
+     * and when drawing live AnimatedImageDrawable frames so AOD/lockscreen transitions never jump.
+     */
+    static Matrix computeCropMatrix(
+            int srcW, int srcH, int dstW, int dstH,
+            float zoom, float panX, float panY) {
+        Matrix m = new Matrix();
+        if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return m;
+        float z = ConfigManager.clampCropZoom(zoom);
+        float px = ConfigManager.clampCropPan(panX);
+        float py = ConfigManager.clampCropPan(panY);
+        float baseScale = Math.max(dstW / (float) srcW, dstH / (float) srcH);
+        float scale = baseScale * z;
+        float overflowX = Math.max(0f, srcW * scale - dstW);
+        float overflowY = Math.max(0f, srcH * scale - dstH);
+        float tx = -overflowX * px;
+        float ty = -overflowY * py;
+        m.setScale(scale, scale);
+        m.postTranslate(tx, ty);
+        return m;
+    }
+
     static void syncExistingBakedImagesToDe(Context ctx) {
         if (ctx == null || !NowBarApp.isUserUnlocked(ctx)) return;
         try {
@@ -138,7 +282,9 @@ final class CapsuleImageProcessor {
             for (File ceFile : files) {
                 if (ceFile == null || !ceFile.isFile()) continue;
                 String name = ceFile.getName();
-                if (!name.startsWith("capsule_img_") || !name.endsWith(".webp")) continue;
+                boolean isBaked = name.startsWith("capsule_img_") && name.endsWith(".webp");
+                boolean isAnim = name.startsWith("capsule_anim_") && name.endsWith(".anim");
+                if (!isBaked && !isAnim) continue;
                 File deFile = new File(deDir, name);
                 if (!deFile.isFile() || ceFile.lastModified() > deFile.lastModified() || ceFile.length() != deFile.length()) {
                     copyFileAtomic(ceFile, deFile);
@@ -309,11 +455,460 @@ final class CapsuleImageProcessor {
         if (!writeWebp(baseCrop, cropFile, 92)) {
             return null;
         }
+        deleteAnimatedFiles(ctx, slot);
         BakeResult res = bakeAndWrite(bakedFile, baseCrop, style, blurPercent, duotonePreset, wallPrimary, wallAccent);
         if (res != null) {
             copyFileAtomic(bakedFile, getDeBakedImageFile(ctx, slot));
         }
         return res;
+    }
+
+    static MediaInspection inspectUriForCrop(Context ctx, Uri uri) {
+        if (ctx == null || uri == null) return new MediaInspection(false, false, null, null);
+        boolean isGif = false;
+        byte[] sniff = new byte[6];
+        try (InputStream sIn = ctx.getContentResolver().openInputStream(uri)) {
+            if (sIn != null) {
+                int n = sIn.read(sniff);
+                isGif = GifFrameDecoder.isGifHeader(sniff, n);
+            }
+        } catch (Throwable ignored) {}
+
+        long knownSize = -1L;
+        try (AssetFileDescriptor afd = ctx.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+            if (afd != null) {
+                knownSize = afd.getLength();
+            }
+        } catch (Throwable ignored) {}
+
+        if (isGif) {
+            if (knownSize > GifFrameDecoder.MAX_GIF_INPUT_BYTES) {
+                return new MediaInspection(false, true, false, true, false, null, null);
+            }
+            File tmp = null;
+            try {
+                tmp = File.createTempFile("nb_gif_", ".gif", ctx.getCacheDir());
+                long total = 0L;
+                try (InputStream in = ctx.getContentResolver().openInputStream(uri);
+                     FileOutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) {
+                        tmp.delete();
+                        return new MediaInspection(false, true, false, false, true, null, null);
+                    }
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        total += n;
+                        if (total > GifFrameDecoder.MAX_GIF_INPUT_BYTES) {
+                            tmp.delete();
+                            return new MediaInspection(false, true, false, true, false, null, null);
+                        }
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
+                }
+                final int[] count = new int[]{0};
+                GifFrameDecoder.DecodeResult probe = GifFrameDecoder.decode(tmp, new GifFrameDecoder.FrameConsumer() {
+                    @Override
+                    public boolean onFrame(int frameIndex, int width, int height, int[] argbCanvas, int delayMs) {
+                        count[0]++;
+                        return count[0] < 2;
+                    }
+                }, null);
+                if (probe.error != null || count[0] <= 0) {
+                    tmp.delete();
+                    return new MediaInspection(false, true, false, false, true, null, null);
+                }
+                if (count[0] >= 2) {
+                    return new MediaInspection(true, true, false, false, false, null, tmp);
+                }
+                // Single-frame GIF: handle via normal static photo pipeline
+                tmp.delete();
+            } catch (Throwable ignored) {
+                if (tmp != null && tmp.exists()) tmp.delete();
+                return new MediaInspection(false, true, false, false, true, null, null);
+            }
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            if (knownSize > MAX_ANIMATED_FILE_BYTES) {
+                return new MediaInspection(false, true, null, null);
+            }
+            File tmp = null;
+            try {
+                tmp = File.createTempFile("nb_inspect_", ".media", ctx.getCacheDir());
+                long total = 0L;
+                try (InputStream in = ctx.getContentResolver().openInputStream(uri);
+                     FileOutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) {
+                        tmp.delete();
+                        return new MediaInspection(false, false, null, null);
+                    }
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        total += n;
+                        if (total > MAX_ANIMATED_FILE_BYTES) {
+                            tmp.delete();
+                            return new MediaInspection(false, true, null, null);
+                        }
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
+                }
+                if (isFileSizeWithinAnimatedLimit(total)) {
+                    AnimatedImageDrawable probe = decodeAnimatedDrawableFromFile(tmp);
+                    if (probe != null) {
+                        probe.stop();
+                        return new MediaInspection(true, false, null, tmp);
+                    }
+                }
+            } catch (Throwable ignored) {}
+            if (tmp != null && tmp.exists()) tmp.delete();
+        }
+        Bitmap staticBmp = decodeSampledFromUri(ctx, uri);
+        return new MediaInspection(false, false, staticBmp, null);
+    }
+
+    static AnimatedImageDrawable decodeAnimatedPreviewForCrop(File file) {
+        if (Build.VERSION.SDK_INT < 28 || file == null || !file.isFile()) return null;
+        return decodeAnimatedFromSource(ImageDecoder.createSource(file), CROP_PREVIEW_MAX_WIDTH);
+    }
+
+    static AnimatedImageDrawable decodeAnimatedDrawableFromFile(File file) {
+        if (Build.VERSION.SDK_INT < 28 || file == null || !file.isFile()) return null;
+        try {
+            return decodeAnimatedFromSource(ImageDecoder.createSource(file), ANIMATED_MAX_WIDTH);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static AnimatedImageDrawable decodeAnimatedDrawableFromUri(Context ctx, Uri uri) {
+        if (Build.VERSION.SDK_INT < 28 || ctx == null || uri == null) return null;
+        try {
+            return decodeAnimatedFromSource(ImageDecoder.createSource(ctx.getContentResolver(), uri), ANIMATED_MAX_WIDTH);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static AnimatedImageDrawable decodeAnimatedFromSource(ImageDecoder.Source src, final int maxWidth) {
+        if (Build.VERSION.SDK_INT < 28 || src == null) return null;
+        try {
+            Drawable d = ImageDecoder.decodeDrawable(src, new ImageDecoder.OnHeaderDecodedListener() {
+                @Override
+                public void onHeaderDecoded(ImageDecoder decoder, ImageDecoder.ImageInfo info, ImageDecoder.Source source) {
+                    int srcW = Math.max(1, info.getSize().getWidth());
+                    int srcH = Math.max(1, info.getSize().getHeight());
+                    if (srcW > maxWidth) {
+                        int targetH = Math.max(1, Math.round(srcH * (maxWidth / (float) srcW)));
+                        decoder.setTargetSize(maxWidth, targetH);
+                    } else {
+                        decoder.setTargetSize(srcW, srcH);
+                    }
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                }
+            });
+            if (d instanceof AnimatedImageDrawable) {
+                AnimatedImageDrawable anim = (AnimatedImageDrawable) d;
+                anim.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
+                return anim;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static Bitmap decodeFrame0Bitmap(File animFile) {
+        if (Build.VERSION.SDK_INT < 28 || animFile == null || !animFile.isFile()) return null;
+        try {
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(animFile), new ImageDecoder.OnHeaderDecodedListener() {
+                @Override
+                public void onHeaderDecoded(ImageDecoder decoder, ImageDecoder.ImageInfo info, ImageDecoder.Source source) {
+                    int srcW = Math.max(1, info.getSize().getWidth());
+                    int srcH = Math.max(1, info.getSize().getHeight());
+                    if (srcW > ANIMATED_FRAME0_WIDTH) {
+                        int targetH = Math.max(1, Math.round(srcH * (ANIMATED_FRAME0_WIDTH / (float) srcW)));
+                        decoder.setTargetSize(ANIMATED_FRAME0_WIDTH, targetH);
+                    } else {
+                        decoder.setTargetSize(srcW, srcH);
+                    }
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                }
+            });
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static BakeResult saveAnimatedAndBakeFrame0(
+            Context ctx, String slot, File sourceAnimFile,
+            float zoom, float panX, float panY,
+            int style, int duotonePreset, int wallPrimary, int wallAccent) {
+        if (ctx == null || sourceAnimFile == null || !sourceAnimFile.isFile()) return null;
+        if (!isFileSizeWithinAnimatedLimit(sourceAnimFile.length())) return null;
+        File gifSrc = getGifSourceFile(ctx, slot);
+        if (gifSrc != null && gifSrc.exists()) gifSrc.delete();
+        File ceAnim = getAnimatedImageFile(ctx, slot);
+        File deAnim = getDeAnimatedImageFile(ctx, slot);
+        if (ceAnim == null) return null;
+        if (!sourceAnimFile.equals(ceAnim)) {
+            if (!copyFileAtomic(sourceAnimFile, ceAnim)) return null;
+        }
+        if (deAnim != null) {
+            copyFileAtomic(ceAnim, deAnim);
+        }
+        return rebakeAnimatedFrame0(ctx, slot, zoom, panX, panY, style, duotonePreset, wallPrimary, wallAccent);
+    }
+
+    static BakeResult saveGifAndTranscode(
+            Context ctx, String slot, File sourceGifFile,
+            float zoom, float panX, float panY,
+            int style, int blurPercent, int duotonePreset,
+            int wallPrimary, int wallAccent,
+            AtomicBoolean cancelled, TranscodeProgress progress) {
+        if (ctx == null || sourceGifFile == null || !sourceGifFile.isFile()) return null;
+        if (sourceGifFile.length() <= 0L || sourceGifFile.length() > GifFrameDecoder.MAX_GIF_INPUT_BYTES) return null;
+        File gifSrc = getGifSourceFile(ctx, slot);
+        if (gifSrc == null) return null;
+        if (!sourceGifFile.equals(gifSrc)) {
+            if (!copyFileAtomic(sourceGifFile, gifSrc)) return null;
+        }
+        return retranscodeSavedGif(ctx, slot, zoom, panX, panY, style, blurPercent,
+                duotonePreset, wallPrimary, wallAccent, cancelled, progress);
+    }
+
+    static BakeResult retranscodeSavedGif(
+            Context ctx, String slot,
+            final float zoom, final float panX, final float panY,
+            int style, int blurPercent, int duotonePreset,
+            int wallPrimary, int wallAccent,
+            final AtomicBoolean cancelled, final TranscodeProgress progress) {
+        if (ctx == null) return null;
+        final File gifSrc = getGifSourceFile(ctx, slot);
+        final File ceAnim = getAnimatedImageFile(ctx, slot);
+        final File deAnim = getDeAnimatedImageFile(ctx, slot);
+        final File cropFile = getBaseCropFile(ctx, slot);
+        final File bakedFile = getBakedImageFile(ctx, slot);
+        if (gifSrc == null || !gifSrc.isFile() || ceAnim == null || cropFile == null || bakedFile == null) {
+            return null;
+        }
+
+        final float z = ConfigManager.clampCropZoom(zoom);
+        final float px = ConfigManager.clampCropPan(panX);
+        final float py = ConfigManager.clampCropPan(panY);
+        final int resolvedStyle = ConfigManager.clampImageStyle(style);
+        final int clampedBlur = ConfigManager.clampImageBlurPercent(blurPercent);
+        final int clampedDuotone = ConfigManager.clampDuotonePreset(duotonePreset);
+        final Bitmap.CompressFormat webpFmt = Build.VERSION.SDK_INT >= 30
+                ? Bitmap.CompressFormat.WEBP_LOSSY
+                : Bitmap.CompressFormat.WEBP;
+
+        // Pass 1: fast count of raw frame delays to compute decimation schedule
+        final java.util.List<Integer> rawDelays = new java.util.ArrayList<>();
+        GifFrameDecoder.DecodeResult delayProbe = GifFrameDecoder.decode(gifSrc, new GifFrameDecoder.FrameConsumer() {
+            @Override
+            public boolean onFrame(int frameIndex, int width, int height, int[] argbCanvas, int delayMs) {
+                rawDelays.add(delayMs);
+                return rawDelays.size() < 600;
+            }
+        }, cancelled);
+        if (delayProbe.cancelled || (cancelled != null && cancelled.get()) || rawDelays.isEmpty()) {
+            return null;
+        }
+        int[] rawDelayArr = new int[rawDelays.size()];
+        for (int i = 0; i < rawDelayArr.length; i++) rawDelayArr[i] = rawDelays.get(i);
+        final java.util.List<AnimatedWebpMuxer.DecimatedFrame> schedule =
+                AnimatedWebpMuxer.decimateSchedule(rawDelayArr);
+        if (schedule.isEmpty()) return null;
+
+        final int[][] passes = new int[][]{
+                {GIF_TARGET_WIDTH, GIF_TARGET_HEIGHT, 75},
+                {GIF_TARGET_WIDTH, GIF_TARGET_HEIGHT, 62},
+                {GIF_TARGET_WIDTH, GIF_TARGET_HEIGHT, 50},
+                {GIF_FALLBACK_WIDTH, GIF_FALLBACK_HEIGHT, 55}
+        };
+
+        byte[] finalWebp = null;
+        Bitmap finalFrame0 = null;
+        Bitmap finalCrop0 = null;
+
+        for (int pIdx = 0; pIdx < passes.length; pIdx++) {
+            if (cancelled != null && cancelled.get()) break;
+            final int dstW = passes[pIdx][0];
+            final int dstH = passes[pIdx][1];
+            final int quality = passes[pIdx][2];
+            final AnimatedWebpMuxer muxer = new AnimatedWebpMuxer(dstW, dstH, AnimatedWebpMuxer.MAX_OUTPUT_BYTES);
+            final boolean[] sizeOverflow = new boolean[]{false};
+            final int[] schedPtr = new int[]{0};
+            final Bitmap[] workSrc = new Bitmap[]{null};
+            final Bitmap[] workDst = new Bitmap[]{null};
+            final Bitmap[] passFrame0 = new Bitmap[]{null};
+            final Bitmap[] passCrop0 = new Bitmap[]{null};
+            final ByteArrayOutputStream frameBaos = new ByteArrayOutputStream(16384);
+            final Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+
+            try {
+                GifFrameDecoder.DecodeResult dec = GifFrameDecoder.decode(gifSrc, new GifFrameDecoder.FrameConsumer() {
+                    @Override
+                    public boolean onFrame(int frameIndex, int width, int height, int[] argbCanvas, int delayMs) {
+                        if (cancelled != null && cancelled.get()) return false;
+                        int ptr = schedPtr[0];
+                        if (ptr >= schedule.size()) return false;
+                        AnimatedWebpMuxer.DecimatedFrame target = schedule.get(ptr);
+                        if (frameIndex < target.sourceIndex) return true;
+                        schedPtr[0] = ptr + 1;
+
+                        if (workSrc[0] == null || workSrc[0].getWidth() != width || workSrc[0].getHeight() != height) {
+                            if (workSrc[0] != null && !workSrc[0].isRecycled()) workSrc[0].recycle();
+                            workSrc[0] = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                        }
+                        workSrc[0].setPixels(argbCanvas, 0, width, 0, 0, width, height);
+
+                        if (workDst[0] == null || workDst[0].getWidth() != dstW || workDst[0].getHeight() != dstH) {
+                            if (workDst[0] != null && !workDst[0].isRecycled()) workDst[0].recycle();
+                            workDst[0] = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888);
+                        }
+                        workDst[0].setHasAlpha(false);
+                        Canvas c = new Canvas(workDst[0]);
+                        c.drawColor(Color.BLACK);
+                        Matrix m = computeCropMatrix(width, height, dstW, dstH, z, px, py);
+                        c.drawBitmap(workSrc[0], m, drawPaint);
+
+                        Bitmap styled = applyArtisticStyle(
+                                workDst[0], resolvedStyle, clampedBlur, clampedDuotone, wallPrimary, wallAccent);
+                        if (styled == null) return false;
+                        try {
+                            styled.setHasAlpha(false);
+                            frameBaos.reset();
+                            if (!styled.compress(webpFmt, quality, frameBaos)) {
+                                return false;
+                            }
+                            if (!muxer.addFrame(frameBaos.toByteArray(), target.delayMs)) {
+                                sizeOverflow[0] = true;
+                                return false;
+                            }
+                            if (passFrame0[0] == null) {
+                                passFrame0[0] = styled.copy(Bitmap.Config.ARGB_8888, false);
+                                passCrop0[0] = workDst[0].copy(Bitmap.Config.ARGB_8888, false);
+                            }
+                        } finally {
+                            if (!styled.isRecycled()) styled.recycle();
+                        }
+                        if (progress != null) {
+                            int pct = Math.max(1, Math.min(99, Math.round(((ptr + 1) * 100.0f) / schedule.size())));
+                            progress.onProgress(pct, ptr + 1, schedule.size());
+                        }
+                        return schedPtr[0] < schedule.size();
+                    }
+                }, cancelled);
+
+                if (cancelled != null && cancelled.get()) {
+                    if (passFrame0[0] != null && !passFrame0[0].isRecycled()) passFrame0[0].recycle();
+                    if (passCrop0[0] != null && !passCrop0[0].isRecycled()) passCrop0[0].recycle();
+                    return null;
+                }
+                if (!sizeOverflow[0] && dec.error == null && muxer.getFrameCount() > 0 && passFrame0[0] != null) {
+                    byte[] built = muxer.finish();
+                    if (built != null && built.length <= AnimatedWebpMuxer.MAX_OUTPUT_BYTES) {
+                        finalWebp = built;
+                        finalFrame0 = passFrame0[0];
+                        finalCrop0 = passCrop0[0];
+                        break;
+                    }
+                }
+                if (passFrame0[0] != null && !passFrame0[0].isRecycled()) passFrame0[0].recycle();
+                if (passCrop0[0] != null && !passCrop0[0].isRecycled()) passCrop0[0].recycle();
+            } finally {
+                if (workSrc[0] != null && !workSrc[0].isRecycled()) workSrc[0].recycle();
+                if (workDst[0] != null && !workDst[0].isRecycled()) workDst[0].recycle();
+            }
+        }
+
+        if (finalWebp == null || finalFrame0 == null || (cancelled != null && cancelled.get())) {
+            if (finalFrame0 != null && !finalFrame0.isRecycled()) finalFrame0.recycle();
+            if (finalCrop0 != null && !finalCrop0.isRecycled()) finalCrop0.recycle();
+            return null;
+        }
+
+        boolean ok = false;
+        try {
+            if (!writeBytesAtomic(finalWebp, ceAnim)) return null;
+            if (deAnim != null) copyFileAtomic(ceAnim, deAnim);
+            if (finalCrop0 != null) {
+                writeWebp(finalCrop0, cropFile, 90);
+            }
+            if (!writeWebp(finalFrame0, bakedFile, 88)) return null;
+            copyFileAtomic(bakedFile, getDeBakedImageFile(ctx, slot));
+            ImageStats stats = analyzeBitmap(finalFrame0);
+            long rev = System.currentTimeMillis();
+            if (progress != null) progress.onProgress(100, schedule.size(), schedule.size());
+            ok = true;
+            return new BakeResult(finalFrame0, stats.dominantColor, stats.avgLuma, rev, true, true, z, px, py);
+        } finally {
+            if (finalCrop0 != null && !finalCrop0.isRecycled()) finalCrop0.recycle();
+            if (!ok && finalFrame0 != null && !finalFrame0.isRecycled()) finalFrame0.recycle();
+        }
+    }
+
+    private static boolean writeBytesAtomic(byte[] data, File outFile) {
+        if (data == null || outFile == null) return false;
+        File parent = outFile.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File tmp = new File(outFile.getAbsolutePath() + ".tmp");
+        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+            fos.write(data);
+            fos.getFD().sync();
+        } catch (Throwable ignored) {
+            tmp.delete();
+            return false;
+        }
+        if (outFile.exists()) outFile.delete();
+        if (tmp.renameTo(outFile)) return true;
+        tmp.delete();
+        return false;
+    }
+
+    static BakeResult rebakeAnimatedFrame0(
+            Context ctx, String slot,
+            float zoom, float panX, float panY,
+            int style, int duotonePreset, int wallPrimary, int wallAccent) {
+        if (ctx == null) return null;
+        File ceAnim = getAnimatedImageFile(ctx, slot);
+        File cropFile = getBaseCropFile(ctx, slot);
+        File bakedFile = getBakedImageFile(ctx, slot);
+        if (ceAnim == null || !ceAnim.isFile() || cropFile == null || bakedFile == null) return null;
+
+        Bitmap frame0Src = decodeFrame0Bitmap(ceAnim);
+        if (frame0Src == null) return null;
+        Bitmap baseCrop = null;
+        try {
+            float z = ConfigManager.clampCropZoom(zoom);
+            float px = ConfigManager.clampCropPan(panX);
+            float py = ConfigManager.clampCropPan(panY);
+            int normalizedStyle = ConfigManager.normalizeAnimatedStyle(style);
+            Matrix cropMat = computeCropMatrix(
+                    frame0Src.getWidth(), frame0Src.getHeight(),
+                    ANIMATED_FRAME0_WIDTH, ANIMATED_FRAME0_HEIGHT, z, px, py);
+            baseCrop = Bitmap.createBitmap(ANIMATED_FRAME0_WIDTH, ANIMATED_FRAME0_HEIGHT, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(baseCrop);
+            c.drawColor(Color.BLACK);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(frame0Src, cropMat, p);
+
+            if (!writeWebp(baseCrop, cropFile, 90)) return null;
+            Bitmap styled = applyArtisticStyle(baseCrop, normalizedStyle, 0, duotonePreset, wallPrimary, wallAccent);
+            if (styled == null) return null;
+            if (!writeWebp(styled, bakedFile, 88)) {
+                styled.recycle();
+                return null;
+            }
+            copyFileAtomic(bakedFile, getDeBakedImageFile(ctx, slot));
+            ImageStats stats = analyzeBitmap(styled);
+            long rev = System.currentTimeMillis();
+            return new BakeResult(styled, stats.dominantColor, stats.avgLuma, rev, true, z, px, py);
+        } finally {
+            if (!frame0Src.isRecycled()) frame0Src.recycle();
+            if (baseCrop != null && !baseCrop.isRecycled()) baseCrop.recycle();
+        }
     }
 
     static BakeResult rebakeExistingCrop(
@@ -398,6 +993,55 @@ final class CapsuleImageProcessor {
         int g = Math.max(0, Math.min(255, Math.round(((rgb >> 8) & 0xFF) * mult)));
         int b = Math.max(0, Math.min(255, Math.round((rgb & 0xFF) * mult)));
         return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    static ColorMatrixColorFilter buildRealtimeStyleColorFilter(
+            int style, int duotonePreset, int wallPrimary, int wallAccent) {
+        int s = ConfigManager.normalizeAnimatedStyle(style);
+        switch (s) {
+            case ConfigManager.IMG_STYLE_NOIR:
+                return buildSatContrastFilter(0.0f, 1.34f, -22f);
+            case ConfigManager.IMG_STYLE_VIGNETTE:
+                return buildSatContrastFilter(1.08f, 1.12f, -8f);
+            case ConfigManager.IMG_STYLE_DUOTONE: {
+                int[] pair = resolveDuotoneColors(duotonePreset, wallPrimary, wallAccent);
+                int sh = pair[0];
+                int hi = pair[1];
+                float sr = ((sh >> 16) & 0xFF) / 255.0f;
+                float sg = ((sh >> 8) & 0xFF) / 255.0f;
+                float sb = (sh & 0xFF) / 255.0f;
+                float hr = ((hi >> 16) & 0xFF) / 255.0f;
+                float hg = ((hi >> 8) & 0xFF) / 255.0f;
+                float hb = (hi & 0xFF) / 255.0f;
+                float dr = hr - sr;
+                float dg = hg - sg;
+                float db = hb - sb;
+                final float lr = 0.299f, lg = 0.587f, lb = 0.114f;
+                ColorMatrix cm = new ColorMatrix(new float[]{
+                        dr * lr, dr * lg, dr * lb, 0f, sr * 255.0f,
+                        dg * lr, dg * lg, dg * lb, 0f, sg * 255.0f,
+                        db * lr, db * lg, db * lb, 0f, sb * 255.0f,
+                        0f, 0f, 0f, 1f, 0f
+                });
+                return new ColorMatrixColorFilter(cm);
+            }
+            case ConfigManager.IMG_STYLE_ORIGINAL:
+            default:
+                return buildSatContrastFilter(1.06f, 1.06f, -4f);
+        }
+    }
+
+    private static ColorMatrixColorFilter buildSatContrastFilter(float saturation, float contrast, float translate) {
+        ColorMatrix sat = new ColorMatrix();
+        sat.setSaturation(saturation);
+        ColorMatrix con = new ColorMatrix(new float[]{
+                contrast, 0, 0, 0, translate,
+                0, contrast, 0, 0, translate,
+                0, 0, contrast, 0, translate,
+                0, 0, 0, 1, 0
+        });
+        sat.postConcat(con);
+        return new ColorMatrixColorFilter(sat);
     }
 
     static Bitmap applyArtisticStyle(

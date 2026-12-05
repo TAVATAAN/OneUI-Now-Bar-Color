@@ -24,12 +24,22 @@ public class NowBarConfigProvider extends ContentProvider {
         return Uri.parse("content://" + AUTHORITY + "/image/" + (clean != null ? clean : "invalid"));
     }
 
+    public static Uri buildAnimatedUri(String slot) {
+        String clean = CapsuleImageProcessor.sanitizeSlot(slot);
+        return Uri.parse("content://" + AUTHORITY + "/anim/" + (clean != null ? clean : "invalid"));
+    }
+
     static File resolveSafeImageFile(Context ctx, Uri uri) throws FileNotFoundException {
         if (ctx == null || uri == null) {
             throw new FileNotFoundException("Missing context or uri");
         }
         List<String> segments = uri.getPathSegments();
-        if (segments == null || segments.size() != 2 || !"image".equals(segments.get(0))) {
+        if (segments == null || segments.size() != 2) {
+            throw new FileNotFoundException("Unsupported image uri: " + uri);
+        }
+        String kind = segments.get(0);
+        boolean isAnim = "anim".equals(kind);
+        if (!"image".equals(kind) && !isAnim) {
             throw new FileNotFoundException("Unsupported image uri: " + uri);
         }
         String slot = CapsuleImageProcessor.sanitizeSlot(segments.get(1));
@@ -37,7 +47,9 @@ public class NowBarConfigProvider extends ContentProvider {
             throw new FileNotFoundException("Invalid image slot: " + segments.get(1));
         }
         File deDir = CapsuleImageProcessor.getDeImageDir(ctx);
-        File deTarget = CapsuleImageProcessor.getDeBakedImageFile(ctx, slot);
+        File deTarget = isAnim
+                ? CapsuleImageProcessor.getDeAnimatedImageFile(ctx, slot)
+                : CapsuleImageProcessor.getDeBakedImageFile(ctx, slot);
         if (deDir != null && deTarget != null) {
             File verifiedDe = verifyCanonicalImageTarget(deDir, deTarget);
             if (verifiedDe != null && verifiedDe.isFile()) {
@@ -48,10 +60,12 @@ public class NowBarConfigProvider extends ContentProvider {
             throw new FileNotFoundException("User CE storage is locked during Direct Boot");
         }
         File dir = CapsuleImageProcessor.getImageDir(ctx);
-        File target = CapsuleImageProcessor.getBakedImageFile(ctx, slot);
+        File target = isAnim
+                ? CapsuleImageProcessor.getAnimatedImageFile(ctx, slot)
+                : CapsuleImageProcessor.getBakedImageFile(ctx, slot);
         File verifiedCe = verifyCanonicalImageTarget(dir, target);
         if (verifiedCe == null || !verifiedCe.isFile()) {
-            throw new FileNotFoundException("Image not baked yet for slot: " + slot);
+            throw new FileNotFoundException((isAnim ? "Animated media" : "Image") + " not found for slot: " + slot);
         }
         if (deTarget != null) {
             CapsuleImageProcessor.copyFileAtomic(verifiedCe, deTarget);
@@ -163,8 +177,9 @@ public class NowBarConfigProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        if (uri != null && uri.getPath() != null && uri.getPath().startsWith("/image/")) {
-            return "image/webp";
+        if (uri != null && uri.getPath() != null) {
+            if (uri.getPath().startsWith("/image/")) return "image/webp";
+            if (uri.getPath().startsWith("/anim/")) return "application/octet-stream";
         }
         return "vnd.android.cursor.item/vnd.io.github.tavataan.nowbarcolor.config";
     }

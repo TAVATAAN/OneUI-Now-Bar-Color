@@ -12,6 +12,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Build;
 import android.provider.Settings;
+import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -306,6 +307,9 @@ final class CapsuleStyle {
         if (view == null) return;
         State state = (State) InstanceTags.get(view, "nb_style");
         if (!hasCustomBackground(state)) return;
+        if (state.image != null) {
+            state.image.stopAnimation();
+        }
         view.setBackground(state.original);
         if (!state.foregroundApplied) view.setClipToOutline(state.originalClip);
         if (view.getBackgroundTintList() != state.originalTint) {
@@ -362,6 +366,7 @@ final class CapsuleStyle {
         clearBlur(view);
         restoreForeground(view);
         State state = state(view);
+        if (state.image != null) state.image.stopAnimation();
         restoreHiddenAlpha(state);
         captureOriginalBackgroundOnce(view, state);
         state.solidApplied = false;
@@ -390,6 +395,7 @@ final class CapsuleStyle {
         clearBlur(view);
         restoreForeground(view);
         State state = state(view);
+        if (state.image != null) state.image.stopAnimation();
         restoreHiddenAlpha(state);
         captureOriginalBackgroundOnce(view, state);
         state.solidApplied = false;
@@ -407,6 +413,68 @@ final class CapsuleStyle {
         if (!view.getClipToOutline()) view.setClipToOutline(true);
         state.materialApplied = true;
         setElevationScale(view, vis);
+    }
+
+    static long getOrCreateImageOwnerId(View view) {
+        if (view == null) return 0L;
+        State state = state(view);
+        if (state.image == null) state.image = new CapsuleImageDrawable();
+        return state.image.ownerId;
+    }
+
+    static void imageAnimated(
+            View view, Bitmap frame0, AnimatedImageDrawable anim, int domColor, float corner,
+            int scrimPercent, int scrimMode, float visibility, boolean drawBorderInForeground,
+            float cropZoom, float cropPanX, float cropPanY,
+            int style, int duotonePreset, int wallPrimary, int wallAccent,
+            boolean animateNow, boolean prebaked) {
+        if (view == null) return;
+        float vis = Math.max(0f, Math.min(1f, visibility));
+        if (vis <= 0.005f) {
+            setImageAnimationActive(view, false);
+            transparent(view);
+            return;
+        }
+        clearBlur(view);
+        restoreForeground(view);
+        State state = state(view);
+        restoreHiddenAlpha(state);
+        captureOriginalBackgroundOnce(view, state);
+        state.solidApplied = false;
+        state.imageApplied = true;
+        state.gradientApplied = false;
+        if (state.image == null) state.image = new CapsuleImageDrawable();
+        CapsuleImageDrawable drawable = state.image;
+        float strokePx = drawBorderInForeground ? strokeWidthPx(view) : 0.0f;
+        if (view.getBackgroundTintList() != null) view.setBackgroundTintList(null);
+        drawable.configureAnimated(frame0, anim, domColor, radius(corner), scrimPercent, scrimMode,
+                drawBorderInForeground, strokePx, vis, cropZoom, cropPanX, cropPanY,
+                style, duotonePreset, wallPrimary, wallAccent, animateNow, prebaked);
+        if (view.getBackground() != drawable) view.setBackground(drawable);
+        drawable.configureAnimated(frame0, anim, domColor, radius(corner), scrimPercent, scrimMode,
+                drawBorderInForeground, strokePx, vis, cropZoom, cropPanX, cropPanY,
+                style, duotonePreset, wallPrimary, wallAccent, animateNow, prebaked);
+        if (!view.getClipToOutline()) view.setClipToOutline(true);
+        state.materialApplied = true;
+        setElevationScale(view, vis);
+    }
+
+    static void setImageAnimationActive(View view, boolean active) {
+        if (view == null) return;
+        State state = (State) InstanceTags.get(view, "nb_style");
+        if (state != null && state.image != null) {
+            state.image.setAnimationActive(active);
+        }
+    }
+
+    static void stopAndReleaseImageAnimation(View view) {
+        if (view == null) return;
+        State state = (State) InstanceTags.get(view, "nb_style");
+        if (state != null && state.image != null) {
+            long id = state.image.ownerId;
+            state.image.detachAnimated();
+            CapsuleImageCache.releaseAnimatedOwner(id);
+        }
     }
 
     static boolean needsGradientRepair(View view) {
@@ -445,6 +513,7 @@ final class CapsuleStyle {
     static void restoreGradient(View view) {
         if (view == null) return;
         State state = state(view);
+        if (state.image != null) state.image.stopAnimation();
         restoreHiddenAlpha(state);
         state.materialApplied = false;
         restoreForeground(view);
@@ -511,6 +580,7 @@ final class CapsuleStyle {
         clearBlur(view);
         restoreForeground(view);
         State state = state(view);
+        if (state.image != null) state.image.stopAnimation();
         restoreHiddenAlpha(state);
         state.materialApplied = false;
         captureOriginalBackgroundOnce(view, state);

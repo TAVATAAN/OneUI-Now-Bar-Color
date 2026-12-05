@@ -96,7 +96,8 @@ public class NowBarExternalViewCardView extends View {
 import android.view.View;
 public class NowBarBriefCardView extends View {
   public boolean D=true, u=false; public float w=0.25f; public int U=0;
-  public View B=new View(), G=new View(), briefBg=new View();
+  public View B=new View(), briefBg=new View();
+  public android.view.ViewGroup G=new android.view.ViewGroup();
   public int bCalls=0, fCalls=0, l0Calls=0, eCalls=0; public float lastDark=-1f;
   public NowBarBriefCardView(){
    registerChild("nowbar_cardview_background",B);
@@ -337,7 +338,7 @@ public class JSONObject {
      int vEnd=i; while(vEnd<n && body.charAt(vEnd)!=',') vEnd++;
      String tok=body.substring(i,vEnd).trim();
      if("true".equals(tok)||"false".equals(tok)) map.put(k, Boolean.valueOf(tok));
-     else { try{ map.put(k, Long.valueOf(tok)); }catch(Exception e){ map.put(k, tok); } }
+     else { try{ map.put(k, Long.valueOf(tok)); }catch(Exception e){ try{ map.put(k, Double.valueOf(tok)); }catch(Exception e2){ map.put(k, tok); } } }
      i=vEnd+1;
     }
    }
@@ -355,6 +356,9 @@ public class JSONObject {
  public long optLong(String name,long fallback){
   Object v=map.get(name); return v instanceof Number ? ((Number)v).longValue() : fallback;
  }
+ public double optDouble(String name,double fallback){
+  Object v=map.get(name); return v instanceof Number ? ((Number)v).doubleValue() : fallback;
+ }
  public String optString(String name,String fallback){
   Object v=map.get(name); return v instanceof String ? (String)v : fallback;
  }
@@ -362,6 +366,7 @@ public class JSONObject {
  public JSONObject put(String name,boolean value) throws JSONException {map.put(name,value);return this;}
  public JSONObject put(String name,int value) throws JSONException {map.put(name,value);return this;}
  public JSONObject put(String name,long value) throws JSONException {map.put(name,value);return this;}
+ public JSONObject put(String name,double value) throws JSONException {map.put(name,value);return this;}
  public JSONObject put(String name,Object value) throws JSONException {map.put(name,value);return this;}
  @Override public String toString(){
   StringBuilder sb=new StringBuilder("{"); boolean first=true;
@@ -388,6 +393,23 @@ public class Rect {
  public boolean isEmpty(){return left>=right||top>=bottom;}
 }''',
 'android/graphics/ColorFilter.java': 'package android.graphics; public class ColorFilter {}',
+'android/graphics/ColorMatrix.java': '''package android.graphics;
+public class ColorMatrix {
+ public ColorMatrix(){}
+ public ColorMatrix(float[] src){}
+ public void setSaturation(float sat){}
+ public void postConcat(ColorMatrix postmatrix){}
+}''',
+'android/graphics/ColorMatrixColorFilter.java': '''package android.graphics;
+public class ColorMatrixColorFilter extends ColorFilter {
+ public ColorMatrixColorFilter(ColorMatrix matrix){}
+}''',
+'android/graphics/Path.java': '''package android.graphics;
+public class Path {
+ public enum Direction { CW, CCW }
+ public void reset(){}
+ public void addRoundRect(RectF r,float rx,float ry,Direction d){}
+}''',
 'android/graphics/RectF.java': '''package android.graphics;
 public class RectF {
  public float left, top, right, bottom;
@@ -398,8 +420,16 @@ public class RectF {
 }''',
 'android/graphics/Matrix.java': '''package android.graphics;
 public class Matrix {
- public void setScale(float sx,float sy){}
- public boolean postTranslate(float dx,float dy){return true;}
+ private float sx=1f, sy=1f, tx=0f, ty=0f;
+ public void setScale(float sx,float sy){this.sx=sx;this.sy=sy;this.tx=0f;this.ty=0f;}
+ public boolean postTranslate(float dx,float dy){this.tx+=dx;this.ty+=dy;return true;}
+ public void getValues(float[] values){
+  if(values!=null && values.length>=9){
+   values[0]=sx; values[1]=0f; values[2]=tx;
+   values[3]=0f; values[4]=sy; values[5]=ty;
+   values[6]=0f; values[7]=0f; values[8]=1f;
+  }
+ }
 }''',
 'android/graphics/Shader.java': '''package android.graphics;
 public class Shader {
@@ -410,6 +440,10 @@ public class Shader {
 public class LinearGradient extends Shader {
  public LinearGradient(float x0,float y0,float x1,float y1,int[] colors,float[] positions,TileMode tile){}
  public LinearGradient(float x0,float y0,float x1,float y1,int color0,int color1,TileMode tile){}
+}''',
+'android/graphics/RadialGradient.java': '''package android.graphics;
+public class RadialGradient extends Shader {
+ public RadialGradient(float cx,float cy,float r,int[] colors,float[] stops,TileMode tile){}
 }''',
 'android/graphics/BitmapShader.java': '''package android.graphics;
 public class BitmapShader extends Shader {
@@ -435,14 +469,60 @@ public class Paint {
 }''',
 'android/graphics/Canvas.java': '''package android.graphics;
 public class Canvas {
+ private int saveCount=0;
+ public int save(){return ++saveCount;}
+ public void restoreToCount(int count){saveCount=Math.max(0,count-1);}
+ public boolean clipPath(Path p){return true;}
+ public void concat(Matrix m){}
  public void drawRoundRect(RectF r,float rx,float ry,Paint p){}
+ public void drawColor(int c){}
+ public void drawBitmap(Bitmap b,Matrix m,Paint p){}
+}''',
+'android/graphics/ImageDecoder.java': '''package android.graphics;
+import android.content.ContentResolver;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import java.io.File;
+import java.io.IOException;
+public class ImageDecoder {
+ public static final int ALLOCATOR_SOFTWARE = 1;
+ public static class Source {}
+ public static class ImageInfo {
+  public android.util.Size getSize(){return new android.util.Size(100,100);}
+ }
+ public interface OnHeaderDecodedListener {
+  void onHeaderDecoded(ImageDecoder decoder, ImageInfo info, Source source);
+ }
+ public static Source createSource(File f){return new Source();}
+ public static Source createSource(ContentResolver cr, Uri u){return new Source();}
+ public void setTargetSize(int w, int h){}
+ public void setAllocator(int a){}
+ public static Drawable decodeDrawable(Source s, OnHeaderDecodedListener l) throws IOException {return null;}
+ public static Bitmap decodeBitmap(Source s, OnHeaderDecodedListener l) throws IOException {return null;}
+}''',
+'android/util/Size.java': '''package android.util;
+public class Size {
+ private final int w, h;
+ public Size(int w,int h){this.w=w;this.h=h;}
+ public int getWidth(){return w;}
+ public int getHeight(){return h;}
 }''',
 'android/graphics/drawable/Drawable.java': '''package android.graphics.drawable;
 import android.content.res.ColorStateList; import android.graphics.*;
 public class Drawable {
+ public interface Callback {
+  void invalidateDrawable(Drawable who);
+  void scheduleDrawable(Drawable who, Runnable what, long when);
+  void unscheduleDrawable(Drawable who, Runnable what);
+ }
  private int alpha=255; private boolean visible=true; private ColorFilter filter; private ColorStateList tint;
+ private Callback callback;
  private final Rect bounds=new Rect();
- public Rect getBounds(){return bounds;} public void draw(Canvas c){} public void invalidateSelf(){}
+ public Rect getBounds(){return bounds;}
+ public void setBounds(int l,int t,int r,int b){bounds.left=l;bounds.top=t;bounds.right=r;bounds.bottom=b;}
+ public void draw(Canvas c){} public void invalidateSelf(){}
+ public void setCallback(Callback cb){callback=cb;} public Callback getCallback(){return callback;}
+ public int getIntrinsicWidth(){return -1;} public int getIntrinsicHeight(){return -1;}
  public int getAlpha(){return alpha;} public void setAlpha(int a){alpha=a;}
  public boolean isVisible(){return visible;} public boolean setVisible(boolean v,boolean r){boolean changed=v!=visible;visible=v;return changed;}
  public void setTintList(ColorStateList t){tint=t;} public ColorStateList inspectTint(){return tint;}
@@ -451,6 +531,25 @@ public class Drawable {
  public void setColorFilter(ColorFilter f){filter=f;} public ColorFilter getColorFilter(){return filter;}
  public void clearColorFilter(){setColorFilter(null);}
  protected void onBoundsChange(Rect bounds){}
+}''',
+'android/graphics/drawable/AnimatedImageDrawable.java': '''package android.graphics.drawable;
+import android.graphics.Canvas;
+public class AnimatedImageDrawable extends Drawable {
+ public static final int REPEAT_INFINITE = -1;
+ private boolean running = false;
+ private int repeatCount = 0;
+ private int iw = 320, ih = 180;
+ public int drawCalls = 0;
+ public AnimatedImageDrawable(){}
+ public AnimatedImageDrawable(int w, int h){this.iw=w;this.ih=h;}
+ public void setRepeatCount(int c){repeatCount=c;}
+ public int getRepeatCount(){return repeatCount;}
+ public void start(){running=true;}
+ public void stop(){running=false;}
+ public boolean isRunning(){return running;}
+ @Override public int getIntrinsicWidth(){return iw;}
+ @Override public int getIntrinsicHeight(){return ih;}
+ @Override public void draw(Canvas c){drawCalls++;}
 }''',
 'android/graphics/drawable/GradientDrawable.java': '''package android.graphics.drawable;
 import android.content.res.ColorStateList;
@@ -498,6 +597,7 @@ public class View implements ViewParent {
  }
  public int getId(){return viewId;} public View findViewById(int id){return idViews.get(id);}
  public int getVisibility(){return visibility;} public void setVisibility(int v){visibility=v;}
+ public int getWindowVisibility(){return VISIBLE;}
  public int getWidth(){return 100;} public int getHeight(){return 48;}
  public float getAlpha(){return alpha;} public void setAlpha(float a){alpha=a;}
  public float getElevation(){return elevation;} public void setElevation(float e){elevation=e;}
@@ -2119,6 +2219,408 @@ public class HostTests {
    android.graphics.Paint scrimPaint = (android.graphics.Paint) scrimPaintField.get(imgDr);
    check(scrimPaint.getAlpha() == 255 && scrimPaint.getShader() != null,
      "CapsuleImageDrawable: SCRIM_GRADIENT restores Paint alpha=255 and LinearGradient after 0%");
+
+   // 7. Animated GIF/WebP size limit, shared computeCropMatrix, v2.1.0 backward compat, /anim/ URI safety & AOD fallback
+   check(CapsuleImageProcessor.isFileSizeWithinAnimatedLimit(1L)
+       && CapsuleImageProcessor.isFileSizeWithinAnimatedLimit(CapsuleImageProcessor.MAX_ANIMATED_FILE_BYTES)
+       && !CapsuleImageProcessor.isFileSizeWithinAnimatedLimit(0L)
+       && !CapsuleImageProcessor.isFileSizeWithinAnimatedLimit(CapsuleImageProcessor.MAX_ANIMATED_FILE_BYTES + 1L),
+     "Animated media size limit enforces 1 B .. 4 MB");
+
+   android.graphics.Matrix centeredMat = CapsuleImageProcessor.computeCropMatrix(400, 400, 640, 160, 1.0f, 0.5f, 0.5f);
+   float[] matVals = new float[9];
+   centeredMat.getValues(matVals);
+   check(Math.abs(matVals[0] - 1.6f) < 0.001f && Math.abs(matVals[2]) < 0.01f && Math.abs(matVals[5] - (-240f)) < 0.01f,
+     "computeCropMatrix centers 400x400 into 640x160 at zoom=1.0, pan=0.5");
+
+   android.graphics.Matrix zoomedMat = CapsuleImageProcessor.computeCropMatrix(400, 400, 640, 160, 2.0f, 1.0f, 0.0f);
+   zoomedMat.getValues(matVals);
+   check(Math.abs(matVals[0] - 3.2f) < 0.001f && Math.abs(matVals[2] - (-640f)) < 0.01f && Math.abs(matVals[5]) < 0.01f,
+     "computeCropMatrix aligns edges identically at zoom=2.0, panX=1.0, panY=0.0");
+
+   String legacyV210Json = "{\\"masterEnabled\\":true,\\"colorMode\\":3,\\"imageRev\\":999,\\"imageStyle\\":1,\\"categories\\":{\\"media\\":{\\"enabled\\":true,\\"useCustomColor\\":true,\\"customColorMode\\":3,\\"customImageRev\\":555}}}";
+   ConfigManager.Config migratedCfg = ConfigManager.Config.fromJsonString(legacyV210Json);
+   check(!migratedCfg.imageAnimated
+       && Math.abs(migratedCfg.imageCropZoom - 1.0f) < 0.001f
+       && Math.abs(migratedCfg.imageCropPanX - 0.5f) < 0.001f
+       && Math.abs(migratedCfg.imageCropPanY - 0.5f) < 0.001f
+       && !migratedCfg.isImageAnimatedForCategory(ConfigManager.CAT_MEDIA),
+     "v2.1.0 JSON without animated/crop keys defaults cleanly to static mode");
+
+   migratedCfg.imageAnimated = true;
+   migratedCfg.imageCropZoom = 2.5f;
+   migratedCfg.imageCropPanX = 0.25f;
+   migratedCfg.imageCropPanY = 0.75f;
+   migratedCfg.getCategory(ConfigManager.CAT_MEDIA).useCustomColor = true;
+   migratedCfg.getCategory(ConfigManager.CAT_MEDIA).customColorMode = ConfigManager.MODE_IMAGE;
+   migratedCfg.getCategory(ConfigManager.CAT_MEDIA).customImageAnimated = true;
+   migratedCfg.getCategory(ConfigManager.CAT_MEDIA).customImageCropZoom = 3.0f;
+   check(migratedCfg.isImageAnimatedForCategory(ConfigManager.CAT_MEDIA)
+       && Math.abs(migratedCfg.resolveImageCropZoomForCategory(ConfigManager.CAT_MEDIA) - 3.0f) < 0.001f,
+     "CategoryConfig resolvers return category-specific animated & crop metadata");
+   ConfigManager.Config roundTripCfg = ConfigManager.Config.fromJsonString(migratedCfg.toJsonString());
+   check(roundTripCfg.imageAnimated
+       && Math.abs(roundTripCfg.imageCropZoom - 2.5f) < 0.001f
+       && Math.abs(roundTripCfg.imageCropPanX - 0.25f) < 0.001f
+       && Math.abs(roundTripCfg.imageCropPanY - 0.75f) < 0.001f,
+     "ConfigManager round-trip preserves animated & crop metadata");
+
+   check(ConfigManager.normalizeAnimatedStyle(ConfigManager.IMG_STYLE_BLUR) == ConfigManager.IMG_STYLE_ORIGINAL
+       && ConfigManager.normalizeAnimatedStyle(ConfigManager.IMG_STYLE_PIXEL) == ConfigManager.IMG_STYLE_ORIGINAL
+       && ConfigManager.normalizeAnimatedStyle(ConfigManager.IMG_STYLE_NOIR) == ConfigManager.IMG_STYLE_NOIR
+       && ConfigManager.normalizeAnimatedStyle(ConfigManager.IMG_STYLE_DUOTONE) == ConfigManager.IMG_STYLE_DUOTONE
+       && ConfigManager.normalizeAnimatedStyle(ConfigManager.IMG_STYLE_VIGNETTE) == ConfigManager.IMG_STYLE_VIGNETTE,
+     "normalizeAnimatedStyle disables Blur/Pixel and preserves Original/Noir/Duotone/Cinema");
+
+   java.io.File testRoot2 = new java.io.File(HostTests.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getParentFile();
+   java.io.File tmpAnimDir = java.nio.file.Files.createTempDirectory(testRoot2.toPath(), "nb_anim_host").toFile();
+   tmpAnimDir.deleteOnExit();
+   android.content.Context animProviderCtx = new android.content.Context();
+   animProviderCtx.setFilesDir(tmpAnimDir);
+   boolean badAnimTraversal = false;
+   try { NowBarConfigProvider.resolveSafeImageFile(animProviderCtx, android.net.Uri.parse("content://io.github.tavataan.nowbarcolor.provider/anim/..")); }
+   catch (java.io.FileNotFoundException expected) { badAnimTraversal = true; }
+   check(badAnimTraversal, "resolveSafeImageFile rejects /anim/.. traversal");
+   java.io.File dummyAnim = CapsuleImageProcessor.getAnimatedImageFile(animProviderCtx, "global");
+   dummyAnim.getParentFile().mkdirs();
+   try (java.io.FileOutputStream fos = new java.io.FileOutputStream(dummyAnim)) { fos.write(new byte[]{71, 73, 70, 56}); }
+   dummyAnim.deleteOnExit();
+   check(dummyAnim.getCanonicalPath().equals(NowBarConfigProvider.resolveSafeImageFile(animProviderCtx, NowBarConfigProvider.buildAnimatedUri("global")).getCanonicalPath()),
+     "resolveSafeImageFile resolves valid /anim/global inside capsule_images");
+
+   android.graphics.drawable.AnimatedImageDrawable mockAnim = new android.graphics.drawable.AnimatedImageDrawable(320, 180);
+   CapsuleImageDrawable animDr = new CapsuleImageDrawable();
+   animDr.setBounds(0, 0, 320, 80);
+   animDr.configureAnimated(null, mockAnim, 0xFF1E88E5, 40f, 35, ConfigManager.SCRIM_UNIFORM, false, 0f, 1.0f,
+       1.5f, 0.5f, 0.5f, ConfigManager.IMG_STYLE_NOIR, ConfigManager.DUOTONE_MONET, 0xFF1E88E5, 0xFF9D4EDD, true, false);
+   check(mockAnim.isRunning() && mockAnim.getCallback() == animDr,
+     "CapsuleImageDrawable.configureAnimated starts animation and attaches Callback");
+   android.graphics.Canvas testCanvas = new android.graphics.Canvas();
+   animDr.draw(testCanvas);
+   check(mockAnim.drawCalls == 1, "CapsuleImageDrawable.draw renders live AnimatedImageDrawable when active");
+   animDr.setAnimationActive(false); // Simulate AOD / dozing / expand pause
+   animDr.draw(testCanvas);
+   check(!mockAnim.isRunning() && mockAnim.drawCalls == 1,
+     "CapsuleImageDrawable pauses animation and falls back to frame_0 on AOD/expand");
+   animDr.setAnimationActive(true);
+   check(mockAnim.isRunning(), "CapsuleImageDrawable resumes animation cleanly on screen-on/collapse");
+
+   // 8. Pure-Java GifFrameDecoder: synthetic GIF89a multi-frame (LZW, transparency, disposal 2, delay <20ms -> 100ms) + dimension bomb
+   byte[] syntheticGif = new byte[]{
+     'G','I','F','8','9','a',
+     2, 0, 2, 0, (byte)0x80, 0, 0,
+     (byte)0xFF, 0, 0,  0, 0, (byte)0xFF,
+     0x21, (byte)0xF9, 4, 0x09, 1, 0, 0, 0,
+     0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0,
+     2, 3, 0x0C, (byte)0x92, 0x02, 0,
+     0x21, (byte)0xF9, 4, 0x04, 8, 0, 0, 0,
+     0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0,
+     2, 2, 0x44, 0x01, 0,
+     0x3B
+   };
+   final java.util.List<Integer> gifDelays = new java.util.ArrayList<>();
+   final int[][] gifFrames = new int[2][];
+   GifFrameDecoder.DecodeResult gifRes = GifFrameDecoder.decode(
+       new java.io.ByteArrayInputStream(syntheticGif),
+       new GifFrameDecoder.FrameConsumer() {
+        @Override
+        public boolean onFrame(int idx, int w, int h, int[] argb, int delayMs) {
+         gifDelays.add(delayMs);
+         gifFrames[idx] = argb.clone();
+         return true;
+        }
+       }, null);
+   check(gifRes.isSuccess() && gifRes.frameCount == 2 && gifRes.width == 2 && gifRes.height == 2,
+     "GifFrameDecoder decodes synthetic multi-frame GIF89a");
+   check(gifDelays.get(0) == 100 && gifDelays.get(1) == 80,
+     "GifFrameDecoder normalizes delay <20ms to 100ms and preserves >=20ms");
+   check(gifFrames[0][0] == 0xFF0000FF && gifFrames[0][1] == 0xFF000000 && gifFrames[0][2] == 0xFF0000FF,
+     "GifFrameDecoder applies LZW and GCE transparency");
+   check(gifFrames[1][0] == 0xFFFF0000 && gifFrames[1][2] == 0xFF000000,
+     "GifFrameDecoder applies disposal=2 background restore before frame 1");
+
+   byte[] dimBombGif = new byte[]{
+     'G','I','F','8','9','a',
+     (byte)0x88, 0x13, (byte)0x88, 0x13, 0, 0, 0, 0x3B // 5000x5000
+   };
+   GifFrameDecoder.DecodeResult bombRes = GifFrameDecoder.decode(
+       new java.io.ByteArrayInputStream(dimBombGif),
+       new GifFrameDecoder.FrameConsumer() {
+        @Override public boolean onFrame(int i, int w, int h, int[] a, int d) { return true; }
+       }, null);
+   check(!bombRes.isSuccess() && bombRes.error != null,
+     "GifFrameDecoder rejects 5000x5000 dimension bomb safely");
+
+   // 9. AnimatedWebpMuxer: real RIFF chunk walk skipping EXIF + odd padding + 24-bit LE headers + FPS decimation
+   byte[] syntheticSingleWebp = new byte[]{
+     'R','I','F','F', 28, 0, 0, 0, 'W','E','B','P',
+     'E','X','I','F', 3, 0, 0, 0, 1, 2, 3, 0, // odd 3-byte EXIF + 1 pad byte
+     'V','P','8',' ', 5, 0, 0, 0, 10, 20, 30, 40, 50, 0 // odd 5-byte VP8 + pad
+   };
+   byte[] extractedVp8 = AnimatedWebpMuxer.extractVp8PayloadChunk(syntheticSingleWebp);
+   check(extractedVp8 != null && extractedVp8.length == 13
+       && extractedVp8[0] == 'V' && extractedVp8[1] == 'P' && extractedVp8[2] == '8' && extractedVp8[3] == ' ',
+     "AnimatedWebpMuxer.extractVp8PayloadChunk skips preceding EXIF chunk and extracts VP8");
+
+   AnimatedWebpMuxer muxer = new AnimatedWebpMuxer(480, 120, AnimatedWebpMuxer.MAX_OUTPUT_BYTES);
+   check(muxer.addFrame(syntheticSingleWebp, 80) && muxer.addFrame(syntheticSingleWebp, 120),
+     "AnimatedWebpMuxer accepts valid WebP frames");
+   byte[] muxed = muxer.finish();
+   check(muxed != null && muxed.length % 2 == 0
+       && muxed[0] == 'R' && muxed[1] == 'I' && muxed[2] == 'F' && muxed[3] == 'F'
+       && muxed[8] == 'W' && muxed[9] == 'E' && muxed[10] == 'B' && muxed[11] == 'P'
+       && muxed[12] == 'V' && muxed[13] == 'P' && muxed[14] == '8' && muxed[15] == 'X'
+       && (muxed[20] & 0x02) != 0,
+     "AnimatedWebpMuxer emits valid RIFF/WEBP/VP8X header with animation flag");
+   int vp8xWMinus1 = (muxed[24] & 0xFF) | ((muxed[25] & 0xFF) << 8) | ((muxed[26] & 0xFF) << 16);
+   int vp8xHMinus1 = (muxed[27] & 0xFF) | ((muxed[28] & 0xFF) << 8) | ((muxed[29] & 0xFF) << 16);
+   check(vp8xWMinus1 == 479 && vp8xHMinus1 == 119,
+     "AnimatedWebpMuxer encodes 24-bit LE width-1 and height-1 in VP8X");
+   check(muxed[30] == 'A' && muxed[31] == 'N' && muxed[32] == 'I' && muxed[33] == 'M'
+       && muxed[42] == 0 && muxed[43] == 0,
+     "AnimatedWebpMuxer emits ANIM chunk with loopCount=0 (infinite)");
+   check(muxed[44] == 'A' && muxed[45] == 'N' && muxed[46] == 'M' && muxed[47] == 'F'
+       && muxed[67] == 0x02,
+     "AnimatedWebpMuxer emits ANMF chunk with flags=0x02");
+
+   AnimatedWebpMuxer tinyCapMuxer = new AnimatedWebpMuxer(480, 120, 70);
+   check(!tinyCapMuxer.addFrame(syntheticSingleWebp, 80),
+     "AnimatedWebpMuxer aborts immediately when frame exceeds maxBytes");
+
+   int[] fiftyFpsDelays = new int[150];
+   java.util.Arrays.fill(fiftyFpsDelays, 20); // 50 fps, 3000ms total
+   java.util.List<AnimatedWebpMuxer.DecimatedFrame> decimated = AnimatedWebpMuxer.decimateSchedule(fiftyFpsDelays);
+   int decTotalMs = 0;
+   boolean allGe67 = true;
+   for (AnimatedWebpMuxer.DecimatedFrame df : decimated) {
+    if (df.delayMs < AnimatedWebpMuxer.MIN_FRAME_DELAY_MS) allGe67 = false;
+    decTotalMs += df.delayMs;
+   }
+   check(decimated.size() <= AnimatedWebpMuxer.MAX_OUTPUT_FRAMES
+       && decTotalMs <= AnimatedWebpMuxer.MAX_OUTPUT_DURATION_MS
+       && decTotalMs == 3000 && allGe67,
+     "AnimatedWebpMuxer.decimateSchedule decimates 50fps to <=15fps preserving total duration");
+
+   // 10. ConfigManager prebaked backward compat & CapsuleImageDrawable zero double-filter
+   ConfigManager.Config legacyPrebaked = ConfigManager.Config.fromJsonString("{\\"colorMode\\":3,\\"imageAnimated\\":true,\\"imageStyle\\":1}");
+   check(!legacyPrebaked.imageAnimPrebaked
+       && legacyPrebaked.resolveImageStyleForCategory(ConfigManager.CAT_MEDIA) == ConfigManager.IMG_STYLE_ORIGINAL,
+     "Legacy animated config defaults imageAnimPrebaked=false");
+   legacyPrebaked.imageAnimPrebaked = true;
+   legacyPrebaked.imageStyle = ConfigManager.IMG_STYLE_PIXEL;
+   ConfigManager.Config rtPrebaked = ConfigManager.Config.fromJsonString(legacyPrebaked.toJsonString());
+   check(rtPrebaked.imageAnimPrebaked
+       && rtPrebaked.resolveImageStyleForCategory(ConfigManager.CAT_MEDIA) == ConfigManager.IMG_STYLE_PIXEL,
+     "ConfigManager round-trips imageAnimPrebaked=true and preserves Pixel/Glass styles");
+
+   android.graphics.drawable.AnimatedImageDrawable prebakedMockAnim = new android.graphics.drawable.AnimatedImageDrawable(480, 120);
+   CapsuleImageDrawable prebakedDr = new CapsuleImageDrawable();
+   prebakedDr.setBounds(0, 0, 480, 120);
+   prebakedDr.configureAnimated(null, prebakedMockAnim, 0xFF1E88E5, 40f, 35, ConfigManager.SCRIM_UNIFORM, false, 0f, 1.0f,
+       2.5f, 0.1f, 0.9f, ConfigManager.IMG_STYLE_NOIR, ConfigManager.DUOTONE_MONET, 0xFF1E88E5, 0xFF9D4EDD, true, true);
+   check(prebakedMockAnim.getColorFilter() == null && prebakedMockAnim.isRunning(),
+     "CapsuleImageDrawable applies zero ColorFilter when animPrebaked=true");
+
+   // 11. Persistent Battery Capsule: Config, Policy, Throttling, Deduplication & HookMap v12
+   ConfigManager.Config battCfg = new ConfigManager.Config();
+   ConfigManager.CategoryConfig battCc = battCfg.categories.get(ConfigManager.CAT_BATTERY);
+   check(battCc != null && !battCc.keepChargingCapsuleVisible,
+     "CategoryConfig.keepChargingCapsuleVisible defaults to false");
+   battCc.keepChargingCapsuleVisible = true;
+   String battJson = battCfg.toJsonString();
+   check(battJson.contains("\\"keepChargingCapsuleVisible\\":true"),
+     "ConfigManager serializes keepChargingCapsuleVisible=true");
+
+   check(BatteryCapsulePolicy.shouldKeepChargingCapsule(battCfg, true, false),
+     "shouldKeepChargingCapsule returns true when enabled, plugged, not dismissed");
+   check(!BatteryCapsulePolicy.shouldKeepChargingCapsule(battCfg, false, false),
+     "shouldKeepChargingCapsule returns false when unplugged");
+   check(!BatteryCapsulePolicy.shouldKeepChargingCapsule(battCfg, true, true),
+     "shouldKeepChargingCapsule returns false after manual user dismissal");
+   battCc.enabled = false;
+   check(!BatteryCapsulePolicy.shouldKeepChargingCapsule(battCfg, true, false),
+     "shouldKeepChargingCapsule returns false when battery category disabled");
+   battCc.enabled = true;
+   battCfg.masterEnabled = false;
+   check(!BatteryCapsulePolicy.shouldKeepChargingCapsule(battCfg, true, false),
+     "shouldKeepChargingCapsule returns false when masterEnabled=false");
+
+   BatteryCapsulePolicy.VisualSnapshot snap1 = new BatteryCapsulePolicy.VisualSnapshot(true, 62, 2, 4, 1800000L);
+   BatteryCapsulePolicy.VisualSnapshot snapTickSame = new BatteryCapsulePolicy.VisualSnapshot(true, 62, 2, 4, 1800000L);
+   BatteryCapsulePolicy.VisualSnapshot snapLevelChanged = new BatteryCapsulePolicy.VisualSnapshot(true, 63, 2, 4, 1800000L);
+   BatteryCapsulePolicy.VisualSnapshot snapSpeedChanged = new BatteryCapsulePolicy.VisualSnapshot(true, 62, 2, 1, 1800000L);
+   check(snap1.hasVisibleChange(null)
+       && !snapTickSame.hasVisibleChange(snap1)
+       && snapLevelChanged.hasVisibleChange(snap1)
+       && snapSpeedChanged.hasVisibleChange(snap1),
+     "VisualSnapshot throttles identical visible state and triggers on level/speed changes");
+
+   check("battery_plugged_in".equals(BatteryCapsulePolicy.primaryInfoFor(true))
+       && "".equals(BatteryCapsulePolicy.primaryInfoFor(false)),
+     "primaryInfoFor returns battery_plugged_in only on initial plug-in");
+
+   java.util.List<String> stackKeys = new java.util.ArrayList<>(java.util.Arrays.asList(
+     "media_key", BatteryCapsulePolicy.PERSISTENT_BATTERY_KEY, "timer_key", BatteryCapsulePolicy.PERSISTENT_BATTERY_KEY));
+   java.util.List<Integer> dupIdx = new java.util.ArrayList<>();
+   int firstBattIdx = BatteryCapsulePolicy.findPersistentIndexAndDuplicates(stackKeys, dupIdx);
+   check(firstBattIdx == 1 && dupIdx.size() == 1 && dupIdx.get(0) == 3,
+     "findPersistentIndexAndDuplicates locates primary entry and descending duplicate indices");
+
+   check(HookMap.SCHEMA_VERSION == 14, "HookMap SCHEMA_VERSION bumped to 14");
+   java.util.Map<String, String> battSlots = new java.util.LinkedHashMap<>();
+   battSlots.put("itemManagerClass", "com.samsung.android.app.facewidget.domain.NowBarItemManager");
+   battSlots.put("itemManagerRemovedMethod", "G");
+   battSlots.put("itemManagerRemoveTopMethod", "L");
+   battSlots.put("itemManagerForceUpdateMethod", "z");
+   battSlots.put("itemManagerUpdateObserversMethod", "E");
+   battSlots.put("itemManagerListField", "x");
+   battSlots.put("itemManagerBatteryMgrField", "b");
+   battSlots.put("batteryMgrRefreshMethod", "d");
+   battSlots.put("batteryMgrDataField", "a");
+   HookMap hmBatt = new HookMap(HookMap.SCHEMA_VERSION, "com.samsung.android.app.aodservice",
+     893289000L, "8.9.32.89", 1L,
+     "BaseCard", "bind", "blur", "color", "Stack", "refresh",
+     null, null, null, null, null, null, null, null, null, null, null,
+     "Media", null, null, null, null, null, null, null, null, null, null)
+     .withBatterySlots(battSlots);
+   HookMap hmBattRt = HookMap.fromJson(hmBatt.toJson());
+   check(hmBattRt != null && hmBattRt.isBatteryPersistenceReady()
+       && "d".equals(hmBattRt.batterySlot("batteryMgrRefreshMethod")),
+     "HookMap v12 round-trips batterySlots and reports isBatteryPersistenceReady=true");
+   java.util.Map<String, String> incompleteSlots = new java.util.LinkedHashMap<>(battSlots);
+   incompleteSlots.remove("batteryMgrRefreshMethod");
+   HookMap hmIncomplete = hmBatt.withBatterySlots(incompleteSlots);
+   check(!hmIncomplete.isBatteryPersistenceReady(),
+     "HookMap.isBatteryPersistenceReady degrades gracefully when a battery slot is missing");
+
+   // 12. Expanding NowBarBatteryCardView from Blur mode clears SemBlurInfo & restores native background
+   com.samsung.android.app.facewidget.presentation.NowBarBatteryCardView battCard =
+     new com.samsung.android.app.facewidget.presentation.NowBarBatteryCardView();
+   Drawable nativeBattBg = new Drawable();
+   battCard.B.setBackground(nativeBattBg);
+   ConfigManager.Config blurCfg = new ConfigManager.Config();
+   blurCfg.masterEnabled = true;
+   blurCfg.styleMode = ConfigManager.STYLE_BLUR;
+   blurCfg.globalColor = 0xFF1E88E5;
+   hookField("sConfig").set(null, blurCfg);
+   java.lang.reflect.Method applyOrRestore = NowBarHook.class.getDeclaredMethod("applyOrRestoreCardBackground", View.class);
+   applyOrRestore.setAccessible(true);
+   applyOrRestore.invoke(null, battCard);
+   check(battCard.B.inspectBlur() != null && Boolean.TRUE.equals(InstanceTags.get(battCard, "nb_custom_applied")),
+     "Collapsed NowBarBatteryCardView receives SemBlurInfo in Blur mode");
+   battCard.expanded = true;
+   applyOrRestore.invoke(null, battCard);
+   check(battCard.B.inspectBlur() == null
+       && !Boolean.TRUE.equals(InstanceTags.get(battCard, "nb_custom_applied")),
+     "Expanded NowBarBatteryCardView clears SemBlurInfo and nb_custom_applied");
+   battCard.expanded = false;
+   battCard.B.setBackground(nativeBattBg);
+   blurCfg.styleMode = ConfigManager.STYLE_SOLID;
+   applyOrRestore.invoke(null, battCard);
+   check(battCard.B.getBackground() != nativeBattBg && Boolean.TRUE.equals(InstanceTags.get(battCard, "nb_custom_applied")),
+     "Collapsed NowBarBatteryCardView applies custom solid background");
+   battCard.expanded = true;
+   applyOrRestore.invoke(null, battCard);
+   check(battCard.B.getBackground() == nativeBattBg
+       && !Boolean.TRUE.equals(InstanceTags.get(battCard, "nb_custom_applied")),
+     "Expanded NowBarBatteryCardView restores native background drawable");
+
+   // 13. Deep contrast (depth > 5) for Flashlight & Now Brief + colored icon protection + category classification
+   com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView torchCard =
+     new com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView();
+   ViewGroup depthCur = torchCard.G;
+   for (int d = 0; d < 7; d++) {
+    ViewGroup next = new ViewGroup();
+    depthCur.addView(next);
+    depthCur = next;
+   }
+   android.widget.TextView torchDeepTv = new android.widget.TextView();
+   torchDeepTv.setTextColor(0xFF000000);
+   android.widget.ImageView torchDeepIcon = new android.widget.ImageView();
+   ColorStateList origIconTint = ColorStateList.valueOf(0xFFFFC107);
+   torchDeepIcon.setImageTintList(origIconTint);
+   depthCur.addView(torchDeepTv);
+   depthCur.addView(torchDeepIcon);
+
+   Object torchItem = new Object() {
+    public String getNotiID() { return "0|com.android.systemui|4660|Flashlight|1000"; }
+    public String getNowBarPackage() { return "com.android.systemui"; }
+    public String getNowBarKey() { return ""; }
+    public String getPrimaryInfo() { return "Torch"; }
+    public String getSecondaryInfo() { return ""; }
+    public String getNowbarPrimaryInfo() { return ""; }
+    public String getNowbarSecondaryInfo() { return ""; }
+    public int getNowBarViewStyle() { return 0; }
+   };
+   InstanceTags.set(torchCard, "nb_cached_item", torchItem);
+   java.lang.reflect.Method resolveCat = NowBarHook.class.getDeclaredMethod("resolveCategoryForCard", View.class);
+   resolveCat.setAccessible(true);
+   check(ConfigManager.CAT_FLASHLIGHT.equals(resolveCat.invoke(null, torchCard)),
+     "Mixed-case SystemUI Flashlight notification resolves to CAT_FLASHLIGHT (not recorder)");
+
+   Object other4660Item = new Object() {
+    public String getNotiID() { return "0|com.example.otherapp|4660||1000"; }
+    public String getNowBarPackage() { return "com.example.otherapp"; }
+    public String getNowBarKey() { return ""; }
+    public String getPrimaryInfo() { return ""; }
+    public String getSecondaryInfo() { return ""; }
+    public String getNowbarPrimaryInfo() { return ""; }
+    public String getNowbarSecondaryInfo() { return ""; }
+    public int getNowBarViewStyle() { return 0; }
+   };
+   InstanceTags.set(torchCard, "nb_cached_item", other4660Item);
+   check(ConfigManager.CAT_OTHER_ONGOING.equals(resolveCat.invoke(null, torchCard)),
+     "Numeric ID 4660 from non-SystemUI package does NOT false-match CAT_FLASHLIGHT");
+
+   Object recorderItem = new Object() {
+    public String getNotiID() { return "0|com.sec.android.app.voicenote|12|rec|1000"; }
+    public String getNowBarPackage() { return "com.sec.android.app.voicenote"; }
+    public String getNowBarKey() { return ""; }
+    public String getPrimaryInfo() { return "Grabadora"; }
+    public String getSecondaryInfo() { return ""; }
+    public String getNowbarPrimaryInfo() { return ""; }
+    public String getNowbarSecondaryInfo() { return ""; }
+    public int getNowBarViewStyle() { return 0; }
+   };
+   InstanceTags.set(torchCard, "nb_cached_item", recorderItem);
+   check(ConfigManager.CAT_RECORDER.equals(resolveCat.invoke(null, torchCard)),
+     "Recycled NowBarOngoingCardView resolves CAT_RECORDER for voicenote");
+   InstanceTags.set(torchCard, "nb_cached_item", torchItem);
+   check(ConfigManager.CAT_FLASHLIGHT.equals(resolveCat.invoke(null, torchCard)),
+     "Recycled NowBarOngoingCardView updates to CAT_FLASHLIGHT when item switches");
+
+   ConfigManager.Config blackSolidCfg = new ConfigManager.Config();
+   blackSolidCfg.masterEnabled = true;
+   blackSolidCfg.styleMode = ConfigManager.STYLE_SOLID;
+   blackSolidCfg.globalColor = 0xFF000000;
+   blackSolidCfg.opacity = 100;
+   hookField("sConfig").set(null, blackSolidCfg);
+   torchCard.B.setBackground(new Drawable());
+   applyOrRestore.invoke(null, torchCard);
+   check(torchDeepTv.getTextColors().getDefaultColor() == 0xFFFFFFFF,
+     "Flashlight deep TextView (depth > 5) forced to white over #000000 even when cardBg cleared");
+   check(torchDeepIcon.getImageTintList() == origIconTint,
+     "Colored ImageView icon at depth > 5 is NOT tinted/bleached by text contrast");
+
+   // Simulate Now Brief GenUI View losing white text when Flashlight appears in stack, then recovering on refresh
+   com.samsung.android.app.facewidget.presentation.NowBarBriefCardView briefCard =
+     new com.samsung.android.app.facewidget.presentation.NowBarBriefCardView();
+   ViewGroup briefDepth = briefCard.G;
+   for (int d = 0; d < 7; d++) {
+    ViewGroup next = new ViewGroup();
+    briefDepth.addView(next);
+    briefDepth = next;
+   }
+   android.widget.TextView briefDeepTv = new android.widget.TextView();
+   briefDeepTv.setTextColor(0xFF000000);
+   briefDepth.addView(briefDeepTv);
+   applyOrRestore.invoke(null, briefCard);
+   check(briefDeepTv.getTextColors().getDefaultColor() == 0xFFFFFFFF,
+     "NowBarBriefCardView deep TextView restores white over dark module style");
+   briefDeepTv.setTextColor(0xFF000000); // Simulate Samsung resetting Brief text to black when Torch appears
+   applyOrRestore.invoke(null, briefCard);
+   check(briefDeepTv.getTextColors().getDefaultColor() == 0xFFFFFFFF,
+     "NowBarBriefCardView re-applies white text independently on stack/card refresh");
   } finally {
    l1Set.clear(); l2Set.clear(); pendingSet.clear(); handlesList.clear(); blurViews.clear(); mediaBackdropSet.clear();
    InstanceTags.clearAll();

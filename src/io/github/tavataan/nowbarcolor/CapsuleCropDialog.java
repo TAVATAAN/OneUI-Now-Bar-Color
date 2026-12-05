@@ -12,9 +12,12 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -31,7 +34,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Interactive One UI pan & pinch-zoom pill cropper modal with optional ghosted capsule guide
@@ -60,15 +65,34 @@ final class CapsuleCropDialog {
         executor.execute(new Runnable() {
             @Override
             public void run() {
-                final Bitmap decoded = CapsuleImageProcessor.decodeSampledFromUri(ctx, uri);
+                final CapsuleImageProcessor.MediaInspection insp =
+                        CapsuleImageProcessor.inspectUriForCrop(ctx, uri);
                 main.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (decoded == null) {
+                        if (insp.gifTooLarge) {
+                            Toast.makeText(ctx, I18n.get(ctx, "img_gif_too_large"), Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (insp.gifCorrupt) {
+                            Toast.makeText(ctx, I18n.get(ctx, "img_gif_corrupt"), Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (insp.tooLarge) {
+                            Toast.makeText(ctx, I18n.get(ctx, "img_anim_too_large"), Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (insp.animated && insp.tempAnimatedFile != null) {
+                            showWithAnimated(ctx, insp.tempAnimatedFile, insp.isGif, true, slot,
+                                    style, blurPercent, duotonePreset, wallPrimary, wallAccent,
+                                    1.0f, 0.5f, 0.5f, executor, callback);
+                            return;
+                        }
+                        if (insp.staticBitmap == null) {
                             Toast.makeText(ctx, I18n.get(ctx, "crop_decoding_err"), Toast.LENGTH_SHORT).show();
                             return;
                         }
-                        showWithBitmap(ctx, decoded, slot, style, blurPercent, duotonePreset,
+                        showWithBitmap(ctx, insp.staticBitmap, slot, style, blurPercent, duotonePreset,
                                 wallPrimary, wallAccent, executor, callback);
                     }
                 });
@@ -86,10 +110,59 @@ final class CapsuleCropDialog {
             final int wallAccent,
             final ExecutorService executor,
             final Callback callback) {
+        showForExistingCrop(ctx, slot, style, blurPercent, duotonePreset, wallPrimary, wallAccent,
+                1.0f, 0.5f, 0.5f, executor, callback);
+    }
+
+    static void showForExistingCrop(
+            final Context ctx,
+            final String slot,
+            final int style,
+            final int blurPercent,
+            final int duotonePreset,
+            final int wallPrimary,
+            final int wallAccent,
+            final float initZoom,
+            final float initPanX,
+            final float initPanY,
+            final ExecutorService executor,
+            final Callback callback) {
         final Handler main = new Handler(Looper.getMainLooper());
         executor.execute(new Runnable() {
             @Override
             public void run() {
+                if (CapsuleImageProcessor.hasGifSource(ctx, slot)) {
+                    final File gifFile = CapsuleImageProcessor.getGifSourceFile(ctx, slot);
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (gifFile == null || !gifFile.isFile()) {
+                                Toast.makeText(ctx, I18n.get(ctx, "crop_decoding_err"), Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            showWithAnimated(ctx, gifFile, true, false, slot,
+                                    style, blurPercent, duotonePreset, wallPrimary, wallAccent,
+                                    initZoom, initPanX, initPanY, executor, callback);
+                        }
+                    });
+                    return;
+                }
+                if (CapsuleImageProcessor.hasAnimatedSource(ctx, slot)) {
+                    final File animFile = CapsuleImageProcessor.getAnimatedImageFile(ctx, slot);
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (animFile == null || !animFile.isFile()) {
+                                Toast.makeText(ctx, I18n.get(ctx, "crop_decoding_err"), Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            showWithAnimated(ctx, animFile, false, false, slot,
+                                    style, blurPercent, duotonePreset, wallPrimary, wallAccent,
+                                    initZoom, initPanX, initPanY, executor, callback);
+                        }
+                    });
+                    return;
+                }
                 final Bitmap existing = CapsuleImageProcessor.loadCropBitmap(ctx, slot);
                 main.post(new Runnable() {
                     @Override
@@ -106,6 +179,33 @@ final class CapsuleCropDialog {
         });
     }
 
+    private static void showWithAnimated(
+            final Context ctx,
+            final File animFile,
+            final boolean isGif,
+            final boolean deleteOnDismiss,
+            final String slot,
+            final int style,
+            final int blurPercent,
+            final int duotonePreset,
+            final int wallPrimary,
+            final int wallAccent,
+            final float initZoom,
+            final float initPanX,
+            final float initPanY,
+            final ExecutorService executor,
+            final Callback callback) {
+        final AnimatedImageDrawable anim = CapsuleImageProcessor.decodeAnimatedPreviewForCrop(animFile);
+        if (anim == null) {
+            if (deleteOnDismiss && animFile != null && animFile.exists()) animFile.delete();
+            Toast.makeText(ctx, I18n.get(ctx, "crop_decoding_err"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        showDialogInternal(ctx, null, anim, animFile, isGif, deleteOnDismiss, slot,
+                style, blurPercent, duotonePreset, wallPrimary, wallAccent,
+                initZoom, initPanX, initPanY, executor, callback);
+    }
+
     private static void showWithBitmap(
             final Context ctx,
             final Bitmap sourceBitmap,
@@ -115,6 +215,29 @@ final class CapsuleCropDialog {
             final int duotonePreset,
             final int wallPrimary,
             final int wallAccent,
+            final ExecutorService executor,
+            final Callback callback) {
+        showDialogInternal(ctx, sourceBitmap, null, null, false, false, slot,
+                style, blurPercent, duotonePreset, wallPrimary, wallAccent,
+                1.0f, 0.5f, 0.5f, executor, callback);
+    }
+
+    private static void showDialogInternal(
+            final Context ctx,
+            final Bitmap sourceBitmap,
+            final AnimatedImageDrawable animDrawable,
+            final File animFile,
+            final boolean isGifSource,
+            final boolean deleteAnimOnDismiss,
+            final String slot,
+            final int style,
+            final int blurPercent,
+            final int duotonePreset,
+            final int wallPrimary,
+            final int wallAccent,
+            final float initZoom,
+            final float initPanX,
+            final float initPanY,
             final ExecutorService executor,
             final Callback callback) {
         final float d = ctx.getResources().getDisplayMetrics().density;
@@ -143,14 +266,14 @@ final class CapsuleCropDialog {
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         card.addView(titleTv);
 
-        TextView hintTv = new TextView(ctx);
+        final TextView hintTv = new TextView(ctx);
         hintTv.setText(I18n.get(ctx, "crop_hint"));
         hintTv.setTextColor(0xFF9AA0B4);
         hintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         hintTv.setPadding(0, Math.round(4f * d), 0, Math.round(12f * d));
         card.addView(hintTv);
 
-        final CropStageView stageView = new CropStageView(ctx, sourceBitmap);
+        final CropStageView stageView = new CropStageView(ctx, sourceBitmap, animDrawable, initZoom, initPanX, initPanY);
         int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
         int stageH = Math.min(Math.round(240f * d), Math.max(Math.round(140f * d), Math.round(screenH * 0.38f)));
         int btnH = Math.round(42f * d);
@@ -194,11 +317,13 @@ final class CapsuleCropDialog {
         actionsRow.setOrientation(LinearLayout.HORIZONTAL);
         actionsRow.setBaselineAligned(false);
 
+        final AtomicBoolean transcodeCancelled = new AtomicBoolean(false);
         final Button btnCancel = makePillButton(ctx, I18n.get(ctx, "cancel"), false, d);
         btnCancel.setTextColor(0xFFB0B8C8);
         btnCancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                transcodeCancelled.set(true);
                 dialog.dismiss();
             }
         });
@@ -209,8 +334,80 @@ final class CapsuleCropDialog {
             @Override
             public void onClick(View v) {
                 btnSave.setEnabled(false);
-                btnCancel.setEnabled(false);
                 btnReset.setEnabled(false);
+                if (animDrawable != null && animFile != null) {
+                    final float zoom = stageView.extractNormalizedZoom();
+                    final float panX = stageView.extractNormalizedPanX();
+                    final float panY = stageView.extractNormalizedPanY();
+                    if (isGifSource) {
+                        btnSave.setText(I18n.get(ctx, "img_gif_optimizing"));
+                        btnGuide.setEnabled(false);
+                        executor.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                final CapsuleImageProcessor.BakeResult result =
+                                        CapsuleImageProcessor.saveGifAndTranscode(
+                                                ctx, slot, animFile, zoom, panX, panY,
+                                                style, blurPercent, duotonePreset,
+                                                wallPrimary, wallAccent, transcodeCancelled,
+                                                new CapsuleImageProcessor.TranscodeProgress() {
+                                                    @Override
+                                                    public void onProgress(final int percent, int currentFrame, int maxFrames) {
+                                                        main.post(new Runnable() {
+                                                            @Override
+                                                            public void run() {
+                                                                if (!transcodeCancelled.get()) {
+                                                                    hintTv.setText(I18n.get(ctx, "img_gif_optimizing") + " " + percent + "%");
+                                                                }
+                                                            }
+                                                        });
+                                                    }
+                                                });
+                                main.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (transcodeCancelled.get()) {
+                                            Toast.makeText(ctx, I18n.get(ctx, "img_gif_cancelled"), Toast.LENGTH_SHORT).show();
+                                            dialog.dismiss();
+                                            return;
+                                        }
+                                        dialog.dismiss();
+                                        if (result == null) {
+                                            Toast.makeText(ctx, I18n.get(ctx, "img_gif_corrupt"), Toast.LENGTH_SHORT).show();
+                                        } else if (callback != null) {
+                                            callback.onBaked(result);
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                    } else {
+                        btnCancel.setEnabled(false);
+                        btnSave.setText(I18n.get(ctx, "crop_baking"));
+                        executor.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                final CapsuleImageProcessor.BakeResult result =
+                                        CapsuleImageProcessor.saveAnimatedAndBakeFrame0(
+                                                ctx, slot, animFile, zoom, panX, panY,
+                                                style, duotonePreset, wallPrimary, wallAccent);
+                                main.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        dialog.dismiss();
+                                        if (result == null) {
+                                            Toast.makeText(ctx, I18n.get(ctx, "crop_decoding_err"), Toast.LENGTH_SHORT).show();
+                                        } else if (callback != null) {
+                                            callback.onBaked(result);
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    return;
+                }
+                btnCancel.setEnabled(false);
                 btnSave.setText(I18n.get(ctx, "crop_baking"));
                 final Bitmap cropped = stageView.renderFramedPillBitmap();
                 if (cropped == null) {
@@ -256,7 +453,19 @@ final class CapsuleCropDialog {
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface dInt) {
-                if (!sourceBitmap.isRecycled()) {
+                transcodeCancelled.set(true);
+                if (Build.VERSION.SDK_INT >= 28 && animDrawable != null) {
+                    try {
+                        if (animDrawable.isRunning()) animDrawable.stop();
+                    } catch (Throwable ignored) {}
+                    try {
+                        animDrawable.setCallback(null);
+                    } catch (Throwable ignored) {}
+                }
+                if (deleteAnimOnDismiss && animFile != null && animFile.exists()) {
+                    animFile.delete();
+                }
+                if (sourceBitmap != null && !sourceBitmap.isRecycled()) {
                     sourceBitmap.recycle();
                 }
             }
@@ -292,6 +501,10 @@ final class CapsuleCropDialog {
     /** Interactive pan/pinch canvas enforcing pill boundary coverage with optional ghosted guide overlay. */
     private static final class CropStageView extends View {
         private final Bitmap source;
+        private final AnimatedImageDrawable animSource;
+        private final float initZoom;
+        private final float initPanX;
+        private final float initPanY;
         private final float density;
         private final Matrix imageMatrix = new Matrix();
         private final float[] mValues = new float[9];
@@ -316,10 +529,19 @@ final class CapsuleCropDialog {
         private final ScaleGestureDetector scaleDetector;
         private final GestureDetector tapDetector;
 
-        CropStageView(Context ctx, Bitmap src) {
+        CropStageView(Context ctx, Bitmap src, AnimatedImageDrawable animSrc,
+                      float initZoom, float initPanX, float initPanY) {
             super(ctx);
             this.source = src;
+            this.animSource = animSrc;
+            this.initZoom = ConfigManager.clampCropZoom(initZoom);
+            this.initPanX = ConfigManager.clampCropPan(initPanX);
+            this.initPanY = ConfigManager.clampCropPan(initPanY);
             this.density = ctx.getResources().getDisplayMetrics().density;
+            if (Build.VERSION.SDK_INT >= 28 && this.animSource != null) {
+                this.animSource.setCallback(this);
+                this.animSource.start();
+            }
 
             maskPaint.setColor(0xC2000000);
             borderPaint.setStyle(Paint.Style.STROKE);
@@ -391,21 +613,69 @@ final class CapsuleCropDialog {
             maskPath.addRect(stageRect, Path.Direction.CW);
             maskPath.addRoundRect(pillRect, pillR, pillR, Path.Direction.CCW);
 
-            resetFit();
+            resetFit(true);
+        }
+
+        private int sourceWidth() {
+            if (Build.VERSION.SDK_INT >= 28 && animSource != null) {
+                return Math.max(1, animSource.getIntrinsicWidth());
+            }
+            return source != null ? Math.max(1, source.getWidth()) : 1;
+        }
+
+        private int sourceHeight() {
+            if (Build.VERSION.SDK_INT >= 28 && animSource != null) {
+                return Math.max(1, animSource.getIntrinsicHeight());
+            }
+            return source != null ? Math.max(1, source.getHeight()) : 1;
         }
 
         void resetFit() {
-            if (pillRect.width() <= 0f || pillRect.height() <= 0f || source == null) return;
-            float bw = source.getWidth();
-            float bh = source.getHeight();
+            resetFit(false);
+        }
+
+        private void resetFit(boolean useInitialNormalized) {
+            if (pillRect.width() <= 0f || pillRect.height() <= 0f) return;
+            if (source == null && animSource == null) return;
+            int bw = sourceWidth();
+            int bh = sourceHeight();
             minScale = Math.max(pillRect.width() / bw, pillRect.height() / bh);
             maxScale = minScale * 6.0f;
             imageMatrix.reset();
-            imageMatrix.setScale(minScale, minScale);
-            float dx = pillRect.centerX() - (bw * minScale) * 0.5f;
-            float dy = pillRect.centerY() - (bh * minScale) * 0.5f;
-            imageMatrix.postTranslate(dx, dy);
+            if (useInitialNormalized && (initZoom > 1.001f || Math.abs(initPanX - 0.5f) > 0.005f || Math.abs(initPanY - 0.5f) > 0.005f)) {
+                Matrix m = CapsuleImageProcessor.computeCropMatrix(
+                        bw, bh, Math.round(pillRect.width()), Math.round(pillRect.height()),
+                        initZoom, initPanX, initPanY);
+                m.postTranslate(pillRect.left, pillRect.top);
+                imageMatrix.set(m);
+            } else {
+                imageMatrix.setScale(minScale, minScale);
+                float dx = pillRect.centerX() - (bw * minScale) * 0.5f;
+                float dy = pillRect.centerY() - (bh * minScale) * 0.5f;
+                imageMatrix.postTranslate(dx, dy);
+            }
             invalidate();
+        }
+
+        float extractNormalizedZoom() {
+            if (minScale <= 0f) return 1.0f;
+            return ConfigManager.clampCropZoom(currentScale() / minScale);
+        }
+
+        float extractNormalizedPanX() {
+            imageMatrix.getValues(mValues);
+            float sc = mValues[Matrix.MSCALE_X];
+            float overflowX = Math.max(0f, sourceWidth() * sc - pillRect.width());
+            if (overflowX <= 0.5f) return 0.5f;
+            return ConfigManager.clampCropPan((pillRect.left - mValues[Matrix.MTRANS_X]) / overflowX);
+        }
+
+        float extractNormalizedPanY() {
+            imageMatrix.getValues(mValues);
+            float sc = mValues[Matrix.MSCALE_X];
+            float overflowY = Math.max(0f, sourceHeight() * sc - pillRect.height());
+            if (overflowY <= 0.5f) return 0.5f;
+            return ConfigManager.clampCropPan((pillRect.top - mValues[Matrix.MTRANS_Y]) / overflowY);
         }
 
         private float currentScale() {
@@ -414,7 +684,7 @@ final class CapsuleCropDialog {
         }
 
         private void clampTranslationToPill() {
-            if (source == null || pillRect.width() <= 0f) return;
+            if ((source == null && animSource == null) || pillRect.width() <= 0f) return;
             imageMatrix.getValues(mValues);
             float sc = mValues[Matrix.MSCALE_X];
             if (sc < minScale) {
@@ -423,8 +693,8 @@ final class CapsuleCropDialog {
                 imageMatrix.getValues(mValues);
                 sc = mValues[Matrix.MSCALE_X];
             }
-            float bw = source.getWidth() * sc;
-            float bh = source.getHeight() * sc;
+            float bw = sourceWidth() * sc;
+            float bh = sourceHeight() * sc;
             float tx = mValues[Matrix.MTRANS_X];
             float ty = mValues[Matrix.MTRANS_Y];
 
@@ -488,10 +758,24 @@ final class CapsuleCropDialog {
         }
 
         @Override
+        protected boolean verifyDrawable(Drawable who) {
+            return who == animSource || super.verifyDrawable(who);
+        }
+
+        @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             canvas.drawColor(0xFF141416);
-            if (source != null && !source.isRecycled()) {
+            if (Build.VERSION.SDK_INT >= 28 && animSource != null) {
+                int save = canvas.save();
+                try {
+                    canvas.concat(imageMatrix);
+                    animSource.setBounds(0, 0, sourceWidth(), sourceHeight());
+                    animSource.draw(canvas);
+                } finally {
+                    canvas.restoreToCount(save);
+                }
+            } else if (source != null && !source.isRecycled()) {
                 canvas.drawBitmap(source, imageMatrix, bmpPaint);
             }
             canvas.drawPath(maskPath, maskPaint);

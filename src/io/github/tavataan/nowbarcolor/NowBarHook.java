@@ -14,7 +14,9 @@ import android.content.res.Resources;
 import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.AnimatedImageDrawable;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -55,6 +57,7 @@ public class NowBarHook extends XposedModule {
     private static final Set<ClassLoader> LAYER1_CLASSLOADERS = Collections.synchronizedSet(new HashSet<ClassLoader>());
     private static final Set<ClassLoader> LAYER2_CLASSLOADERS = Collections.synchronizedSet(new HashSet<ClassLoader>());
     private static final Set<ClassLoader> PENDING_LAYER2_CLASSLOADERS = Collections.synchronizedSet(new HashSet<ClassLoader>());
+    private static final Set<ClassLoader> BATTERY_HOOK_CLASSLOADERS = Collections.synchronizedSet(new HashSet<ClassLoader>());
     private static final Set<View> ACTIVE_CARDS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
     private static final Set<View> ACTIVE_GENUI_BLUR_VIEWS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
     private static final Set<View> ACTIVE_GENUI_GUIDING_VIEWS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
@@ -102,6 +105,17 @@ public class NowBarHook extends XposedModule {
     private static volatile String sLastAodTreeDump = "";
     private static volatile HookMap sHookMap = null;
     private static volatile NowBarCardAdapter sAdapter = NowBarAdapterFactory.fallbackForSdk();
+    private static volatile WeakReference<Object> sItemManagerRef = null;
+    private static volatile boolean sBatteryDismissedByUser = false;
+    private static volatile boolean sIsChargerPlugged = false;
+    private static volatile boolean sPlugStateKnown = false;
+    private static volatile BatteryCapsulePolicy.VisualSnapshot sLastBatterySnapshot = null;
+    private static final Runnable sPowerConnectedFallbackRunnable = new Runnable() {
+        @Override
+        public void run() {
+            syncPersistentBatteryCapsule(true);
+        }
+    };
 
     public NowBarHook() {}
 
@@ -245,6 +259,7 @@ public class NowBarHook extends XposedModule {
                             if (palette != null) sLivePalette = palette;
                             sLoadRunning = false;
                             refreshAllActiveCards();
+                            syncPersistentBatteryCapsule(false);
                             if (sReloadAfterFlight) {
                                 sReloadAfterFlight = false;
                                 Handler handler = getMainHandler();
@@ -446,6 +461,13 @@ public class NowBarHook extends XposedModule {
             pendingExpandedColor = null;
             pendingDarkAmount = null;
             remove();
+            CapsuleStyle.stopAndReleaseImageAnimation(view);
+            CapsuleStyle.stopAndReleaseImageAnimation(resolveStandardWakeSurface(view));
+            if (view != null && view.getClass().getName().endsWith("NowBarMediaCardView")) {
+                NowBarCardAdapter adapter = activeAdapter();
+                CapsuleStyle.stopAndReleaseImageAnimation(adapter.resolveMediaPillSurface(view));
+                CapsuleStyle.stopAndReleaseImageAnimation(adapter.resolveMediaBackdropSurface(view));
+            }
         }
 
         void dispose() {
@@ -728,6 +750,8 @@ public class NowBarHook extends XposedModule {
 
     private static void cleanupForHotReload() {
         LazyPanel.cleanup();
+        stopAllCapsuleAnimations();
+        CapsuleImageCache.evictAllAnimated();
         Handler main = getMainHandler();
         if (main != null) {
             main.removeCallbacks(RELOAD);
@@ -1436,8 +1460,9 @@ public class NowBarHook extends XposedModule {
                                 String catId = resolveCategoryForCard(card);
                                 ConfigManager.CategoryConfig catCfg = cfg != null ? cfg.getCategory(catId) : null;
                                 boolean enabledForCard = (cfg != null && cfg.masterEnabled && catCfg != null && catCfg.enabled);
+                                boolean restoring = Boolean.TRUE.equals(InstanceTags.get(card, "nb_restoring"));
                                 View targetView = (arg1 instanceof View) ? (View) arg1 : null;
-                                if (enabledForCard && isCollapsedLockscreenCapsule(card)) {
+                                if (!restoring && enabledForCard && isCollapsedLockscreenCapsule(card)) {
                                     boolean useBlur = (cfg.styleMode == ConfigManager.STYLE_BLUR);
                                     if (!useBlur && targetView != null) {
                                         clearBlurInfo(targetView);
@@ -1486,7 +1511,8 @@ public class NowBarHook extends XposedModule {
                                 ConfigManager.Config cfg = sConfig;
                                 String catId = resolveCategoryForCard(card);
                                 ConfigManager.CategoryConfig catCfg = cfg != null ? cfg.getCategory(catId) : null;
-                                if (cfg != null && cfg.masterEnabled && catCfg != null && catCfg.enabled) {
+                                if (!Boolean.TRUE.equals(InstanceTags.get(card, "nb_restoring"))
+                                        && cfg != null && cfg.masterEnabled && catCfg != null && catCfg.enabled) {
                                     if (isCollapsedLockscreenCapsule(card)
                                             || (card.getClass().getName().endsWith("NowBarMediaCardView")
                                                     && !isCardInSettingMode(card))) {
@@ -1844,7 +1870,8 @@ public class NowBarHook extends XposedModule {
                                 ConfigManager.Config cfg = sConfig;
                                 String catId = resolveCategoryForCard(card);
                                 ConfigManager.CategoryConfig catCfg = cfg != null ? cfg.getCategory(catId) : null;
-                                if (cfg != null && cfg.masterEnabled && catCfg != null && catCfg.enabled) {
+                                if (!Boolean.TRUE.equals(InstanceTags.get(card, "nb_restoring"))
+                                        && cfg != null && cfg.masterEnabled && catCfg != null && catCfg.enabled) {
                                     gradView.setVisibility(View.GONE);
                                     gradView.setAlpha(0.0f);
                                     return null;
@@ -1863,12 +1890,363 @@ public class NowBarHook extends XposedModule {
                     }
                 }
             }
+            try {
+                Class<?> ongoingCls = ReflectionCache.findClass(map.optimization("ongoingClass"), cl);
+                String applyContentMethod = map.optimization("applyContent");
+                if (ongoingCls != null && applyContentMethod != null) {
+                    if (hookAllMethods(ongoingCls, applyContentMethod, new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object res = chain.proceed();
+                            Object self = chain.getThisObject();
+                            if (self instanceof View) {
+                                View card = (View) self;
+                                Object liveItem = activeAdapter().resolveCardItem(card);
+                                InstanceTags.set(card, "nb_cached_item", liveItem);
+                                if (isCollapsedLockscreenCapsule(card)) {
+                                    requestCardUpdate(card);
+                                }
+                            }
+                            return res;
+                        }
+                    }) > 0) {
+                        enhCount++;
+                    }
+                }
+            } catch (Throwable ignored) {}
+
             sLayer3Count = enhCount;
+            installBatteryPersistenceHooks(cl, map);
 
             logInfo("Installed Layer-2/3 NowBar hooks (Core=" + sLayer2CoreHooked
                     + ", Wake=" + sLayer2WakeCount + ", Enh=" + sLayer3Count + ")");
         } catch (Throwable t) {
             logWarn("Error installing Layer-2/3 hooks: " + t);
+        }
+    }
+
+    private static void installBatteryPersistenceHooks(final ClassLoader cl, final HookMap map) {
+        if (cl == null || map == null) return;
+        if (!map.isBatteryPersistenceReady()) {
+            logInfo("Battery persistence hooks skipped (HookMap slots incomplete)");
+            return;
+        }
+        if (!BATTERY_HOOK_CLASSLOADERS.add(cl)) return;
+        try {
+            Class<?> itemMgrClass = ReflectionCache.findClass(map.batterySlot("itemManagerClass"), cl);
+            if (itemMgrClass == null) {
+                BATTERY_HOOK_CLASSLOADERS.remove(cl);
+                return;
+            }
+
+            hookAllConstructors(itemMgrClass, new XposedInterface.Hooker() {
+                @Override
+                public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    Object res = chain.proceed();
+                    Object self = chain.getThisObject();
+                    if (self != null) {
+                        sItemManagerRef = new WeakReference<>(self);
+                        Handler main = getMainHandler();
+                        if (main != null) {
+                            main.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    syncPersistentBatteryCapsule(false);
+                                }
+                            });
+                        }
+                    }
+                    return res;
+                }
+            });
+
+            hookAllMethods(itemMgrClass, map.batterySlot("itemManagerRemovedMethod"), new XposedInterface.Hooker() {
+                @Override
+                public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    Object self = chain.getThisObject();
+                    if (self != null) {
+                        sItemManagerRef = new WeakReference<>(self);
+                    }
+                    Object removedItem = argAt(chain.getArgs(), 0);
+                    int style = getNowBarViewStyleReflect(removedItem);
+                    Object res = chain.proceed();
+                    if (style == BatteryCapsulePolicy.NOWBAR_STYLE_CHARGING_VI) {
+                        Handler main = getMainHandler();
+                        if (main != null) {
+                            main.removeCallbacks(sPowerConnectedFallbackRunnable);
+                            main.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    syncPersistentBatteryCapsule(true);
+                                }
+                            });
+                        }
+                    }
+                    return res;
+                }
+            });
+
+            hookAllMethods(itemMgrClass, map.batterySlot("itemManagerRemoveTopMethod"), new XposedInterface.Hooker() {
+                @Override
+                public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    Object self = chain.getThisObject();
+                    if (self != null) {
+                        sItemManagerRef = new WeakReference<>(self);
+                    }
+                    Object item = argAt(chain.getArgs(), 0);
+                    Object swappedObj = argAt(chain.getArgs(), 1);
+                    boolean isSwapped = Boolean.TRUE.equals(swappedObj);
+                    if (item != null
+                            && BatteryCapsulePolicy.PERSISTENT_BATTERY_KEY.equals(getNowBarKeyReflect(item))
+                            && !isSwapped) {
+                        sBatteryDismissedByUser = true;
+                        sLastBatterySnapshot = null;
+                    }
+                    return chain.proceed();
+                }
+            });
+
+            String filterMethod = map.batterySlot("itemManagerFilterMethod");
+            if (filterMethod != null) {
+                hookAllMethods(itemMgrClass, filterMethod, new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object res = chain.proceed();
+                        if (!(res instanceof CopyOnWriteArrayList) || !shouldKeepPersistentBatteryNow()) {
+                            return res;
+                        }
+                        @SuppressWarnings("unchecked")
+                        CopyOnWriteArrayList<Object> visible = (CopyOnWriteArrayList<Object>) res;
+                        if (findPersistentBatteryIndexInList(visible, null) >= 0) {
+                            return res;
+                        }
+                        Object self = chain.getThisObject();
+                        Object rawListObj = ReflectionCache.getFieldValue(self, map.batterySlot("itemManagerListField"));
+                        if (rawListObj instanceof List) {
+                            @SuppressWarnings("unchecked")
+                            List<Object> rawList = (List<Object>) rawListObj;
+                            int idx = findPersistentBatteryIndexInList(rawList, null);
+                            if (idx >= 0) {
+                                visible.add(0, rawList.get(idx));
+                            }
+                        }
+                        return res;
+                    }
+                });
+            }
+            logInfo("Installed persistent battery capsule hooks");
+        } catch (Throwable t) {
+            BATTERY_HOOK_CLASSLOADERS.remove(cl);
+            logWarn("Error installing battery persistence hooks: " + t);
+        }
+    }
+
+    private static boolean isCurrentlyPlugged() {
+        if (sPlugStateKnown) {
+            return sIsChargerPlugged;
+        }
+        Context ctx = sSysUiContext;
+        if (ctx == null) return false;
+        try {
+            Intent sticky = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (sticky != null) {
+                boolean plugged = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+                sIsChargerPlugged = plugged;
+                sPlugStateKnown = true;
+                return plugged;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static boolean shouldKeepPersistentBatteryNow() {
+        return BatteryCapsulePolicy.shouldKeepChargingCapsule(
+                sConfig, isCurrentlyPlugged(), sBatteryDismissedByUser);
+    }
+
+    private static int getNowBarViewStyleReflect(Object item) {
+        if (item == null) return -1;
+        Object val = ReflectionCache.callMethod(item, "getNowBarViewStyle");
+        return val instanceof Integer ? (Integer) val : -1;
+    }
+
+    private static String getNowBarKeyReflect(Object item) {
+        if (item == null) return null;
+        Object val = ReflectionCache.callMethod(item, "getNowBarKey");
+        return val instanceof String ? (String) val : null;
+    }
+
+    private static int findPersistentBatteryIndexInList(
+            List<Object> list, List<Integer> duplicateIndicesOut) {
+        if (list == null) return -1;
+        List<String> keys = new ArrayList<>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            keys.add(getNowBarKeyReflect(list.get(i)));
+        }
+        return BatteryCapsulePolicy.findPersistentIndexAndDuplicates(keys, duplicateIndicesOut);
+    }
+
+    private static boolean hasChargingViItem(List<Object> list) {
+        if (list == null) return false;
+        for (int i = 0; i < list.size(); i++) {
+            if (getNowBarViewStyleReflect(list.get(i)) == BatteryCapsulePolicy.NOWBAR_STYLE_CHARGING_VI) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void syncPersistentBatteryCapsule(final boolean initialPlugIn) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler main = getMainHandler();
+            if (main != null) {
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        syncPersistentBatteryCapsule(initialPlugIn);
+                    }
+                });
+            }
+            return;
+        }
+        if (!shouldKeepPersistentBatteryNow()) {
+            removePersistentBatteryCapsule();
+            return;
+        }
+        Object itemMgr = sItemManagerRef != null ? sItemManagerRef.get() : null;
+        HookMap map = sHookMap;
+        if (itemMgr == null || map == null || !map.isBatteryPersistenceReady()) return;
+
+        try {
+            Object rawListObj = ReflectionCache.getFieldValue(itemMgr, map.batterySlot("itemManagerListField"));
+            if (!(rawListObj instanceof List)) return;
+            @SuppressWarnings("unchecked")
+            List<Object> backingList = (List<Object>) rawListObj;
+
+            if (hasChargingViItem(backingList)) {
+                return;
+            }
+
+            Object battMgr = ReflectionCache.getFieldValue(itemMgr, map.batterySlot("itemManagerBatteryMgrField"));
+            if (battMgr == null) return;
+            ReflectionCache.callMethod(battMgr, map.batterySlot("batteryMgrRefreshMethod"));
+            Object battData = ReflectionCache.getFieldValue(battMgr, map.batterySlot("batteryMgrDataField"));
+            if (battData == null) return;
+            Object clonedData = ReflectionCache.callMethod(battData, "clone");
+            if (clonedData == null) {
+                clonedData = battData;
+            }
+
+            Object pluggedObj = ReflectionCache.callMethod(clonedData, "isBatteryPlugged");
+            Object levelObj = ReflectionCache.callMethod(clonedData, "getBatteryLevel");
+            Object statusObj = ReflectionCache.callMethod(clonedData, "getBatteryStatus");
+            Object typeObj = ReflectionCache.callMethod(clonedData, "getBatteryChargingType");
+            Object remObj = ReflectionCache.callMethod(clonedData, "getRemainingChargeTime");
+            boolean dataPlugged = pluggedObj instanceof Boolean ? (Boolean) pluggedObj : isCurrentlyPlugged();
+            int level = levelObj instanceof Integer ? (Integer) levelObj : 0;
+            int status = statusObj instanceof Integer ? (Integer) statusObj : -1;
+            int chargingType = typeObj instanceof Integer ? (Integer) typeObj : 0;
+            long remainingMs = remObj instanceof Long ? (Long) remObj : 0L;
+
+            BatteryCapsulePolicy.VisualSnapshot snapshot = new BatteryCapsulePolicy.VisualSnapshot(
+                    dataPlugged, level, status, chargingType, remainingMs);
+
+            List<Integer> dupIndices = new ArrayList<>();
+            int existingIdx = findPersistentBatteryIndexInList(backingList, dupIndices);
+            for (int i = 0; i < dupIndices.size(); i++) {
+                int dupIdx = dupIndices.get(i);
+                if (dupIdx >= 0 && dupIdx < backingList.size()) {
+                    backingList.remove(dupIdx);
+                }
+            }
+
+            if (existingIdx >= 0) {
+                if (!snapshot.hasVisibleChange(sLastBatterySnapshot)) {
+                    return;
+                }
+                sLastBatterySnapshot = snapshot;
+                Object existingItem = backingList.get(existingIdx);
+                ReflectionCache.callMethod(existingItem, "setPrimaryInfo",
+                        BatteryCapsulePolicy.primaryInfoFor(false));
+                ReflectionCache.callMethod(existingItem, "setObject", clonedData);
+                ReflectionCache.callMethod(itemMgr, map.batterySlot("itemManagerUpdateObserversMethod"));
+                refreshActiveBatteryCards(existingItem, map);
+                return;
+            }
+
+            Class<?> nowBarItemCls = ReflectionCache.findClass(
+                    "com.android.systemui.plugins.keyguardstatusview.NowBarItem",
+                    itemMgr.getClass().getClassLoader());
+            if (nowBarItemCls == null) return;
+            Object newItem = nowBarItemCls.getDeclaredConstructor().newInstance();
+            ReflectionCache.callMethod(newItem, "setNowBarViewStyle", BatteryCapsulePolicy.NOWBAR_STYLE_BATTERY);
+            ReflectionCache.callMethod(newItem, "setNowBarKey", BatteryCapsulePolicy.PERSISTENT_BATTERY_KEY);
+            ReflectionCache.callMethod(newItem, "setNowBarPackage", BatteryCapsulePolicy.PERSISTENT_BATTERY_PKG);
+            ReflectionCache.callMethod(newItem, "setPrimaryInfo",
+                    BatteryCapsulePolicy.primaryInfoFor(initialPlugIn));
+            ReflectionCache.callMethod(newItem, "setObject", clonedData);
+
+            sLastBatterySnapshot = snapshot;
+            backingList.add(0, newItem);
+            ReflectionCache.callMethod(itemMgr, map.batterySlot("itemManagerForceUpdateMethod"));
+        } catch (Throwable t) {
+            logWarn("syncPersistentBatteryCapsule error: " + t.getMessage());
+        }
+    }
+
+    private static void refreshActiveBatteryCards(Object batteryItem, HookMap map) {
+        if (batteryItem == null || map == null || map.baseBindMethod == null) return;
+        List<View> cards;
+        synchronized (ACTIVE_CARDS) {
+            cards = new ArrayList<>(ACTIVE_CARDS);
+        }
+        for (int i = 0; i < cards.size(); i++) {
+            View card = cards.get(i);
+            if (card != null && card.getClass().getName().endsWith("NowBarBatteryCardView")) {
+                ReflectionCache.callMethod(card, map.baseBindMethod, batteryItem, null);
+            }
+        }
+    }
+
+    private static void removePersistentBatteryCapsule() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler main = getMainHandler();
+            if (main != null) {
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        removePersistentBatteryCapsule();
+                    }
+                });
+            }
+            return;
+        }
+        sLastBatterySnapshot = null;
+        Object itemMgr = sItemManagerRef != null ? sItemManagerRef.get() : null;
+        HookMap map = sHookMap;
+        if (itemMgr == null || map == null || !map.isBatteryPersistenceReady()) return;
+        try {
+            Object rawListObj = ReflectionCache.getFieldValue(itemMgr, map.batterySlot("itemManagerListField"));
+            if (!(rawListObj instanceof List)) return;
+            @SuppressWarnings("unchecked")
+            List<Object> backingList = (List<Object>) rawListObj;
+            List<Object> removedItems = new ArrayList<>();
+            for (int i = backingList.size() - 1; i >= 0; i--) {
+                Object item = backingList.get(i);
+                if (BatteryCapsulePolicy.PERSISTENT_BATTERY_KEY.equals(getNowBarKeyReflect(item))) {
+                    removedItems.add(item);
+                    backingList.remove(i);
+                }
+            }
+            if (!removedItems.isEmpty()) {
+                for (int i = 0; i < removedItems.size(); i++) {
+                    ReflectionCache.callMethod(itemMgr, map.batterySlot("itemManagerRemovedMethod"),
+                            removedItems.get(i));
+                }
+                ReflectionCache.callMethod(itemMgr, map.batterySlot("itemManagerForceUpdateMethod"));
+            }
+        } catch (Throwable t) {
+            logWarn("removePersistentBatteryCapsule error: " + t.getMessage());
         }
     }
 
@@ -2082,15 +2460,78 @@ public class NowBarHook extends XposedModule {
                         filter.addAction(Intent.ACTION_SCREEN_ON);
                         filter.addAction(Intent.ACTION_SCREEN_OFF);
                         filter.addAction(Intent.ACTION_USER_PRESENT);
+                        filter.addAction(Intent.ACTION_POWER_CONNECTED);
+                        filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+                        filter.addAction(Intent.ACTION_BATTERY_CHANGED);
                         BroadcastReceiver receiver = new BroadcastReceiver() {
                             @Override
                             public void onReceive(Context ctx, Intent intent) {
                                 if (intent == null) return;
                                 String action = intent.getAction();
-                                if (Intent.ACTION_SCREEN_ON.equals(action)
-                                        || Intent.ACTION_SCREEN_OFF.equals(action)
-                                        || Intent.ACTION_USER_PRESENT.equals(action)) {
+                                if (Intent.ACTION_POWER_CONNECTED.equals(action)) {
+                                    sIsChargerPlugged = true;
+                                    sPlugStateKnown = true;
+                                    sBatteryDismissedByUser = false;
+                                    sLastBatterySnapshot = null;
+                                    Handler main = getMainHandler();
+                                    if (main != null) {
+                                        main.removeCallbacks(sPowerConnectedFallbackRunnable);
+                                        main.postDelayed(sPowerConnectedFallbackRunnable,
+                                                BatteryCapsulePolicy.POWER_CONNECTED_FALLBACK_DELAY_MS);
+                                    }
+                                    return;
+                                }
+                                if (Intent.ACTION_POWER_DISCONNECTED.equals(action)) {
+                                    sIsChargerPlugged = false;
+                                    sPlugStateKnown = true;
+                                    sBatteryDismissedByUser = false;
+                                    sLastBatterySnapshot = null;
+                                    Handler main = getMainHandler();
+                                    if (main != null) {
+                                        main.removeCallbacks(sPowerConnectedFallbackRunnable);
+                                    }
+                                    removePersistentBatteryCapsule();
+                                    return;
+                                }
+                                if (Intent.ACTION_BATTERY_CHANGED.equals(action)) {
+                                    boolean plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+                                    boolean wasPlugged = sIsChargerPlugged;
+                                    sIsChargerPlugged = plugged;
+                                    sPlugStateKnown = true;
+                                    if (!plugged) {
+                                        sBatteryDismissedByUser = false;
+                                        sLastBatterySnapshot = null;
+                                        Handler main = getMainHandler();
+                                        if (main != null) {
+                                            main.removeCallbacks(sPowerConnectedFallbackRunnable);
+                                        }
+                                        if (wasPlugged) {
+                                            removePersistentBatteryCapsule();
+                                        }
+                                    } else {
+                                        syncPersistentBatteryCapsule(false);
+                                    }
+                                    return;
+                                }
+                                if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                                    sScreenOn = false;
+                                    stopAllCapsuleAnimations();
                                     armWakeTransitionWatch(2000L);
+                                    refreshAllActiveCards();
+                                    return;
+                                }
+                                if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                                    sUserPresent = true;
+                                    stopAllCapsuleAnimations();
+                                    armWakeTransitionWatch(2000L);
+                                    refreshAllActiveCards();
+                                    return;
+                                }
+                                if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                                    sScreenOn = true;
+                                    sUserPresent = false;
+                                    armWakeTransitionWatch(2000L);
+                                    syncAllCapsuleAnimations();
                                     refreshAllActiveCards();
                                     return;
                                 }
@@ -2104,6 +2545,7 @@ public class NowBarHook extends XposedModule {
                                         sConfigVersion++;
                                         sConfig = ConfigManager.Config.fromJsonString(json);
                                         refreshAllActiveCards();
+                                        syncPersistentBatteryCapsule(false);
                                         return;
                                     }
                                 }
@@ -2450,25 +2892,142 @@ public class NowBarHook extends XposedModule {
                 Math.min(1.0f, 1.0f - raw * (1.0f - ConfigManager.AOD_IMAGE_DIM_VISIBILITY)));
     }
 
+    private static volatile boolean sScreenOn = true;
+    private static volatile boolean sUserPresent = false;
+
+    private static void stopAllCapsuleAnimations() {
+        Handler main = getMainHandler();
+        if (main != null && Looper.myLooper() != main.getLooper()) {
+            main.post(new Runnable() {
+                @Override public void run() { stopAllCapsuleAnimations(); }
+            });
+            return;
+        }
+        for (View card : new ArrayList<>(ACTIVE_CARDS)) {
+            if (card == null) continue;
+            CapsuleStyle.setImageAnimationActive(card, false);
+            CapsuleStyle.setImageAnimationActive(resolveStandardWakeSurface(card), false);
+            if (card.getClass().getName().endsWith("NowBarMediaCardView")) {
+                NowBarCardAdapter adapter = activeAdapter();
+                CapsuleStyle.setImageAnimationActive(adapter.resolveMediaPillSurface(card), false);
+                CapsuleStyle.setImageAnimationActive(adapter.resolveMediaBackdropSurface(card), false);
+            }
+        }
+        synchronized (ACTIVE_GENUI_BLUR_VIEWS) {
+            for (View bv : ACTIVE_GENUI_BLUR_VIEWS) {
+                CapsuleStyle.setImageAnimationActive(bv, false);
+            }
+        }
+    }
+
+    private static void syncAllCapsuleAnimations() {
+        Handler main = getMainHandler();
+        if (main != null && Looper.myLooper() != main.getLooper()) {
+            main.post(new Runnable() {
+                @Override public void run() { syncAllCapsuleAnimations(); }
+            });
+            return;
+        }
+        for (View card : new ArrayList<>(ACTIVE_CARDS)) {
+            if (card != null && card.isAttachedToWindow()) {
+                requestCardUpdate(card);
+            }
+        }
+        List<View> genUi;
+        synchronized (ACTIVE_GENUI_BLUR_VIEWS) {
+            genUi = new ArrayList<>(ACTIVE_GENUI_BLUR_VIEWS);
+        }
+        for (View bv : genUi) {
+            if (bv != null && bv.isAttachedToWindow()) {
+                applyOrRestoreGenUiBlurView(bv);
+            }
+        }
+    }
+
+    private static boolean isFrontmostInStack(View card) {
+        if (card == null) return false;
+        ViewParent vp = card.getParent();
+        if (!(vp instanceof ViewGroup)) return true;
+        ViewGroup parent = (ViewGroup) vp;
+        if (!parent.getClass().getName().endsWith("NowBarCardStackView")) return true;
+        Object top = callMethodNoArgs(parent, "getTopCard");
+        if (top instanceof View) {
+            return top == card;
+        }
+        View topVisible = null;
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            if (child != null && child.getVisibility() == View.VISIBLE) {
+                topVisible = child;
+            }
+        }
+        return topVisible == null || topVisible == card;
+    }
+
+    private static boolean computeShouldAnimateCard(View card, View surface, float visibility) {
+        if (!sScreenOn || sUserPresent || visibility <= 0.005f) return false;
+        if (surface == null || !surface.isAttachedToWindow()
+                || surface.getWindowVisibility() != View.VISIBLE
+                || surface.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        View targetCard = card != null ? card : findEnclosingNowBarCard(surface);
+        if (targetCard == null) {
+            return true;
+        }
+        if (computeRawCardAodProgress(targetCard) > 0.01f || isCardExpanded(targetCard) || getCardStateValue(targetCard) != 0) {
+            return false;
+        }
+        return isFrontmostInStack(targetCard);
+    }
+
     private static final class ImageStyleSpec {
         final Bitmap bitmap;
+        final AnimatedImageDrawable animDrawable;
         final int domColor;
         final int scrimPercent;
         final int scrimMode;
         final int contrastArgb;
+        final boolean animated;
+        final boolean animPrebaked;
+        final float cropZoom;
+        final float cropPanX;
+        final float cropPanY;
+        final int style;
+        final int duotonePreset;
+        final int wallPrimary;
+        final int wallAccent;
+        final boolean shouldAnimate;
 
-        ImageStyleSpec(Bitmap bitmap, int domColor, int scrimPercent, int scrimMode, int contrastArgb) {
+        ImageStyleSpec(
+                Bitmap bitmap, AnimatedImageDrawable animDrawable,
+                int domColor, int scrimPercent, int scrimMode, int contrastArgb,
+                boolean animated, boolean animPrebaked, float cropZoom, float cropPanX, float cropPanY,
+                int style, int duotonePreset, int wallPrimary, int wallAccent,
+                boolean shouldAnimate) {
             this.bitmap = bitmap;
+            this.animDrawable = animDrawable;
             this.domColor = domColor;
             this.scrimPercent = scrimPercent;
             this.scrimMode = scrimMode;
             this.contrastArgb = contrastArgb;
+            this.animated = animated;
+            this.animPrebaked = animPrebaked;
+            this.cropZoom = cropZoom;
+            this.cropPanX = cropPanX;
+            this.cropPanY = cropPanY;
+            this.style = style;
+            this.duotonePreset = duotonePreset;
+            this.wallPrimary = wallPrimary;
+            this.wallAccent = wallAccent;
+            this.shouldAnimate = shouldAnimate;
         }
     }
 
     private static ImageStyleSpec resolveImageStyleForCategory(
             ConfigManager.Config cfg, String categoryId, Context ctx,
-            final View refreshTarget, final boolean isGenUiTarget) {
+            final View refreshTarget, final boolean isGenUiTarget,
+            View surfaceForOwner, boolean shouldAnimate) {
         if (cfg == null || !cfg.isImageActiveForCategory(categoryId)) return null;
         String slot = cfg.resolveImageSlotForCategory(categoryId);
         long rev = cfg.resolveImageRevForCategory(categoryId);
@@ -2478,7 +3037,7 @@ public class NowBarHook extends XposedModule {
         if (loadCtx == null && refreshTarget != null) {
             loadCtx = refreshTarget.getContext();
         }
-        Bitmap bmp = CapsuleImageCache.getOrLoadAsync(loadCtx, slot, rev, new Runnable() {
+        Runnable reloadCb = new Runnable() {
             @Override
             public void run() {
                 if (refreshTarget == null) return;
@@ -2488,13 +3047,31 @@ public class NowBarHook extends XposedModule {
                     requestCardUpdate(refreshTarget);
                 }
             }
-        });
+        };
+        Bitmap bmp = CapsuleImageCache.getOrLoadAsync(loadCtx, slot, rev, reloadCb);
+        boolean isAnim = cfg.isImageAnimatedForCategory(categoryId);
+        AnimatedImageDrawable anim = null;
+        if (isAnim && shouldAnimate && surfaceForOwner != null) {
+            long ownerId = CapsuleStyle.getOrCreateImageOwnerId(surfaceForOwner);
+            anim = CapsuleImageCache.getOrLoadAnimatedAsync(loadCtx, ownerId, slot, rev, reloadCb);
+        }
         return new ImageStyleSpec(
                 bmp,
+                anim,
                 cfg.resolveImageDomColorForCategory(categoryId),
                 cfg.resolveImageScrimPercentForCategory(categoryId),
                 cfg.resolveImageScrimModeForCategory(categoryId),
-                cfg.resolveImageContrastArgbForCategory(categoryId));
+                cfg.resolveImageContrastArgbForCategory(categoryId),
+                isAnim,
+                cfg.isImageAnimPrebakedForCategory(categoryId),
+                cfg.resolveImageCropZoomForCategory(categoryId),
+                cfg.resolveImageCropPanXForCategory(categoryId),
+                cfg.resolveImageCropPanYForCategory(categoryId),
+                cfg.resolveImageStyleForCategory(categoryId),
+                cfg.resolveImageDuotonePresetForCategory(categoryId),
+                cfg.cachedWallpaperPrimary,
+                cfg.cachedWallpaperAccent,
+                shouldAnimate);
     }
 
     private static float resolveBriefVisibility(View genUiChildView) {
@@ -2575,7 +3152,12 @@ public class NowBarHook extends XposedModule {
 
     private static boolean isMonochromeControlImage(String entryName) {
         if (entryName == null || entryName.isEmpty()) return false;
-        if (entryName.contains("album") || entryName.contains("app_icon") || entryName.contains("battery_icon")) {
+        if (entryName.contains("album") || entryName.contains("app_icon") || entryName.contains("battery_icon")
+                || entryName.contains("icon") || entryName.contains("torch")
+                || entryName.contains("flashlight") || entryName.contains("weather")
+                || entryName.contains("brief") || entryName.contains("logo")
+                || entryName.contains("badge") || entryName.contains("avatar")
+                || entryName.contains("thumb")) {
             return false;
         }
         return entryName.contains("button")
@@ -2591,7 +3173,7 @@ public class NowBarHook extends XposedModule {
     private static void applyContrastRecursive(
             View node, int depth, boolean applyDark, boolean applyLight, boolean applyShadow,
             float density, ColorStateList contentTint) {
-        if (node == null || depth > 5) return;
+        if (node == null || depth > 12) return;
         String entry = getResourceEntryNameSafe(node);
         if (shouldSkipContrastSubtree(entry)) return;
 
@@ -2622,7 +3204,7 @@ public class NowBarHook extends XposedModule {
                 InstanceTags.set(tv, "nb_orig_text_colors", null);
                 InstanceTags.set(tv, "nb_contrast_saved", Boolean.FALSE);
             }
-        } else if (node instanceof ImageView && isMonochromeControlImage(entry)) {
+        } else if (depth <= 5 && node instanceof ImageView && isMonochromeControlImage(entry)) {
             ImageView iv = (ImageView) node;
             Object savedFlag = InstanceTags.get(iv, "nb_img_contrast_saved");
             if (applyingCustom) {
@@ -2712,8 +3294,11 @@ public class NowBarHook extends XposedModule {
             boolean shouldCustom = shouldCustomizeCatBrief() && isBriefViewCollapsed(blurView);
             if (shouldCustom) {
                 ConfigManager.Config cfg = sConfig;
+                View card = findEnclosingNowBarCard(blurView);
+                float vis = resolveBriefVisibility(blurView, cfg != null && cfg.isImageActiveForCategory(ConfigManager.CAT_BRIEF));
+                boolean shouldAnim = computeShouldAnimateCard(card, blurView, vis);
                 ImageStyleSpec imgSpec = resolveImageStyleForCategory(
-                        cfg, ConfigManager.CAT_BRIEF, blurView.getContext(), blurView, true);
+                        cfg, ConfigManager.CAT_BRIEF, blurView.getContext(), blurView, true, blurView, shouldAnim);
                 boolean isImageMode = (imgSpec != null);
                 boolean useBlur = !isImageMode && (cfg != null && cfg.styleMode == ConfigManager.STYLE_BLUR);
                 int targetArgb = useBlur
@@ -2725,7 +3310,6 @@ public class NowBarHook extends XposedModule {
                             : cfg.resolveGradientArgbForCategory(ConfigManager.CAT_BRIEF))
                         : null;
                 int blurRadiusPx = useBlur ? resolveConfiguredBlurRadiusPx(cfg) : 0;
-                float vis = resolveBriefVisibility(blurView, isImageMode);
 
                 float cornerDp = 34.0f;
                 Object baseStyle = InstanceTags.get(blurView, "nb_genui_style");
@@ -2744,13 +3328,17 @@ public class NowBarHook extends XposedModule {
                 float cornerPx = cornerDp * (density > 0f ? density : 3.0f);
                 if (cornerPx <= 0f) cornerPx = 100.0f;
 
-                View card = findEnclosingNowBarCard(blurView);
                 boolean drawBorderFg = (activeAdapter().resolveBorderStrokeView(card) == null);
                 InstanceTags.set(blurView, "nb_genui_blur_applied", Boolean.TRUE);
                 if (isImageMode) {
                     setCardViewImageAndStyle(blurView, imgSpec, cornerPx, vis, drawBorderFg);
                 } else {
                     setCardViewColorAndStyle(blurView, targetArgb, useBlur, blurRadiusPx, cornerPx, grad, vis, drawBorderFg);
+                }
+                if (card != null && isCollapsedLockscreenCapsule(card)) {
+                    int contrastStart = isImageMode ? imgSpec.contrastArgb : ((grad != null && grad.length >= 2) ? grad[0] : targetArgb);
+                    int contrastEnd = isImageMode ? imgSpec.contrastArgb : ((grad != null && grad.length >= 2) ? grad[1] : targetArgb);
+                    applyAdaptiveContentContrast(card, contrastStart, contrastEnd, useBlur, vis);
                 }
             } else {
                 Object applied = InstanceTags.get(blurView, "nb_genui_blur_applied");
@@ -2856,8 +3444,10 @@ public class NowBarHook extends XposedModule {
             if (shouldCustom) {
                 ConfigManager.Config cfg = sConfig;
                 View card = findEnclosingNowBarCard(glView);
+                float vis = resolveBriefVisibility(glView, cfg != null && cfg.isImageActiveForCategory(ConfigManager.CAT_BRIEF));
+                boolean shouldAnim = computeShouldAnimateCard(card, glView, vis);
                 ImageStyleSpec imgSpec = resolveImageStyleForCategory(
-                        cfg, ConfigManager.CAT_BRIEF, glView.getContext(), card != null ? card : glView, card == null);
+                        cfg, ConfigManager.CAT_BRIEF, glView.getContext(), card != null ? card : glView, card == null, glView, shouldAnim);
                 boolean isImageMode = (imgSpec != null);
                 boolean useBlur = !isImageMode && (cfg != null && cfg.styleMode == ConfigManager.STYLE_BLUR);
                 int targetArgb = useBlur
@@ -2869,7 +3459,6 @@ public class NowBarHook extends XposedModule {
                             : cfg.resolveGradientArgbForCategory(ConfigManager.CAT_BRIEF))
                         : null;
                 int blurRadiusPx = useBlur ? resolveConfiguredBlurRadiusPx(cfg) : 0;
-                float vis = resolveBriefVisibility(glView, isImageMode);
                 float density = glView.getContext().getResources().getDisplayMetrics().density;
                 float cornerPx = 34.0f * (density > 0f ? density : 3.0f);
 
@@ -2935,6 +3524,17 @@ public class NowBarHook extends XposedModule {
     private static boolean isCardExpanded(View card) {
         if (card == null) return false;
         Boolean nativeExp = readNativeExpandedState(card);
+        if (Boolean.TRUE.equals(nativeExp)) {
+            return true;
+        }
+        if (card.getClass().getName().endsWith("NowBarBatteryCardView")) {
+            View expandRoot = activeAdapter().resolveExpandRootView(card);
+            if (expandRoot != null
+                    && expandRoot.getVisibility() == View.VISIBLE
+                    && (expandRoot.getAlpha() > 0.05f || expandRoot.getHeight() > 0)) {
+                return true;
+            }
+        }
         if (nativeExp != null) {
             return nativeExp;
         }
@@ -2950,6 +3550,13 @@ public class NowBarHook extends XposedModule {
         if (nextExpanded != null) {
             InstanceTags.set(card, "nb_expanded", nextExpanded);
         }
+        if (Boolean.TRUE.equals(nextExpanded)) {
+            CapsuleStyle.setImageAnimationActive(card, false);
+            CapsuleStyle.setImageAnimationActive(resolveStandardWakeSurface(card), false);
+            if (card.getClass().getName().endsWith("NowBarMediaCardView")) {
+                CapsuleStyle.setImageAnimationActive(activeAdapter().resolveMediaPillSurface(card), false);
+            }
+        }
         if (beforeCall) {
             if (isCollapsedLockscreenCapsule(card)) {
                 syncOrKeepMediaOnTransition(card);
@@ -2961,6 +3568,9 @@ public class NowBarHook extends XposedModule {
         armWakeTransitionWatch(1200L);
         syncOrKeepMediaOnTransition(card);
         requestCardUpdate(card);
+        if (Boolean.FALSE.equals(nextExpanded)) {
+            syncAllCapsuleAnimations();
+        }
         if (card.getClass().getName().endsWith("NowBarMediaCardView") && !isCollapsedLockscreenCapsule(card)) {
             captureExpandedTreeDiagnosticsDelayed(card);
         }
@@ -3218,7 +3828,7 @@ public class NowBarHook extends XposedModule {
         }
 
         String cardText = collectCardText(card).toLowerCase(Locale.ROOT);
-        String allMeta = (pkg + " " + notiId + " " + notiPkg + " " + notiTag + " " + actualPkg + " "
+        String allMeta = (pkg + " " + notiId.toLowerCase(Locale.ROOT) + " " + notiPkg + " " + notiTag + " " + actualPkg + " "
                 + nowBarKey + " " + primaryInfo + " " + secondaryInfo + " "
                 + nowbarPrimaryInfo + " " + nowbarSecondaryInfo + " " + cardText).trim();
 
@@ -3262,12 +3872,17 @@ public class NowBarHook extends XposedModule {
                 || allMeta.contains("routin") || allMeta.contains("modes") || allMeta.contains("rutina")) {
             category = ConfigManager.CAT_MODES;
         }
-        // 6. Flashlight (Linterna) - Matches Samsung xz4.e0 tag check or ID 4660 or Linterna label
-        else if (notiTag.equals("flashlight")
-                || notiNumericId.equals("4660")
+        // 6. Flashlight (Linterna) - Matches SystemUI flashlight tag/ID 4660 or Torch/Linterna label
+        else if (notiTag.contains("flashlight")
+                || notiTag.contains("torch")
+                || ("4660".equals(notiNumericId)
+                        && ("com.android.systemui".equals(notiPkg)
+                                || "com.android.systemui".equals(actualPkg)
+                                || "com.android.systemui".equals(pkg)))
                 || allMeta.contains("flashlight")
                 || allMeta.contains("linterna")
-                || allMeta.contains("torch")) {
+                || allMeta.contains("torch")
+                || allMeta.contains("lanterna")) {
             category = ConfigManager.CAT_FLASHLIGHT;
         }
         // 7. Voice Recorder (Grabadora de Voz / Notas de audio)
@@ -3329,8 +3944,14 @@ public class NowBarHook extends XposedModule {
                 return;
             }
 
+            String clsName = card.getClass().getName();
+            boolean isImageModeCfg = cfg.isImageActiveForCategory(categoryId);
+            float vis = getCardEffectiveVisibility(card, isImageModeCfg);
+            View animOwnerSurface = isImageModeCfg ? resolveAnimOwnerSurface(card, clsName) : null;
+            boolean shouldAnim = isImageModeCfg && cfg.isImageAnimatedForCategory(categoryId)
+                    && computeShouldAnimateCard(card, animOwnerSurface, vis);
             ImageStyleSpec imgSpec = resolveImageStyleForCategory(
-                    cfg, categoryId, card.getContext(), card, false);
+                    cfg, categoryId, card.getContext(), card, false, animOwnerSurface, shouldAnim);
             boolean isImageMode = (imgSpec != null);
             boolean useBlur = !isImageMode && (cfg.styleMode == ConfigManager.STYLE_BLUR);
             int targetArgb = useBlur
@@ -3342,11 +3963,8 @@ public class NowBarHook extends XposedModule {
                         : cfg.resolveGradientArgbForCategory(categoryId))
                     : null;
             int blurRadiusPx = useBlur ? resolveConfiguredBlurRadiusPx(cfg) : 0;
-            float vis = getCardEffectiveVisibility(card, isImageMode);
             float radius = activeAdapter().resolveCardRadius(card, 100.0f);
             if (radius <= 0f) radius = 100.0f;
-
-            String clsName = card.getClass().getName();
             InstanceTags.set(card, "nb_custom_applied", Boolean.TRUE);
             int borderTint = isImageMode ? imgSpec.domColor : 0;
             applyBorderStroke(card, (useBlur || isImageMode) && vis > 0.005f, radius, vis, borderTint);
@@ -3676,6 +4294,8 @@ public class NowBarHook extends XposedModule {
                 if (mpsmContainer != null) STANDARD_CARD_SURFACES.remove(mpsmContainer);
                 CapsuleStyle.restoreElevation(cardContainer);
                 CapsuleStyle.restoreElevation(mpsmContainer);
+                clearBlurInfo(cardContainer);
+                clearBlurInfo(mpsmContainer);
                 restoreGradientIfNeeded(cardContainer);
                 restoreGradientIfNeeded(mpsmContainer);
 
@@ -3711,6 +4331,7 @@ public class NowBarHook extends XposedModule {
                 } else if (clsName.endsWith("NowBarBriefCardView")) {
                     View briefBg = adapter.resolveBriefBackgroundView(card);
                     CapsuleStyle.restoreElevation(briefBg);
+                    clearBlurInfo(briefBg);
                     restoreGradientIfNeeded(briefBg);
                     updateChildGenUiViews(card);
                     adapter.restoreBriefCardExtra(card, sHookMap, readCardDarkAmount(card));
@@ -3731,22 +4352,59 @@ public class NowBarHook extends XposedModule {
         setCardViewColorAndStyle(cardView, argbColor, useBlur, radius, grad, 1.0f);
     }
 
+    private static View resolveAnimOwnerSurface(View card, String clsName) {
+        if (card == null) return null;
+        NowBarCardAdapter adapter = activeAdapter();
+        if (clsName != null && clsName.endsWith("NowBarMediaCardView")) {
+            View p1 = adapter.resolveMediaPillSurface(card);
+            return p1 != null ? p1 : adapter.resolveMediaBackdropSurface(card);
+        }
+        View mpsm = adapter.resolveMpsmContainer(card);
+        if (mpsm != null && mpsm.getVisibility() == View.VISIBLE) return mpsm;
+        View cc = adapter.resolveCardContainer(card);
+        if (cc != null) return cc;
+        return card;
+    }
+
     private static void setCardViewImageAndStyle(
             View view, ImageStyleSpec spec, float radius, float visibility, boolean drawBorderInForeground) {
         if (view == null || spec == null) return;
         if (visibility <= 0.005f) {
+            CapsuleStyle.setImageAnimationActive(view, false);
             CapsuleStyle.transparent(view);
             return;
         }
-        CapsuleStyle.image(
-                view,
-                spec.bitmap,
-                spec.domColor,
-                radius,
-                spec.scrimPercent,
-                spec.scrimMode,
-                visibility,
-                drawBorderInForeground);
+        if (spec.animated) {
+            CapsuleStyle.imageAnimated(
+                    view,
+                    spec.bitmap,
+                    spec.animDrawable,
+                    spec.domColor,
+                    radius,
+                    spec.scrimPercent,
+                    spec.scrimMode,
+                    visibility,
+                    drawBorderInForeground,
+                    spec.cropZoom,
+                    spec.cropPanX,
+                    spec.cropPanY,
+                    spec.style,
+                    spec.duotonePreset,
+                    spec.wallPrimary,
+                    spec.wallAccent,
+                    spec.shouldAnimate,
+                    spec.animPrebaked);
+        } else {
+            CapsuleStyle.image(
+                    view,
+                    spec.bitmap,
+                    spec.domColor,
+                    radius,
+                    spec.scrimPercent,
+                    spec.scrimMode,
+                    visibility,
+                    drawBorderInForeground);
+        }
     }
 
     private static void setCardViewColorAndStyle(View cardView, int argbColor, boolean useBlur, float radius, int[] grad, float visibility) {

@@ -412,6 +412,9 @@ public final class AodScanner {
                 }
                 optimizationSymbols.values().removeIf(java.util.Objects::isNull);
 
+                Map<String, String> batterySymbols = resolveBatteryPersistenceSymbols(bridge, statuses);
+                batterySymbols.values().removeIf(java.util.Objects::isNull);
+
                 HookMap map = new HookMap(
                         HookMap.SCHEMA_VERSION,
                         targetPkg,
@@ -447,7 +450,9 @@ public final class AodScanner {
                         showNotiLockscreenMethod,
                         statuses
                 );
-                return new ScanResult(map.withOptimizations(optimizationSymbols), null);
+                return new ScanResult(
+                        map.withOptimizations(optimizationSymbols).withBatterySlots(batterySymbols),
+                        null);
             } catch (Throwable t) {
                 return new ScanResult(null, t.getClass().getSimpleName() + ": " + t.getMessage());
             }
@@ -493,6 +498,110 @@ public final class AodScanner {
             return firstNonFrameworkSuper;
         }
         return null;
+    }
+
+    private static String resolveUniqueFieldByType(
+            ClassData cls, String expectedType, String slotKey, Map<String, String> statuses) {
+        if (cls == null) {
+            statuses.put(slotKey, "SKIPPED(class missing)");
+            return null;
+        }
+        Set<String> candidates = new LinkedHashSet<>();
+        List<FieldData> fields = cls.getFields();
+        if (fields != null) {
+            for (int i = 0; i < fields.size(); i++) {
+                FieldData f = fields.get(i);
+                if (f != null && expectedType.equals(f.getTypeName())) {
+                    candidates.add(f.getFieldName());
+                }
+            }
+        }
+        return selectUniqueCandidate(candidates, slotKey, statuses);
+    }
+
+    private static Map<String, String> resolveBatteryPersistenceSymbols(
+            DexKitBridge bridge, Map<String, String> statuses) {
+        Map<String, String> out = new LinkedHashMap<>();
+        ClassData battMgrCd = findUniqueClass(bridge, FindClass.create()
+                .searchPackages("com.samsung.android.uniform.widget.battery")
+                .matcher(new ClassMatcher().className(".AODBatteryManager", StringMatchType.EndsWith, false)),
+                "battery.batteryMgrClass", statuses);
+        if (battMgrCd == null) {
+            battMgrCd = findUniqueClass(bridge, FindClass.create()
+                    .matcher(new ClassMatcher().usingStrings("AODBatteryManager", "saveBatteryData : ")),
+                    "battery.batteryMgrClass", statuses);
+        }
+        String battMgrType = battMgrCd != null
+                ? battMgrCd.getName()
+                : "com.samsung.android.uniform.widget.battery.AODBatteryManager";
+        if (battMgrCd != null) {
+            out.put("batteryMgrClass", battMgrCd.getName());
+            out.put("batteryMgrRefreshMethod", findUniqueMethod(battMgrCd, FindMethod.create()
+                    .matcher(new MethodMatcher()
+                            .returnType("void")
+                            .paramCount(0)
+                            .usingStrings("android.intent.action.BATTERY_CHANGED")),
+                    "battery.batteryMgrRefreshMethod", statuses));
+            out.put("batteryMgrDataField", resolveUniqueFieldByType(
+                    battMgrCd, "com.samsung.android.uniform.widget.battery.BatteryData",
+                    "battery.batteryMgrDataField", statuses));
+        } else {
+            statuses.put("battery.batteryMgrRefreshMethod", "SKIPPED(batteryMgrClass missing)");
+            statuses.put("battery.batteryMgrDataField", "SKIPPED(batteryMgrClass missing)");
+        }
+
+        ClassData itemMgrCd = findUniqueClass(bridge, FindClass.create()
+                .searchPackages(SEARCH_PKG)
+                .matcher(new ClassMatcher().className(".NowBarItemManager", StringMatchType.EndsWith, false)),
+                "battery.itemManagerClass", statuses);
+        if (itemMgrCd != null) {
+            out.put("itemManagerClass", itemMgrCd.getName());
+            out.put("itemManagerRemovedMethod", findUniqueMethod(itemMgrCd, FindMethod.create()
+                    .matcher(new MethodMatcher()
+                            .returnType("void")
+                            .paramTypes("com.android.systemui.plugins.keyguardstatusview.NowBarItem")
+                            .usingStrings("onNowBarItemRemoved CHARGING_VI > start BATTERY")),
+                    "battery.itemManagerRemovedMethod", statuses));
+            out.put("itemManagerRemoveTopMethod", findUniqueMethod(itemMgrCd, FindMethod.create()
+                    .matcher(new MethodMatcher()
+                            .returnType("void")
+                            .paramTypes("com.android.systemui.plugins.keyguardstatusview.NowBarItem", "boolean")
+                            .usingStrings("removeTopItem item is null")),
+                    "battery.itemManagerRemoveTopMethod", statuses));
+            out.put("itemManagerForceUpdateMethod", findUniqueMethod(itemMgrCd, FindMethod.create()
+                    .matcher(new MethodMatcher()
+                            .returnType("void")
+                            .paramCount(0)
+                            .usingStrings("notifyForceUpdate")),
+                    "battery.itemManagerForceUpdateMethod", statuses));
+            out.put("itemManagerUpdateObserversMethod", findUniqueMethod(itemMgrCd, FindMethod.create()
+                    .matcher(new MethodMatcher()
+                            .returnType("void")
+                            .paramCount(0)
+                            .usingStrings("notifyUpdateObservers size = ")),
+                    "battery.itemManagerUpdateObserversMethod", statuses));
+            out.put("itemManagerFilterMethod", findUniqueMethod(itemMgrCd, FindMethod.create()
+                    .matcher(new MethodMatcher()
+                            .returnType("java.util.concurrent.CopyOnWriteArrayList")
+                            .paramTypes("java.util.concurrent.CopyOnWriteArrayList")
+                            .usingStrings("filterVisibleList blocked  = ")),
+                    "battery.itemManagerFilterMethod", statuses));
+            out.put("itemManagerListField", resolveUniqueFieldByType(
+                    itemMgrCd, "java.util.concurrent.CopyOnWriteArrayList",
+                    "battery.itemManagerListField", statuses));
+            out.put("itemManagerBatteryMgrField", resolveUniqueFieldByType(
+                    itemMgrCd, battMgrType,
+                    "battery.itemManagerBatteryMgrField", statuses));
+        } else {
+            statuses.put("battery.itemManagerRemovedMethod", "SKIPPED(itemManagerClass missing)");
+            statuses.put("battery.itemManagerRemoveTopMethod", "SKIPPED(itemManagerClass missing)");
+            statuses.put("battery.itemManagerForceUpdateMethod", "SKIPPED(itemManagerClass missing)");
+            statuses.put("battery.itemManagerUpdateObserversMethod", "SKIPPED(itemManagerClass missing)");
+            statuses.put("battery.itemManagerFilterMethod", "SKIPPED(itemManagerClass missing)");
+            statuses.put("battery.itemManagerListField", "SKIPPED(itemManagerClass missing)");
+            statuses.put("battery.itemManagerBatteryMgrField", "SKIPPED(itemManagerClass missing)");
+        }
+        return out;
     }
 
     private static String selectUniqueCandidate(

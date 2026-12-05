@@ -3,7 +3,9 @@ package io.github.tavataan.nowbarcolor;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.drawable.AnimatedImageDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
@@ -13,6 +15,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,8 +50,13 @@ final class CapsuleImageCache {
         }
     };
 
+    private static final int MAX_ANIMATED_LIVE = 2;
     private static final Set<String> IN_FLIGHT = new HashSet<>();
     private static final Map<String, List<Runnable>> CALLBACKS = new HashMap<>();
+    private static final LinkedHashMap<String, AnimatedImageDrawable> ANIM_CACHE =
+            new LinkedHashMap<>(4, 0.75f, true);
+    private static final Set<String> ANIM_IN_FLIGHT = new HashSet<>();
+    private static final Map<String, List<Runnable>> ANIM_CALLBACKS = new HashMap<>();
 
     private CapsuleImageCache() {}
 
@@ -144,5 +152,160 @@ final class CapsuleImageCache {
                 CACHE.remove(k);
             }
         }
+    }
+
+    private static String animCacheKey(long ownerId, String slot, long rev) {
+        return ownerId + ":" + slot + "@" + rev;
+    }
+
+    static AnimatedImageDrawable getIfAnimatedCached(long ownerId, String slot, long rev) {
+        if (ownerId <= 0L || slot == null || rev <= 0L) return null;
+        synchronized (LOCK) {
+            return ANIM_CACHE.get(animCacheKey(ownerId, slot, rev));
+        }
+    }
+
+    static AnimatedImageDrawable getOrLoadAnimatedAsync(
+            final Context ctx, final long ownerId, final String slot, final long rev,
+            final Runnable onLoadedMainThread) {
+        if (Build.VERSION.SDK_INT < 28 || ownerId <= 0L || slot == null || rev <= 0L) return null;
+        final String key = animCacheKey(ownerId, slot, rev);
+        synchronized (LOCK) {
+            AnimatedImageDrawable cached = ANIM_CACHE.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            if (ctx == null) return null;
+            if (onLoadedMainThread != null) {
+                List<Runnable> list = ANIM_CALLBACKS.get(key);
+                if (list == null) {
+                    list = new ArrayList<>();
+                    ANIM_CALLBACKS.put(key, list);
+                }
+                if (list.size() < 8) {
+                    list.add(onLoadedMainThread);
+                }
+            }
+            if (!ANIM_IN_FLIGHT.add(key)) {
+                return null;
+            }
+        }
+
+        final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        IO.execute(new Runnable() {
+            @Override
+            public void run() {
+                AnimatedImageDrawable decoded = null;
+                try {
+                    Uri uri = NowBarConfigProvider.buildAnimatedUri(slot);
+                    decoded = CapsuleImageProcessor.decodeAnimatedDrawableFromUri(appCtx, uri);
+                } catch (Throwable ignored) {}
+
+                final AnimatedImageDrawable result = decoded;
+                final List<Runnable> pending;
+                final List<AnimatedImageDrawable> evicted = new ArrayList<>();
+                synchronized (LOCK) {
+                    ANIM_IN_FLIGHT.remove(key);
+                    pending = ANIM_CALLBACKS.remove(key);
+                    if (result != null) {
+                        String ownerPrefix = ownerId + ":";
+                        Iterator<Map.Entry<String, AnimatedImageDrawable>> it = ANIM_CACHE.entrySet().iterator();
+                        while (it.hasNext()) {
+                            Map.Entry<String, AnimatedImageDrawable> e = it.next();
+                            if (e.getKey().startsWith(ownerPrefix) && !e.getKey().equals(key)) {
+                                if (e.getValue() != null) evicted.add(e.getValue());
+                                it.remove();
+                            }
+                        }
+                        ANIM_CACHE.put(key, result);
+                        while (ANIM_CACHE.size() > MAX_ANIMATED_LIVE) {
+                            Iterator<Map.Entry<String, AnimatedImageDrawable>> oldestIt = ANIM_CACHE.entrySet().iterator();
+                            if (!oldestIt.hasNext()) break;
+                            Map.Entry<String, AnimatedImageDrawable> oldest = oldestIt.next();
+                            if (oldest.getValue() != null) evicted.add(oldest.getValue());
+                            oldestIt.remove();
+                        }
+                    }
+                }
+                if (!evicted.isEmpty() || (result != null && pending != null && !pending.isEmpty())) {
+                    MAIN.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            for (AnimatedImageDrawable dead : evicted) {
+                                stopAndDetachAnimated(dead);
+                            }
+                            if (result != null && pending != null) {
+                                for (Runnable r : pending) {
+                                    try {
+                                        r.run();
+                                    } catch (Throwable ignored) {}
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        return null;
+    }
+
+    static void releaseAnimatedOwner(final long ownerId) {
+        if (ownerId <= 0L) return;
+        final List<AnimatedImageDrawable> removed = new ArrayList<>();
+        String ownerPrefix = ownerId + ":";
+        synchronized (LOCK) {
+            Iterator<Map.Entry<String, AnimatedImageDrawable>> it = ANIM_CACHE.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, AnimatedImageDrawable> e = it.next();
+                if (e.getKey().startsWith(ownerPrefix)) {
+                    if (e.getValue() != null) removed.add(e.getValue());
+                    it.remove();
+                }
+            }
+        }
+        if (!removed.isEmpty()) {
+            Runnable stopTask = new Runnable() {
+                @Override
+                public void run() {
+                    for (AnimatedImageDrawable d : removed) {
+                        stopAndDetachAnimated(d);
+                    }
+                }
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) stopTask.run();
+            else MAIN.post(stopTask);
+        }
+    }
+
+    static void evictAllAnimated() {
+        final List<AnimatedImageDrawable> removed = new ArrayList<>();
+        synchronized (LOCK) {
+            removed.addAll(ANIM_CACHE.values());
+            ANIM_CACHE.clear();
+            ANIM_IN_FLIGHT.clear();
+            ANIM_CALLBACKS.clear();
+        }
+        if (!removed.isEmpty()) {
+            Runnable stopTask = new Runnable() {
+                @Override
+                public void run() {
+                    for (AnimatedImageDrawable d : removed) {
+                        stopAndDetachAnimated(d);
+                    }
+                }
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) stopTask.run();
+            else MAIN.post(stopTask);
+        }
+    }
+
+    private static void stopAndDetachAnimated(AnimatedImageDrawable d) {
+        if (Build.VERSION.SDK_INT < 28 || d == null) return;
+        try {
+            if (d.isRunning()) d.stop();
+        } catch (Throwable ignored) {}
+        try {
+            d.setCallback(null);
+        } catch (Throwable ignored) {}
     }
 }

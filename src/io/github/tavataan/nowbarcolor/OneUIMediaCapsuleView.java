@@ -14,9 +14,13 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.AnimatedImageDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.View;
@@ -262,6 +266,7 @@ public class OneUIMediaCapsuleView extends View {
         mStrokeColor = strokeColor;
         mIsGradient = false;
         mIsImage = false;
+        stopAndDetachCapsuleAnim();
         mCapsuleImage = null;
         mCapsuleImageShader = null;
         updateColors();
@@ -282,6 +287,7 @@ public class OneUIMediaCapsuleView extends View {
         mGradEnd = endArgb;
         mIsGradient = true;
         mIsImage = false;
+        stopAndDetachCapsuleAnim();
         mCapsuleImage = null;
         mCapsuleImageShader = null;
         mIsBlur = isBlur;
@@ -296,6 +302,41 @@ public class OneUIMediaCapsuleView extends View {
     }
 
     public void setCapsuleImage(Bitmap bmp, int domColor, int luma0to255, int scrimPercent, int scrimMode) {
+        stopAndDetachCapsuleAnim();
+        applyImageState(bmp, domColor, luma0to255, scrimPercent, scrimMode);
+    }
+
+    public void setCapsuleAnimatedImage(
+            Bitmap frame0, AnimatedImageDrawable anim, int domColor, int luma0to255,
+            int scrimPercent, int scrimMode,
+            float zoom, float panX, float panY,
+            int style, int duotonePreset, int wallPrimary, int wallAccent, boolean prebaked) {
+        mAnimPrebaked = prebaked;
+        mAnimZoom = prebaked ? 1.0f : ConfigManager.clampCropZoom(zoom);
+        mAnimPanX = prebaked ? 0.5f : ConfigManager.clampCropPan(panX);
+        mAnimPanY = prebaked ? 0.5f : ConfigManager.clampCropPan(panY);
+        mAnimStyle = prebaked
+                ? ConfigManager.clampImageStyle(style)
+                : ConfigManager.normalizeAnimatedStyle(style);
+        if (Build.VERSION.SDK_INT >= 28 && anim != mCapsuleAnim) {
+            stopAndDetachCapsuleAnim();
+            mCapsuleAnim = anim;
+            if (mCapsuleAnim != null) {
+                mCapsuleAnim.setCallback(this);
+                mCapsuleAnim.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 28 && mCapsuleAnim != null) {
+            mCapsuleAnim.setColorFilter(prebaked
+                    ? null
+                    : CapsuleImageProcessor.buildRealtimeStyleColorFilter(
+                            mAnimStyle, duotonePreset, wallPrimary, wallAccent));
+        }
+        applyImageState(frame0, domColor, luma0to255, scrimPercent, scrimMode);
+        syncCapsuleAnimPlayback();
+    }
+
+    private void applyImageState(Bitmap bmp, int domColor, int luma0to255, int scrimPercent, int scrimMode) {
         mIsImage = true;
         mIsGradient = false;
         mIsBlur = false;
@@ -317,6 +358,33 @@ public class OneUIMediaCapsuleView extends View {
         invalidate();
     }
 
+    private void stopAndDetachCapsuleAnim() {
+        if (Build.VERSION.SDK_INT >= 28 && mCapsuleAnim != null) {
+            try {
+                if (mCapsuleAnim.isRunning()) mCapsuleAnim.stop();
+            } catch (Throwable ignored) {}
+            try {
+                mCapsuleAnim.setCallback(null);
+            } catch (Throwable ignored) {}
+            mCapsuleAnim = null;
+        }
+    }
+
+    private void syncCapsuleAnimPlayback() {
+        if (Build.VERSION.SDK_INT < 28 || mCapsuleAnim == null) return;
+        boolean shouldRun = mIsImage && isAttachedToWindow() && getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE;
+        if (shouldRun) {
+            if (!mCapsuleAnim.isRunning()) mCapsuleAnim.start();
+        } else {
+            if (mCapsuleAnim.isRunning()) mCapsuleAnim.stop();
+        }
+    }
+
+    @Override
+    protected boolean verifyDrawable(Drawable who) {
+        return who == mCapsuleAnim || super.verifyDrawable(who);
+    }
+
     private boolean mIsGradient = false;
     private int mGradStart = 0xFF1477FF;
     private int mGradEnd = 0xFF9D4EDD;
@@ -333,6 +401,14 @@ public class OneUIMediaCapsuleView extends View {
     private int mImageScrimPercent = ConfigManager.DEFAULT_IMAGE_SCRIM;
     private int mImageScrimMode = ConfigManager.SCRIM_UNIFORM;
     private float mImageGeomWidth = -1f;
+    private AnimatedImageDrawable mCapsuleAnim = null;
+    private boolean mAnimPrebaked = false;
+    private float mAnimZoom = 1.0f;
+    private float mAnimPanX = 0.5f;
+    private float mAnimPanY = 0.5f;
+    private int mAnimStyle = ConfigManager.IMG_STYLE_ORIGINAL;
+    private final Paint mAnimVignettePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private float mAnimVigWidth = -1f;
 
     private void updateColors() {
         if (mIsImage) {
@@ -413,12 +489,14 @@ public class OneUIMediaCapsuleView extends View {
         if (getVisibility() == VISIBLE) {
             startWaveAnimation();
         }
+        syncCapsuleAnimPlayback();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         stopWaveAnimation();
+        syncCapsuleAnimPlayback();
     }
 
     @Override
@@ -429,6 +507,7 @@ public class OneUIMediaCapsuleView extends View {
         } else {
             stopWaveAnimation();
         }
+        syncCapsuleAnimPlayback();
     }
 
     @Override
@@ -439,6 +518,7 @@ public class OneUIMediaCapsuleView extends View {
         } else {
             stopWaveAnimation();
         }
+        syncCapsuleAnimPlayback();
     }
 
     @Override
@@ -499,13 +579,54 @@ public class OneUIMediaCapsuleView extends View {
                     mImageScrimPaint.setColor(0);
                 }
             }
-            if (mCapsuleImageShader != null) {
-                mImagePaint.setShader(mCapsuleImageShader);
-            } else {
-                mImagePaint.setShader(null);
-                mImagePaint.setColor(mImageDomColor);
+            boolean drewLiveAnim = false;
+            if (Build.VERSION.SDK_INT >= 28 && mCapsuleAnim != null) {
+                int aw = mCapsuleAnim.getIntrinsicWidth();
+                int ah = mCapsuleAnim.getIntrinsicHeight();
+                if (aw > 0 && ah > 0) {
+                    mClipPath.reset();
+                    mClipPath.addRoundRect(mCapsuleRect, radius, radius, Path.Direction.CW);
+                    Matrix cropMat = CapsuleImageProcessor.computeCropMatrix(
+                            aw, ah, Math.round(width), Math.round(mCapsuleHeight),
+                            mAnimZoom, mAnimPanX, mAnimPanY);
+                    int save = canvas.save();
+                    try {
+                        canvas.clipPath(mClipPath);
+                        canvas.concat(cropMat);
+                        mCapsuleAnim.setBounds(0, 0, aw, ah);
+                        mCapsuleAnim.draw(canvas);
+                        drewLiveAnim = true;
+                    } finally {
+                        canvas.restoreToCount(save);
+                    }
+                    if (!mAnimPrebaked && mAnimStyle == ConfigManager.IMG_STYLE_VIGNETTE) {
+                        if (mAnimVigWidth != width) {
+                            mAnimVigWidth = width;
+                            float cx = width * 0.5f;
+                            float cy = mCapsuleHeight * 0.5f;
+                            RadialGradient grad = new RadialGradient(
+                                    cx, cy, Math.max(1f, width * 0.58f),
+                                    new int[]{0x00000000, 0x26000000, 0xB8000000},
+                                    new float[]{0.35f, 0.72f, 1.0f},
+                                    Shader.TileMode.CLAMP);
+                            Matrix scaleY = new Matrix();
+                            scaleY.setScale(1.0f, (mCapsuleHeight * 1.15f) / Math.max(1.0f, width), cx, cy);
+                            grad.setLocalMatrix(scaleY);
+                            mAnimVignettePaint.setShader(grad);
+                        }
+                        canvas.drawRoundRect(mCapsuleRect, radius, radius, mAnimVignettePaint);
+                    }
+                }
             }
-            canvas.drawRoundRect(mCapsuleRect, radius, radius, mImagePaint);
+            if (!drewLiveAnim) {
+                if (mCapsuleImageShader != null) {
+                    mImagePaint.setShader(mCapsuleImageShader);
+                } else {
+                    mImagePaint.setShader(null);
+                    mImagePaint.setColor(mImageDomColor);
+                }
+                canvas.drawRoundRect(mCapsuleRect, radius, radius, mImagePaint);
+            }
             if (mImageScrimPercent > 0) {
                 canvas.drawRoundRect(mCapsuleRect, radius, radius, mImageScrimPaint);
             }

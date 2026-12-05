@@ -50,6 +50,8 @@ public class ConfigManager {
     public static final int MAX_IMAGE_SCRIM = 80;
     public static final int DEFAULT_IMAGE_BLUR = 45;
     public static final float AOD_IMAGE_DIM_VISIBILITY = 0.45f;
+    public static final float MIN_CROP_ZOOM = 1.0f;
+    public static final float MAX_CROP_ZOOM = 6.0f;
 
     public static final int WALLPAPER_PRIMARY = 0;
     public static final int WALLPAPER_SECONDARY = 1;
@@ -77,6 +79,27 @@ public class ConfigManager {
 
     public static int clampDuotonePreset(int v) {
         return Math.max(0, Math.min(DUOTONE_COUNT - 1, v));
+    }
+
+    public static float clampCropZoom(float z) {
+        if (Float.isNaN(z) || Float.isInfinite(z)) return MIN_CROP_ZOOM;
+        return Math.max(MIN_CROP_ZOOM, Math.min(MAX_CROP_ZOOM, z));
+    }
+
+    public static float clampCropPan(float p) {
+        if (Float.isNaN(p) || Float.isInfinite(p)) return 0.5f;
+        return Math.max(0.0f, Math.min(1.0f, p));
+    }
+
+    public static boolean isStyleCompatibleWithAnimated(int style) {
+        int s = clampImageStyle(style);
+        return s == IMG_STYLE_ORIGINAL || s == IMG_STYLE_DUOTONE
+                || s == IMG_STYLE_NOIR || s == IMG_STYLE_VIGNETTE;
+    }
+
+    public static int normalizeAnimatedStyle(int style) {
+        int s = clampImageStyle(style);
+        return isStyleCompatibleWithAnimated(s) ? s : IMG_STYLE_ORIGINAL;
     }
 
     public static final String CAT_MEDIA = "media";
@@ -225,6 +248,12 @@ public class ConfigManager {
         public int customImageDuotonePreset = DUOTONE_MONET;
         public int customImageDomColor = 0xFF1E88E5;
         public int customImageLuma = 128;
+        public boolean customImageAnimated = false;
+        public boolean customImageAnimPrebaked = false;
+        public float customImageCropZoom = 1.0f;
+        public float customImageCropPanX = 0.5f;
+        public float customImageCropPanY = 0.5f;
+        public boolean keepChargingCapsuleVisible = false;
 
         public CategoryConfig() {}
 
@@ -287,6 +316,11 @@ public class ConfigManager {
         public int imageDuotonePreset = DUOTONE_MONET;
         public int imageDomColor = 0xFF1E88E5;
         public int imageLuma = 128;
+        public boolean imageAnimated = false;
+        public boolean imageAnimPrebaked = false;
+        public float imageCropZoom = 1.0f;
+        public float imageCropPanX = 0.5f;
+        public float imageCropPanY = 0.5f;
         public int cachedWallpaperPrimary = 0xFF1E88E5;
         public int cachedWallpaperSecondary = 0xFF3949AB;
         public int cachedWallpaperAccent = 0xFF00ACC1;
@@ -373,6 +407,64 @@ public class ConfigManager {
                 return cc.customImageRev;
             }
             return colorMode == MODE_IMAGE ? imageRev : 0L;
+        }
+
+        public boolean isImageAnimatedForCategory(String categoryId) {
+            CategoryConfig cc = getCategory(categoryId);
+            if (cc.useCustomColor && cc.customColorMode == MODE_IMAGE) {
+                return cc.customImageAnimated;
+            }
+            return colorMode == MODE_IMAGE && imageAnimated;
+        }
+
+        public boolean isImageAnimPrebakedForCategory(String categoryId) {
+            CategoryConfig cc = getCategory(categoryId);
+            if (cc.useCustomColor && cc.customColorMode == MODE_IMAGE) {
+                return cc.customImageAnimated && cc.customImageAnimPrebaked;
+            }
+            return colorMode == MODE_IMAGE && imageAnimated && imageAnimPrebaked;
+        }
+
+        public int resolveImageStyleForCategory(String categoryId) {
+            CategoryConfig cc = getCategory(categoryId);
+            int raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
+                    ? cc.customImageStyle
+                    : imageStyle;
+            return (isImageAnimatedForCategory(categoryId) && !isImageAnimPrebakedForCategory(categoryId))
+                    ? normalizeAnimatedStyle(raw)
+                    : clampImageStyle(raw);
+        }
+
+        public int resolveImageDuotonePresetForCategory(String categoryId) {
+            CategoryConfig cc = getCategory(categoryId);
+            int raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
+                    ? cc.customImageDuotonePreset
+                    : imageDuotonePreset;
+            return clampDuotonePreset(raw);
+        }
+
+        public float resolveImageCropZoomForCategory(String categoryId) {
+            CategoryConfig cc = getCategory(categoryId);
+            float raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
+                    ? cc.customImageCropZoom
+                    : imageCropZoom;
+            return clampCropZoom(raw);
+        }
+
+        public float resolveImageCropPanXForCategory(String categoryId) {
+            CategoryConfig cc = getCategory(categoryId);
+            float raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
+                    ? cc.customImageCropPanX
+                    : imageCropPanX;
+            return clampCropPan(raw);
+        }
+
+        public float resolveImageCropPanYForCategory(String categoryId) {
+            CategoryConfig cc = getCategory(categoryId);
+            float raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
+                    ? cc.customImageCropPanY
+                    : imageCropPanY;
+            return clampCropPan(raw);
         }
 
         public int resolveImageScrimPercentForCategory(String categoryId) {
@@ -514,6 +606,11 @@ public class ConfigManager {
                 root.put("imageDuotonePreset", imageDuotonePreset);
                 root.put("imageDomColor", imageDomColor);
                 root.put("imageLuma", imageLuma);
+                root.put("imageAnimated", imageAnimated);
+                root.put("imageAnimPrebaked", imageAnimPrebaked);
+                root.put("imageCropZoom", clampCropZoom(imageCropZoom));
+                root.put("imageCropPanX", clampCropPan(imageCropPanX));
+                root.put("imageCropPanY", clampCropPan(imageCropPanY));
                 root.put("cachedWallpaperPrimary", cachedWallpaperPrimary);
                 root.put("cachedWallpaperSecondary", cachedWallpaperSecondary);
                 root.put("cachedWallpaperAccent", cachedWallpaperAccent);
@@ -539,6 +636,12 @@ public class ConfigManager {
                     cObj.put("customImageDuotonePreset", cc.customImageDuotonePreset);
                     cObj.put("customImageDomColor", cc.customImageDomColor);
                     cObj.put("customImageLuma", cc.customImageLuma);
+                    cObj.put("customImageAnimated", cc.customImageAnimated);
+                    cObj.put("customImageAnimPrebaked", cc.customImageAnimPrebaked);
+                    cObj.put("customImageCropZoom", clampCropZoom(cc.customImageCropZoom));
+                    cObj.put("customImageCropPanX", clampCropPan(cc.customImageCropPanX));
+                    cObj.put("customImageCropPanY", clampCropPan(cc.customImageCropPanY));
+                    cObj.put("keepChargingCapsuleVisible", cc.keepChargingCapsuleVisible);
                     catsObj.put(entry.getKey(), cObj);
                 }
                 root.put("categories", catsObj);
@@ -577,6 +680,11 @@ public class ConfigManager {
                 cfg.imageDuotonePreset = clampDuotonePreset(root.optInt("imageDuotonePreset", DUOTONE_MONET));
                 cfg.imageDomColor = root.optInt("imageDomColor", 0xFF1E88E5) | 0xFF000000;
                 cfg.imageLuma = Math.max(0, Math.min(255, root.optInt("imageLuma", 128)));
+                cfg.imageAnimated = root.optBoolean("imageAnimated", false);
+                cfg.imageAnimPrebaked = root.optBoolean("imageAnimPrebaked", false);
+                cfg.imageCropZoom = clampCropZoom((float) root.optDouble("imageCropZoom", 1.0));
+                cfg.imageCropPanX = clampCropPan((float) root.optDouble("imageCropPanX", 0.5));
+                cfg.imageCropPanY = clampCropPan((float) root.optDouble("imageCropPanY", 0.5));
                 cfg.cachedWallpaperPrimary = root.optInt("cachedWallpaperPrimary", 0xFF1E88E5);
                 cfg.cachedWallpaperSecondary = root.optInt("cachedWallpaperSecondary", 0xFF3949AB);
                 cfg.cachedWallpaperAccent = root.optInt("cachedWallpaperAccent", 0xFF00ACC1);
@@ -604,6 +712,12 @@ public class ConfigManager {
                             cc.customImageDuotonePreset = clampDuotonePreset(cObj.optInt("customImageDuotonePreset", DUOTONE_MONET));
                             cc.customImageDomColor = cObj.optInt("customImageDomColor", 0xFF1E88E5) | 0xFF000000;
                             cc.customImageLuma = Math.max(0, Math.min(255, cObj.optInt("customImageLuma", 128)));
+                            cc.customImageAnimated = cObj.optBoolean("customImageAnimated", false);
+                            cc.customImageAnimPrebaked = cObj.optBoolean("customImageAnimPrebaked", false);
+                            cc.customImageCropZoom = clampCropZoom((float) cObj.optDouble("customImageCropZoom", 1.0));
+                            cc.customImageCropPanX = clampCropPan((float) cObj.optDouble("customImageCropPanX", 0.5));
+                            cc.customImageCropPanY = clampCropPan((float) cObj.optDouble("customImageCropPanY", 0.5));
+                            cc.keepChargingCapsuleVisible = cObj.optBoolean("keepChargingCapsuleVisible", false);
                             cfg.categories.put(meta.id, cc);
                         }
                     }

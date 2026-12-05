@@ -18,7 +18,7 @@ import java.util.Map;
 public final class HookMap {
     public static final String PREF_NAME = "nowbar_hook_cache";
     public static final String KEY_JSON = "aod_hook_map_json";
-    public static final int SCHEMA_VERSION = 11;
+    public static final int SCHEMA_VERSION = 14;
     public static final String STATUS_NA_PREFIX = "N/A";
 
     public final int schemaVersion;
@@ -63,6 +63,7 @@ public final class HookMap {
     // Per-slot resolution status: "OK", "MISSING(0)", "AMBIGUOUS(N: ...)", "SKIPPED(...)"
     public final Map<String, String> slotStatuses;
     private Map<String, String> optimizations = Collections.emptyMap();
+    private Map<String, String> batterySlots = Collections.emptyMap();
 
     HookMap withOptimizations(Map<String, String> symbols) {
         optimizations = Collections.unmodifiableMap(new LinkedHashMap<>(symbols));
@@ -73,6 +74,30 @@ public final class HookMap {
         String value = optimizations.get(name);
         if (value == null || value.isEmpty()) throw new IllegalStateException("Unresolved optimization: " + name);
         return value;
+    }
+
+    HookMap withBatterySlots(Map<String, String> symbols) {
+        batterySlots = symbols != null
+                ? Collections.unmodifiableMap(new LinkedHashMap<>(symbols))
+                : Collections.emptyMap();
+        return this;
+    }
+
+    public String batterySlot(String name) {
+        String value = batterySlots.get(name);
+        return (value == null || value.isEmpty()) ? null : value;
+    }
+
+    public boolean isBatteryPersistenceReady() {
+        return batterySlot("itemManagerClass") != null
+                && batterySlot("itemManagerRemovedMethod") != null
+                && batterySlot("itemManagerRemoveTopMethod") != null
+                && batterySlot("itemManagerForceUpdateMethod") != null
+                && batterySlot("itemManagerUpdateObserversMethod") != null
+                && batterySlot("itemManagerListField") != null
+                && batterySlot("itemManagerBatteryMgrField") != null
+                && batterySlot("batteryMgrRefreshMethod") != null
+                && batterySlot("batteryMgrDataField") != null;
     }
 
     public HookMap(
@@ -541,6 +566,13 @@ public final class HookMap {
                 "resourceId", "touchStart", "cardClick"}) {
             appendSlot(sb, "optimization." + name, "optimization." + name, optimizations.get(name));
         }
+        for (String name : new String[] {"itemManagerClass", "itemManagerRemovedMethod",
+                "itemManagerRemoveTopMethod", "itemManagerForceUpdateMethod",
+                "itemManagerUpdateObserversMethod", "itemManagerFilterMethod",
+                "itemManagerListField", "itemManagerBatteryMgrField",
+                "batteryMgrClass", "batteryMgrRefreshMethod", "batteryMgrDataField"}) {
+            appendSlot(sb, "battery." + name, "battery." + name, batterySlots.get(name));
+        }
         return sb.toString();
     }
 
@@ -615,6 +647,7 @@ public final class HookMap {
             o.put("showNotiLockscreenMethod", nullToEmpty(showNotiLockscreenMethod));
             o.put("statuses", encodeStatuses(slotStatuses));
             o.put("optimizations", encodeStatuses(optimizations));
+            o.put("batterySlots", encodeStatuses(batterySlots));
             return o.toString();
         } catch (Exception e) {
             return null;
@@ -659,7 +692,8 @@ public final class HookMap {
                     o.optString("settingsHelperClass", ""),
                     o.optString("showNotiLockscreenMethod", ""),
                     decodeStatuses(o.optString("statuses", ""))
-            ).withOptimizations(decodeStatuses(o.optString("optimizations", "")));
+            ).withOptimizations(decodeStatuses(o.optString("optimizations", "")))
+             .withBatterySlots(decodeStatuses(o.optString("batterySlots", "")));
         } catch (Exception e) {
             return null;
         }

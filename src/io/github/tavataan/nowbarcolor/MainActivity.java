@@ -22,6 +22,7 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -142,6 +143,8 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_CAPSULE_IMAGE = 7001;
     private final Map<String, Bitmap> mUiImageBitmaps = new HashMap<>();
     private final List<String> mUiImageLoadsInFlight = new ArrayList<>();
+    private final Map<String, AnimatedImageDrawable> mUiAnimDrawables = new HashMap<>();
+    private final List<String> mUiAnimLoadsInFlight = new ArrayList<>();
     private String mPendingPickSlot;
     private CapsuleImagePanelHelper.HostCallbacks mPendingPickCallbacks;
 
@@ -423,12 +426,14 @@ public class MainActivity extends Activity {
         Intent docIntent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         docIntent.addCategory(Intent.CATEGORY_OPENABLE);
         docIntent.setType("image/*");
+        docIntent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg", "image/png", "image/webp", "image/gif"});
         try {
             startActivityForResult(docIntent, REQ_PICK_CAPSULE_IMAGE);
         } catch (Throwable ignored) {
             Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
             fallback.addCategory(Intent.CATEGORY_OPENABLE);
             fallback.setType("image/*");
+            fallback.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg", "image/png", "image/webp", "image/gif"});
             try {
                 startActivityForResult(fallback, REQ_PICK_CAPSULE_IMAGE);
             } catch (Throwable t) {
@@ -499,6 +504,54 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    private void invalidateUiAnimatedSlot(String slot) {
+        if (slot == null) return;
+        String prefix = slot + "@";
+        Iterator<String> it = mUiAnimDrawables.keySet().iterator();
+        while (it.hasNext()) {
+            String k = it.next();
+            if (k.startsWith(prefix)) {
+                AnimatedImageDrawable d = mUiAnimDrawables.get(k);
+                if (Build.VERSION.SDK_INT >= 28 && d != null) {
+                    try {
+                        if (d.isRunning()) d.stop();
+                        d.setCallback(null);
+                    } catch (Throwable ignored) {}
+                }
+                it.remove();
+            }
+        }
+    }
+
+    private AnimatedImageDrawable resolveAnimatedDrawableForUi(
+            final String slot, final long rev, final Runnable onLoaded) {
+        if (Build.VERSION.SDK_INT < 28 || slot == null || rev <= 0L) return null;
+        final String key = slot + "@" + rev;
+        AnimatedImageDrawable cached = mUiAnimDrawables.get(key);
+        if (cached != null) return cached;
+        if (mUiAnimLoadsInFlight.contains(key)) return null;
+        mUiAnimLoadsInFlight.add(key);
+        mScanExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                final AnimatedImageDrawable loaded = CapsuleImageProcessor.decodeAnimatedDrawableFromFile(
+                        CapsuleImageProcessor.getAnimatedImageFile(MainActivity.this, slot));
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        mUiAnimLoadsInFlight.remove(key);
+                        if (loaded != null) {
+                            invalidateUiAnimatedSlot(slot);
+                            mUiAnimDrawables.put(key, loaded);
+                            if (onLoaded != null) onLoaded.run();
+                        }
+                    }
+                });
+            }
+        });
+        return null;
+    }
+
     private int activeWallpaperPrimary() {
         return mWallpaperPalette != null ? mWallpaperPalette.primaryColor : mConfig.cachedWallpaperPrimary;
     }
@@ -526,16 +579,31 @@ public class MainActivity extends Activity {
                 refreshEntireUi(true);
             }
             @Override public long getImageRev() { return mConfig.imageRev; }
+            @Override public boolean isAnimated() { return mConfig.imageAnimated; }
+            @Override public boolean isAnimPrebaked() { return mConfig.imageAnimPrebaked; }
+            @Override public float getCropZoom() { return mConfig.imageCropZoom; }
+            @Override public float getCropPanX() { return mConfig.imageCropPanX; }
+            @Override public float getCropPanY() { return mConfig.imageCropPanY; }
             @Override public int getWallPrimary() { return activeWallpaperPrimary(); }
             @Override public int getWallAccent() { return activeWallpaperAccent(); }
             @Override
             public void onBaked(CapsuleImageProcessor.BakeResult result) {
                 if (result == null) return;
+                String gSlot = CapsuleImageProcessor.slotForGlobal();
                 mConfig.colorMode = ConfigManager.MODE_IMAGE;
                 mConfig.imageDomColor = result.dominantColor;
                 mConfig.imageLuma = result.avgLuma;
                 mConfig.imageRev = result.revision;
-                cacheBakedBitmapInUi(CapsuleImageProcessor.slotForGlobal(), result.revision, result.bitmap);
+                mConfig.imageAnimated = result.animated;
+                mConfig.imageAnimPrebaked = result.animPrebaked;
+                mConfig.imageCropZoom = result.cropZoom;
+                mConfig.imageCropPanX = result.cropPanX;
+                mConfig.imageCropPanY = result.cropPanY;
+                if (result.animated && !result.animPrebaked) {
+                    mConfig.imageStyle = ConfigManager.normalizeAnimatedStyle(mConfig.imageStyle);
+                }
+                invalidateUiAnimatedSlot(gSlot);
+                cacheBakedBitmapInUi(gSlot, result.revision, result.bitmap);
                 refreshEntireUi(true);
             }
             @Override
@@ -2147,6 +2215,11 @@ public class MainActivity extends Activity {
         final int[] catImgDuotone = new int[]{ cc.customImageDuotonePreset };
         final int[] catImgDomColor = new int[]{ cc.customImageDomColor };
         final int[] catImgLuma = new int[]{ cc.customImageLuma };
+        final boolean[] catImgAnimated = new boolean[]{ cc.customImageAnimated };
+        final boolean[] catImgAnimPrebaked = new boolean[]{ cc.customImageAnimPrebaked };
+        final float[] catImgZoom = new float[]{ cc.customImageCropZoom };
+        final float[] catImgPanX = new float[]{ cc.customImageCropPanX };
+        final float[] catImgPanY = new float[]{ cc.customImageCropPanY };
 
         boolean isCompact = isCompactScreen();
         int rowH = dp(40);
@@ -2159,6 +2232,59 @@ public class MainActivity extends Activity {
         topDivLp.topMargin = dp(2);
         topDivLp.bottomMargin = dp(10);
         card.addView(topDivider, topDivLp);
+
+        if (ConfigManager.CAT_BATTERY.equals(meta.id)) {
+            LinearLayout keepRow = new LinearLayout(this);
+            keepRow.setOrientation(LinearLayout.HORIZONTAL);
+            keepRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams keepRowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            keepRowLp.bottomMargin = dp(12);
+
+            LinearLayout keepTextCol = new LinearLayout(this);
+            keepTextCol.setOrientation(LinearLayout.VERTICAL);
+            keepTextCol.setPadding(0, 0, dp(12), 0);
+
+            TextView keepTitle = new TextView(this);
+            keepTitle.setText(I18n.get(this, "keep_charging_capsule_title"));
+            keepTitle.setTextColor(0xFFFFFFFF);
+            keepTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 13f : 13.5f);
+            keepTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            keepTextCol.addView(keepTitle);
+
+            TextView keepDesc = new TextView(this);
+            keepDesc.setText(I18n.get(this, "keep_charging_capsule_desc"));
+            keepDesc.setTextColor(0xFF9AA0B4);
+            keepDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            keepDesc.setPadding(0, dp(2), 0, 0);
+            keepTextCol.addView(keepDesc);
+
+            keepRow.addView(keepTextCol, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final OneUISwitch keepSwitch = new OneUISwitch(this);
+            keepSwitch.setChecked(cc.keepChargingCapsuleVisible);
+            keepSwitch.setOnCheckedChangeListener(new OneUISwitch.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(OneUISwitch view, boolean isChecked) {
+                    cc.keepChargingCapsuleVisible = isChecked;
+                    ConfigManager.saveAndSync(MainActivity.this, mConfig);
+                }
+            });
+            keepRow.addView(keepSwitch);
+
+            keepRow.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    boolean next = !cc.keepChargingCapsuleVisible;
+                    cc.keepChargingCapsuleVisible = next;
+                    keepSwitch.setChecked(next, true);
+                    ConfigManager.saveAndSync(MainActivity.this, mConfig);
+                }
+            });
+
+            card.addView(keepRow, keepRowLp);
+        }
 
         // 2. "Restablecer a Color Global" Button
         final Button btnResetGlobal = new Button(this);
@@ -2501,7 +2627,9 @@ public class MainActivity extends Activity {
                 isUsingGlobal[0] = false;
                 selectedMode[0] = ConfigManager.MODE_IMAGE;
                 currentTab[0] = 3;
-                catImgStyle[0] = ConfigManager.clampImageStyle(style);
+                catImgStyle[0] = (catImgAnimated[0] && !catImgAnimPrebaked[0])
+                        ? ConfigManager.normalizeAnimatedStyle(style)
+                        : ConfigManager.clampImageStyle(style);
                 if (updateDialogRef[0] != null) updateDialogRef[0].run();
             }
             @Override public int getBlurPercent() { return catImgBlurPct[0]; }
@@ -2534,6 +2662,11 @@ public class MainActivity extends Activity {
                 if (updateDialogRef[0] != null) updateDialogRef[0].run();
             }
             @Override public long getImageRev() { return catImgRev[0]; }
+            @Override public boolean isAnimated() { return catImgAnimated[0]; }
+            @Override public boolean isAnimPrebaked() { return catImgAnimPrebaked[0]; }
+            @Override public float getCropZoom() { return catImgZoom[0]; }
+            @Override public float getCropPanX() { return catImgPanX[0]; }
+            @Override public float getCropPanY() { return catImgPanY[0]; }
             @Override public int getWallPrimary() { return activeWallpaperPrimary(); }
             @Override public int getWallAccent() { return activeWallpaperAccent(); }
             @Override
@@ -2545,8 +2678,35 @@ public class MainActivity extends Activity {
                 catImgDomColor[0] = result.dominantColor;
                 catImgLuma[0] = result.avgLuma;
                 catImgRev[0] = result.revision;
+                catImgAnimated[0] = result.animated;
+                catImgAnimPrebaked[0] = result.animPrebaked;
+                catImgZoom[0] = result.cropZoom;
+                catImgPanX[0] = result.cropPanX;
+                catImgPanY[0] = result.cropPanY;
+                if (result.animated && !result.animPrebaked) {
+                    catImgStyle[0] = ConfigManager.normalizeAnimatedStyle(catImgStyle[0]);
+                }
+                ConfigManager.CategoryConfig liveCc = mConfig.getCategory(meta.id);
+                liveCc.useCustomColor = true;
+                liveCc.customColorMode = ConfigManager.MODE_IMAGE;
+                liveCc.customImageDomColor = result.dominantColor;
+                liveCc.customImageLuma = result.avgLuma;
+                liveCc.customImageRev = result.revision;
+                liveCc.customImageAnimated = result.animated;
+                liveCc.customImageAnimPrebaked = result.animPrebaked;
+                liveCc.customImageCropZoom = result.cropZoom;
+                liveCc.customImageCropPanX = result.cropPanX;
+                liveCc.customImageCropPanY = result.cropPanY;
+                liveCc.customImageStyle = catImgStyle[0];
+                liveCc.customImageBlurPercent = catImgBlurPct[0];
+                liveCc.customImageScrimPercent = catImgScrimPct[0];
+                liveCc.customImageScrimMode = catImgScrimMode[0];
+                liveCc.customImageDuotonePreset = catImgDuotone[0];
+                liveCc.enabled = true;
+                invalidateUiAnimatedSlot(catSlot);
                 cacheBakedBitmapInUi(catSlot, result.revision, result.bitmap);
-                if (updateDialogRef[0] != null) updateDialogRef[0].run();
+                mExpandedCategoryId = meta.id;
+                refreshEntireUi(true);
             }
             @Override
             public void onScrimChanged(boolean liveOnly) {
@@ -2594,8 +2754,19 @@ public class MainActivity extends Activity {
                         String gSlot = CapsuleImageProcessor.slotForGlobal();
                         Bitmap gBmp = resolveBakedBitmapForUi(gSlot, mConfig.imageRev, dialogSelfRef);
                         int gDom = mConfig.imageDomColor | 0xFF000000;
-                        dialogCapsule.setCapsuleImage(
-                                gBmp, gDom, mConfig.imageLuma, mConfig.imageScrimPercent, mConfig.imageScrimMode);
+                        if (mConfig.imageAnimated) {
+                            AnimatedImageDrawable gAnim = resolveAnimatedDrawableForUi(gSlot, mConfig.imageRev, dialogSelfRef);
+                            dialogCapsule.setCapsuleAnimatedImage(
+                                    gBmp, gAnim, gDom, mConfig.imageLuma,
+                                    mConfig.imageScrimPercent, mConfig.imageScrimMode,
+                                    mConfig.imageCropZoom, mConfig.imageCropPanX, mConfig.imageCropPanY,
+                                    mConfig.imageStyle, mConfig.imageDuotonePreset,
+                                    activeWallpaperPrimary(), activeWallpaperAccent(),
+                                    mConfig.imageAnimPrebaked);
+                        } else {
+                            dialogCapsule.setCapsuleImage(
+                                    gBmp, gDom, mConfig.imageLuma, mConfig.imageScrimPercent, mConfig.imageScrimMode);
+                        }
                     } else if (mConfig.colorMode == ConfigManager.MODE_GRADIENT) {
                         int[] g = isBlur
                                 ? mConfig.resolveGlobalBlurGradientArgb()
@@ -2614,8 +2785,19 @@ public class MainActivity extends Activity {
                                 ? resolveBakedBitmapForUi(catSlot, catImgRev[0], dialogSelfRef)
                                 : null;
                         int cDom = catImgDomColor[0] | 0xFF000000;
-                        dialogCapsule.setCapsuleImage(
-                                cBmp, cDom, catImgLuma[0], catImgScrimPct[0], catImgScrimMode[0]);
+                        if (catImgAnimated[0] && catImgRev[0] > 0L) {
+                            AnimatedImageDrawable cAnim = resolveAnimatedDrawableForUi(catSlot, catImgRev[0], dialogSelfRef);
+                            dialogCapsule.setCapsuleAnimatedImage(
+                                    cBmp, cAnim, cDom, catImgLuma[0],
+                                    catImgScrimPct[0], catImgScrimMode[0],
+                                    catImgZoom[0], catImgPanX[0], catImgPanY[0],
+                                    catImgStyle[0], catImgDuotone[0],
+                                    activeWallpaperPrimary(), activeWallpaperAccent(),
+                                    catImgAnimPrebaked[0]);
+                        } else {
+                            dialogCapsule.setCapsuleImage(
+                                    cBmp, cDom, catImgLuma[0], catImgScrimPct[0], catImgScrimMode[0]);
+                        }
                     } else if (selectedMode[0] == ConfigManager.MODE_GRADIENT) {
                         int startArgb = (alpha << 24) | (gradStart[0] & 0x00FFFFFF);
                         int endArgb = (alpha << 24) | (gradEnd[0] & 0x00FFFFFF);
@@ -3015,6 +3197,11 @@ public class MainActivity extends Activity {
                     cc.customImageDuotonePreset = catImgDuotone[0];
                     cc.customImageDomColor = catImgDomColor[0];
                     cc.customImageLuma = catImgLuma[0];
+                    cc.customImageAnimated = catImgAnimated[0];
+                    cc.customImageAnimPrebaked = catImgAnimPrebaked[0];
+                    cc.customImageCropZoom = catImgZoom[0];
+                    cc.customImageCropPanX = catImgPanX[0];
+                    cc.customImageCropPanY = catImgPanY[0];
                     cc.useCustomOpacity = hasCustomOpacity[0];
                     cc.customOpacity = selectedOpacity[0];
                     cc.enabled = true;
@@ -3147,10 +3334,29 @@ public class MainActivity extends Activity {
             String scrimLabel = (mConfig.imageScrimMode == ConfigManager.SCRIM_GRADIENT)
                     ? I18n.get(this, "img_scrim_gradient")
                     : I18n.get(this, "img_scrim_uniform");
-            mPreviewModeTag.setText(I18n.get(this, "preview_image") + " • " + scrimLabel + " " + mConfig.imageScrimPercent + "%");
+            String kindTag = mConfig.imageAnimated
+                    ? I18n.get(this, mConfig.imageAnimPrebaked ? "img_gif_optimized_badge" : "img_anim_badge")
+                    : I18n.get(this, "preview_image");
+            mPreviewModeTag.setText(kindTag + " • " + scrimLabel + " " + mConfig.imageScrimPercent + "%");
             if (mPreviewMediaCapsule != null) {
-                mPreviewMediaCapsule.setCapsuleImage(
-                        bmp, dom, mConfig.imageLuma, mConfig.imageScrimPercent, mConfig.imageScrimMode);
+                if (mConfig.imageAnimated && mConfig.imageRev > 0L) {
+                    AnimatedImageDrawable anim = resolveAnimatedDrawableForUi(slot, mConfig.imageRev, new Runnable() {
+                        @Override
+                        public void run() {
+                            refreshPreviewOnly();
+                        }
+                    });
+                    mPreviewMediaCapsule.setCapsuleAnimatedImage(
+                            bmp, anim, dom, mConfig.imageLuma,
+                            mConfig.imageScrimPercent, mConfig.imageScrimMode,
+                            mConfig.imageCropZoom, mConfig.imageCropPanX, mConfig.imageCropPanY,
+                            mConfig.imageStyle, mConfig.imageDuotonePreset,
+                            activeWallpaperPrimary(), activeWallpaperAccent(),
+                            mConfig.imageAnimPrebaked);
+                } else {
+                    mPreviewMediaCapsule.setCapsuleImage(
+                            bmp, dom, mConfig.imageLuma, mConfig.imageScrimPercent, mConfig.imageScrimMode);
+                }
             }
             if (mLockscreenStage != null) {
                 mLockscreenStage.invalidate();

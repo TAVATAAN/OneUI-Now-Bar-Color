@@ -19,10 +19,13 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Shared One UI builder for Image mode selector + artistic style carousel + Duotone palette +
@@ -42,6 +45,11 @@ final class CapsuleImagePanelHelper {
         int getDuotonePreset();
         void setDuotonePreset(int preset);
         long getImageRev();
+        boolean isAnimated();
+        boolean isAnimPrebaked();
+        float getCropZoom();
+        float getCropPanX();
+        float getCropPanY();
         int getWallPrimary();
         int getWallAccent();
         void onBaked(CapsuleImageProcessor.BakeResult result);
@@ -60,7 +68,13 @@ final class CapsuleImagePanelHelper {
         Button btnPick;
         Button btnRecrop;
         TextView txtEmptyHint;
+        TextView txtAnimNote;
+        LinearLayout progressRow;
+        TextView txtProgress;
+        Button btnCancelProgress;
         LinearLayout duotoneRowWrap;
+        final AtomicInteger rebakeGen = new AtomicInteger(0);
+        AtomicBoolean activeCancel;
         final List<LinearLayout> styleCards = new ArrayList<>();
         final List<ImageView> styleThumbs = new ArrayList<>();
         final List<LinearLayout> duotoneButtons = new ArrayList<>();
@@ -89,22 +103,42 @@ final class CapsuleImagePanelHelper {
 
         void refresh() {
             boolean hasCrop = CapsuleImageProcessor.hasCroppedSource(ctx, slot);
+            boolean hasAnim = CapsuleImageProcessor.hasAnimatedSource(ctx, slot);
+            boolean hasGif = CapsuleImageProcessor.hasGifSource(ctx, slot);
+            boolean isAnim = cb.isAnimated();
+            boolean isPrebaked = isAnim && cb.isAnimPrebaked();
             long rev = cb.getImageRev();
-            int curStyle = ConfigManager.clampImageStyle(cb.getStyle());
+            int curStyle = (isAnim && !isPrebaked)
+                    ? ConfigManager.normalizeAnimatedStyle(cb.getStyle())
+                    : ConfigManager.clampImageStyle(cb.getStyle());
             int curDuotone = ConfigManager.clampDuotonePreset(cb.getDuotonePreset());
             int curScrim = ConfigManager.clampImageScrimPercent(cb.getScrimPercent());
             int curScrimMode = ConfigManager.clampScrimMode(cb.getScrimMode());
             int curBlur = ConfigManager.clampImageBlurPercent(cb.getBlurPercent());
 
             if (btnRecrop != null) {
-                btnRecrop.setVisibility(hasCrop ? View.VISIBLE : View.GONE);
+                btnRecrop.setVisibility((hasCrop || hasAnim || hasGif) ? View.VISIBLE : View.GONE);
             }
             if (txtEmptyHint != null) {
-                txtEmptyHint.setVisibility((hasCrop && rev > 0L) ? View.GONE : View.VISIBLE);
+                txtEmptyHint.setVisibility(((hasCrop || hasAnim || hasGif) && rev > 0L) ? View.GONE : View.VISIBLE);
+            }
+            if (txtAnimNote != null) {
+                if (isAnim && isPrebaked) {
+                    txtAnimNote.setText(I18n.get(ctx, "img_gif_optimized_badge"));
+                    txtAnimNote.setVisibility(View.VISIBLE);
+                } else if (isAnim) {
+                    txtAnimNote.setText(I18n.get(ctx, "img_anim_badge") + " • " + I18n.get(ctx, "img_anim_style_note"));
+                    txtAnimNote.setVisibility(View.VISIBLE);
+                } else {
+                    txtAnimNote.setVisibility(View.GONE);
+                }
             }
             for (int i = 0; i < styleCards.size(); i++) {
-                boolean sel = (i == curStyle);
-                styleCards.get(i).setBackground(pillBox(
+                boolean compatible = !isAnim || isPrebaked || ConfigManager.isStyleCompatibleWithAnimated(i);
+                boolean sel = compatible && (i == curStyle);
+                LinearLayout card = styleCards.get(i);
+                card.setAlpha(compatible ? 1.0f : 0.38f);
+                card.setBackground(pillBox(
                         sel ? 0xFF1E3A66 : 0xFF232325,
                         14f * d,
                         sel ? 2 : 1,
@@ -137,7 +171,7 @@ final class CapsuleImagePanelHelper {
                     styleChoiceBtn(btnScrimGradient, curScrimMode == ConfigManager.SCRIM_GRADIENT, d);
                 }
                 if (blurSection != null) {
-                    blurSection.setVisibility(curStyle == ConfigManager.IMG_STYLE_BLUR ? View.VISIBLE : View.GONE);
+                    blurSection.setVisibility((!isAnim || isPrebaked) && curStyle == ConfigManager.IMG_STYLE_BLUR ? View.VISIBLE : View.GONE);
                 }
                 if (blurSeekBar != null && blurSeekBar.getProgress() != curBlur) {
                     blurSeekBar.setProgress(curBlur);
@@ -195,26 +229,72 @@ final class CapsuleImagePanelHelper {
         }
 
         void rebakeCurrentAsync() {
-            if (!CapsuleImageProcessor.hasCroppedSource(ctx, slot)) return;
-            final int style = ConfigManager.clampImageStyle(cb.getStyle());
+            final boolean isAnim = cb.isAnimated() && CapsuleImageProcessor.hasAnimatedSource(ctx, slot);
+            final boolean isGifPrebaked = cb.isAnimated() && cb.isAnimPrebaked() && CapsuleImageProcessor.hasGifSource(ctx, slot);
+            if (!isAnim && !isGifPrebaked && !CapsuleImageProcessor.hasCroppedSource(ctx, slot)) return;
+
+            final int myGen = rebakeGen.incrementAndGet();
+            if (activeCancel != null) {
+                activeCancel.set(true);
+            }
+            final AtomicBoolean myCancel = new AtomicBoolean(false);
+            activeCancel = myCancel;
+
+            final int style = (isAnim && !isGifPrebaked)
+                    ? ConfigManager.normalizeAnimatedStyle(cb.getStyle())
+                    : ConfigManager.clampImageStyle(cb.getStyle());
             final int blurPct = ConfigManager.clampImageBlurPercent(cb.getBlurPercent());
             final int duotone = ConfigManager.clampDuotonePreset(cb.getDuotonePreset());
             final int wallP = cb.getWallPrimary();
             final int wallA = cb.getWallAccent();
+            final float zoom = cb.getCropZoom();
+            final float panX = cb.getCropPanX();
+            final float panY = cb.getCropPanY();
+
+            if (isGifPrebaked && progressRow != null) {
+                progressRow.setVisibility(View.VISIBLE);
+                if (txtProgress != null) txtProgress.setText(I18n.get(ctx, "img_gif_optimizing"));
+            }
+
             io.execute(new Runnable() {
                 @Override
                 public void run() {
-                    final CapsuleImageProcessor.BakeResult res = CapsuleImageProcessor.rebakeExistingCrop(
-                            ctx, slot, style, blurPct, duotone, wallP, wallA);
-                    if (res != null) {
-                        main.post(new Runnable() {
-                            @Override
-                            public void run() {
+                    final CapsuleImageProcessor.BakeResult res;
+                    if (isGifPrebaked) {
+                        res = CapsuleImageProcessor.retranscodeSavedGif(
+                                ctx, slot, zoom, panX, panY, style, blurPct, duotone, wallP, wallA,
+                                myCancel, new CapsuleImageProcessor.TranscodeProgress() {
+                                    @Override
+                                    public void onProgress(final int percent, int currentFrame, int maxFrames) {
+                                        main.post(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                if (!myCancel.get() && myGen == rebakeGen.get() && txtProgress != null) {
+                                                    txtProgress.setText(I18n.get(ctx, "img_gif_optimizing") + " " + percent + "%");
+                                                }
+                                            }
+                                        });
+                                    }
+                                });
+                    } else if (isAnim) {
+                        res = CapsuleImageProcessor.rebakeAnimatedFrame0(
+                                ctx, slot, zoom, panX, panY, style, duotone, wallP, wallA);
+                    } else {
+                        res = CapsuleImageProcessor.rebakeExistingCrop(
+                                ctx, slot, style, blurPct, duotone, wallP, wallA);
+                    }
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (myGen == rebakeGen.get() && progressRow != null) {
+                                progressRow.setVisibility(View.GONE);
+                            }
+                            if (res != null && !myCancel.get() && myGen == rebakeGen.get()) {
                                 cb.onBaked(res);
                                 refresh();
                             }
-                        });
-                    }
+                        }
+                    });
                 }
             });
         }
@@ -285,6 +365,7 @@ final class CapsuleImagePanelHelper {
                         ctx, ctrl.slot,
                         ctrl.cb.getStyle(), ctrl.cb.getBlurPercent(), ctrl.cb.getDuotonePreset(),
                         ctrl.cb.getWallPrimary(), ctrl.cb.getWallAccent(),
+                        ctrl.cb.getCropZoom(), ctrl.cb.getCropPanX(), ctrl.cb.getCropPanY(),
                         ctrl.io,
                         new CapsuleCropDialog.Callback() {
                             @Override
@@ -304,6 +385,52 @@ final class CapsuleImagePanelHelper {
         ctrl.txtEmptyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         ctrl.txtEmptyHint.setPadding(0, 0, 0, Math.round(8f * d));
         box.addView(ctrl.txtEmptyHint);
+
+        ctrl.txtAnimNote = new TextView(ctx);
+        ctrl.txtAnimNote.setText(I18n.get(ctx, "img_anim_badge") + " • " + I18n.get(ctx, "img_anim_style_note"));
+        ctrl.txtAnimNote.setTextColor(0xFF82B1FF);
+        ctrl.txtAnimNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        ctrl.txtAnimNote.setPadding(0, Math.round(2f * d), 0, Math.round(6f * d));
+        ctrl.txtAnimNote.setVisibility(View.GONE);
+        box.addView(ctrl.txtAnimNote);
+
+        ctrl.progressRow = new LinearLayout(ctx);
+        ctrl.progressRow.setOrientation(LinearLayout.HORIZONTAL);
+        ctrl.progressRow.setGravity(Gravity.CENTER_VERTICAL);
+        ctrl.progressRow.setPadding(Math.round(10f * d), Math.round(6f * d), Math.round(10f * d), Math.round(6f * d));
+        ctrl.progressRow.setBackground(pillBox(0xFF1C2536, 12f * d, 1, 0xFF3367B8, d));
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prLp.bottomMargin = Math.round(6f * d);
+        ctrl.progressRow.setVisibility(View.GONE);
+
+        ctrl.txtProgress = new TextView(ctx);
+        ctrl.txtProgress.setText(I18n.get(ctx, "img_gif_optimizing"));
+        ctrl.txtProgress.setTextColor(0xFF82B1FF);
+        ctrl.txtProgress.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        ctrl.txtProgress.setTypeface(Typeface.DEFAULT_BOLD);
+        ctrl.progressRow.addView(ctrl.txtProgress, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ctrl.btnCancelProgress = new Button(ctx);
+        ctrl.btnCancelProgress.setAllCaps(false);
+        ctrl.btnCancelProgress.setText(I18n.get(ctx, "cancel"));
+        ctrl.btnCancelProgress.setTextColor(0xFFFFFFFF);
+        ctrl.btnCancelProgress.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        ctrl.btnCancelProgress.setMinimumHeight(Math.round(30f * d));
+        ctrl.btnCancelProgress.setPadding(Math.round(10f * d), Math.round(2f * d), Math.round(10f * d), Math.round(2f * d));
+        ctrl.btnCancelProgress.setBackground(pillBox(0xFF2E2E32, 10f * d, 1, 0xFF45454A, d));
+        ctrl.btnCancelProgress.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ctrl.rebakeGen.incrementAndGet();
+                if (ctrl.activeCancel != null) {
+                    ctrl.activeCancel.set(true);
+                }
+                ctrl.progressRow.setVisibility(View.GONE);
+            }
+        });
+        ctrl.progressRow.addView(ctrl.btnCancelProgress);
+        box.addView(ctrl.progressRow, prLp);
 
         TextView stylesTitle = new TextView(ctx);
         stylesTitle.setText(I18n.get(ctx, "img_styles_title"));
@@ -359,6 +486,11 @@ final class CapsuleImagePanelHelper {
             card.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    if (ctrl.cb.isAnimated() && !ctrl.cb.isAnimPrebaked()
+                            && !ConfigManager.isStyleCompatibleWithAnimated(styleIdx)) {
+                        Toast.makeText(ctx, I18n.get(ctx, "img_anim_style_unavailable"), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     ctrl.cb.setStyle(styleIdx);
                     ctrl.refresh();
                     ctrl.rebakeCurrentAsync();
