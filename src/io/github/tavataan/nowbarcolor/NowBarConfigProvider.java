@@ -50,8 +50,9 @@ public class NowBarConfigProvider extends ContentProvider {
         File deTarget = isAnim
                 ? CapsuleImageProcessor.getDeAnimatedImageFile(ctx, slot)
                 : CapsuleImageProcessor.getDeBakedImageFile(ctx, slot);
+        File verifiedDe = null;
         if (deDir != null && deTarget != null) {
-            File verifiedDe = verifyCanonicalImageTarget(deDir, deTarget);
+            verifiedDe = verifyCanonicalImageTarget(deDir, deTarget);
             if (verifiedDe != null && verifiedDe.isFile()) {
                 return verifiedDe;
             }
@@ -67,8 +68,8 @@ public class NowBarConfigProvider extends ContentProvider {
         if (verifiedCe == null || !verifiedCe.isFile()) {
             throw new FileNotFoundException((isAnim ? "Animated media" : "Image") + " not found for slot: " + slot);
         }
-        if (deTarget != null) {
-            CapsuleImageProcessor.copyFileAtomic(verifiedCe, deTarget);
+        if (verifiedDe != null) {
+            CapsuleImageProcessor.copyFileAtomic(verifiedCe, verifiedDe);
         }
         return verifiedCe;
     }

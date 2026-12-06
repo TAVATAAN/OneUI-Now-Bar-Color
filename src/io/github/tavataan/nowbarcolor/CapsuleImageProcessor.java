@@ -125,17 +125,20 @@ final class CapsuleImageProcessor {
 
     static String sanitizeSlot(String rawSlot) {
         if (rawSlot == null) return null;
-        String clean = rawSlot.trim().toLowerCase(Locale.ROOT);
-        if ("global".equals(clean)) return "global";
-        if (clean.startsWith("cat_") && clean.length() > 4 && clean.length() <= 40) {
-            for (int i = 4; i < clean.length(); i++) {
-                char c = clean.charAt(i);
-                boolean ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-                if (!ok) return null;
-            }
-            return clean;
+        switch (rawSlot.trim().toLowerCase(Locale.ROOT)) {
+            case "global": return "global";
+            case "cat_media": return "cat_media";
+            case "cat_timer_clock": return "cat_timer_clock";
+            case "cat_recorder": return "cat_recorder";
+            case "cat_flashlight": return "cat_flashlight";
+            case "cat_battery": return "cat_battery";
+            case "cat_brief": return "cat_brief";
+            case "cat_call": return "cat_call";
+            case "cat_modes": return "cat_modes";
+            case "cat_sports_maps_health": return "cat_sports_maps_health";
+            case "cat_other_ongoing": return "cat_other_ongoing";
+            default: return null;
         }
-        return null;
     }
 
     static String slotForGlobal() {
@@ -295,11 +298,26 @@ final class CapsuleImageProcessor {
 
     static boolean copyFileAtomic(File src, File dst) {
         if (src == null || dst == null || !src.isFile() || src.equals(dst)) return false;
+        String dstName = dst.getName();
+        if (dstName.isEmpty() || dstName.contains("..") || dstName.indexOf('/') >= 0 || dstName.indexOf('\\') >= 0) {
+            return false;
+        }
         File parent = dst.getParentFile();
-        if (parent != null && !parent.exists()) parent.mkdirs();
-        File tmp = new File(dst.getParentFile(), dst.getName() + ".tmp");
+        if (parent == null) return false;
+        if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory()) return false;
+        File safeDst = new File(parent, dstName);
+        File safeTmp = new File(parent, dstName + ".tmp");
+        try {
+            String parentCanon = parent.getCanonicalPath();
+            String prefix = parentCanon.endsWith(File.separator) ? parentCanon : parentCanon + File.separator;
+            if (!safeDst.getCanonicalPath().startsWith(prefix) || !safeTmp.getCanonicalPath().startsWith(prefix)) {
+                return false;
+            }
+        } catch (Throwable t) {
+            return false;
+        }
         try (java.io.FileInputStream in = new java.io.FileInputStream(src);
-             FileOutputStream out = new FileOutputStream(tmp)) {
+             FileOutputStream out = new FileOutputStream(safeTmp)) {
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) {
@@ -307,12 +325,12 @@ final class CapsuleImageProcessor {
             }
             out.getFD().sync();
         } catch (Throwable t) {
-            tmp.delete();
+            safeTmp.delete();
             return false;
         }
-        if (dst.exists()) dst.delete();
-        if (tmp.renameTo(dst)) return true;
-        tmp.delete();
+        if (safeDst.exists()) safeDst.delete();
+        if (safeTmp.renameTo(safeDst)) return true;
+        safeTmp.delete();
         return false;
     }
 
