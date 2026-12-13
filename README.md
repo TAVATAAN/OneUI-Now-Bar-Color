@@ -4,12 +4,12 @@
 
 # Now Bar Color
 
-**Customize the collapsed Now Bar capsule background on Samsung One UI 8.0, 8.5, 9.0, and 9.5+ (Android 15+ / Lock Screen & AOD)**
+**Customize the collapsed Now Bar capsule background on Samsung One UI 8.0, 8.5, 9.0, and 9.5+ (Lock Screen & AOD)**
 
 [![One UI](https://img.shields.io/badge/One_UI-8.0_%7C_8.5_%7C_9.0_%7C_9.5+-0072DE?style=flat-square&logo=samsung&logoColor=white)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases)
-[![Framework](https://img.shields.io/badge/Framework-LSPosed_%7C_Vector-EC407A?style=flat-square)](https://modules.lsposed.org/module/io.github.tavataan.nowbarcolor)
+[![Framework](https://img.shields.io/badge/libxposed-API_102_(Vector_%7C_LSPosed)-EC407A?style=flat-square)](https://modules.lsposed.org/module/io.github.tavataan.nowbarcolor)
 [![Release](https://img.shields.io/github/v/release/TAVATAAN/OneUI-Now-Bar-Color?style=flat-square&color=2EA043)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/latest)
-[![Languages](https://img.shields.io/badge/I18n-EN_%7C_ES_%7C_PT-8A2BE2?style=flat-square)](#features)
+[![Languages](https://img.shields.io/badge/I18n-EN_%7C_ES_%7C_PT-8A2BE2?style=flat-square)](#companion-app--usability)
 [![License](https://img.shields.io/badge/License-MIT_%7C_LGPL--3.0_%7C_Apache--2.0-F1E05A?style=flat-square)](#license--author)
 
 </div>
@@ -26,11 +26,13 @@
 
 ## Overview
 
-**Now Bar Color** is an Xposed module (libxposed API 102, LSPosed / Vector) for rooted Samsung Galaxy devices running **Android 15+ (`minSdk 35`)** with **One UI 8.0, 8.5, 9.0, or 9.5+**, including AMOLED phones and IPS/LCD tablets (`ClockPack_v80`).
+**Now Bar Color** is an Xposed module (**libxposed API 102 only**) for rooted Samsung Galaxy devices running **One UI 8.0, 8.5, 9.0, or 9.5+** (Android 16–17), supporting both AMOLED phones and IPS/LCD tablets (`ClockPack`).
 
-It lets you customize the collapsed Lock Screen and Always On Display (AOD) Now Bar capsule backgrounds using solid colors, horizontal/vertical two-stop gradients, One UI 8.5-style frosted glass blur, wallpaper-adaptive palettes, cropped custom photos or animated GIFs/WebPs, neon edge borders, and real-time synced media lyrics—while keeping native icons, album art, text contrast, and animations intact.
+> **Note on One UI 7 (Android 15):** The APK intentionally targets `minSdk 35` so interested users on One UI 7 can install it and submit diagnostics from the app to help evaluate future support. One UI 7 is currently **untested and unsupported**.
 
-The module ships as a single universal APK (`arm64-v8a`). It uses **DexKit** on-device to scan your installed `SystemUI` and `AOD_Service` / `ClockPack` APKs dynamically, so no separate patched `AOD_Service` APK or root flashable ZIP is needed. It supports Hot Reload, Direct Boot, and works on **RootTemporal** setups (temporary root with a locked bootloader).
+It lets you customize the collapsed Lock Screen and Always On Display (AOD) Now Bar capsule backgrounds using solid colors, horizontal/vertical gradients, One UI 8.5-style frosted glass blur, wallpaper-adaptive palettes, cropped custom photos or animated GIFs/WebPs, neon edge borders, and real-time synced media lyrics—while keeping native icons, album art, text contrast, and animations intact.
+
+The module ships as a single all-in-one APK (`arm64-v8a`) for all supported One UI versions and form factors. It uses **DexKit** on-device to dynamically scan your installed `SystemUI` and `AOD_Service` (or `ClockPack` on IPS/LCD tablets), so no separate patched `AOD_Service` APK or root flashable ZIP is needed. It supports Hot Reload, Direct Boot, and works on **RootTemporal** setups (temporary root with a locked bootloader).
 
 ---
 
@@ -63,51 +65,66 @@ The module ships as a single universal APK (`arm64-v8a`). It uses **DexKit** on-
 ## Features
 
 ### Visual Modes
-- **Custom Photo & Animated GIF / WebP (Image Mode):** Pick any photo, GIF (up to 30 MB), or animated WebP via Android's Photo Picker and frame it with an in-app pan-and-zoom pill cropper. Includes 6 styles (**Original**, **Glass Blur**, **Duotone** with 8 curated high-contrast presets plus Monet, **Noir**, **Pixel**, and **Cinema** vignette), cached pre-baked re-filtering without re-optimizing GIFs, visibility-driven stack animation, uniform or reading-gradient darkening scrim, tinted 1dp border, automatic text/icon contrast, and 45% AOD dimming (or hidden on AOD).
-- **Pure Solid Color:** Crisp solid backgrounds with accurate `<100%` opacity across lock screen states, backstack cards, and media expand/collapse transitions.
-- **Two-Stop Gradients (Horizontal & Vertical):** Smooth linear gradients globally or per category with a one-tap **Rotate** toggle between horizontal (left → right) and vertical (top → bottom) orientations, without GenUI double-painting artifacts.
-- **Glass Color Blur:** One UI 8.5-style frosted blur (`16px–100px`) with independent tint opacity (`25%–85%`), saturated `SemBlurInfo` curves, and a subtle diagonal glass rim.
-- **Neon Border Lights:** Animated multicolor edge lighting with 8 presets + custom palette, 5 wave modes, adaptive wallpaper colors, 30/45/60 FPS smoothness control, and visibility-driven animation in `NowBarCardStackView`.
-- **Real-Time Synced Lyrics (Media):** Powered by LRCLIB via companion-app IPC (`zero` network traffic inside `SystemUI`), featuring 3 animated background styles, YouTube / YouTube Music / SoundCloud metadata sanitization, an Ignored Apps manager, optional +10 s lock screen timeout extension, and optional hiding of native media title/controls.
-- **Wallpaper-Adaptive:** Automatically pulls colors from the lock screen wallpaper's bottom zone, Monet accent, or dominant palette.
+All visual modes can be applied **globally** or **individually per Now Bar category**:
+
+- **Custom Photo & Animated GIF / WebP (Image Mode):** Pick any photo, GIF (up to 30 MB), or animated WebP via Android's Photo Picker and frame it with an in-app pan-and-zoom pill cropper. Includes 6 visual filters (**Original**, **Glass Blur**, **Duotone** with 8 high-contrast presets + Monet, **Noir**, **Pixel**, and **Cinema** vignette), adjustable darkening scrim, tinted 1dp border, automatic text/icon contrast, and 45% AOD dimming (or option to hide on AOD).
+- **Pure Solid Color:** Crisp solid backgrounds with accurate transparency across lock screen states, stacked cards, and media expand/collapse transitions.
+- **Two-Stop Gradients (Horizontal & Vertical):** Smooth linear gradients with a one-tap **Rotate** toggle between horizontal (left → right) and vertical (top → bottom) orientations.
+- **Glass Color Blur:** One UI 8.5-style frosted blur (`16px–100px`) with independent tint opacity (`25%–85%`), vivid color saturation, and a subtle diagonal glass rim.
+- **Neon Border Lights:** Animated multicolor edge lighting with 8 presets + custom palette, 5 wave modes, adaptive wallpaper colors, and 30/45/60 FPS smoothness control.
+- **Wallpaper-Adaptive:** Automatically extracts colors from the lock screen wallpaper's bottom zone, Monet accent, or dominant palette.
+- **Real-Time Synced Lyrics (Media):** Fetches synchronized lyrics from LRCLIB with 3 animated background styles, automatic title/artist cleanup for YouTube, YouTube Music, and SoundCloud, an Ignored Apps list, optional +10 s lock screen timeout extension, and optional hiding of native media title/controls.
 
 ### Per-Category Controls
-Each of the **10 Now Bar categories** can be toggled and styled independently (color, gradient, photo, and opacity) with live vector badges in the companion app:
+Each of the **10 Now Bar categories** can be enabled and styled independently with any visual mode and opacity level:
 
-| # | Category | Scope |
+| # | Category | Covers |
 | :---: | :--- | :--- |
-| 1 | **Music & Media** | `NowBarMediaCardView` |
+| 1 | **Music & Media** | Active media playback capsule |
 | 2 | **Clock, Timer & Stopwatch** | Standard and ongoing clock pills |
 | 3 | **Voice Recorder** | Active recording chips |
 | 4 | **Flashlight** | Active quick-toggle capsule |
-| 5 | **Battery & Charging** | `NowBarBatteryCardView` (including tall `>145dp` layouts) |
-| 6 | **Now Brief / Galaxy AI** | `NowBarBriefCardView` & GenUI pills |
+| 5 | **Battery & Charging** | Charging capsule (including tall layouts) |
+| 6 | **Now Brief / Galaxy AI** | Now Brief & GenUI pills |
 | 7 | **Phone Calls** | Active call capsule |
-| 8 | **Modes & Routines** | Active system/Bixby modes |
+| 8 | **Modes & Routines** | Active system & Bixby modes |
 | 9 | **Sports, Maps & Health** | Navigation, live scores, and workouts |
 | 10 | **Other Live Activities** | Interpreter, Smart View, and third-party chips |
 
-### Companion App & Performance
-- **One UI 8.5 Adaptive Design & Native Light Mode:** `OneUiCollapsingScreen` three-stage headers, `SwitchPreferenceScreen`-style category catalog with dedicated subscreens, native **Light Mode** (`OneUiThemePalette` System/Light/Dark), and responsive layouts for **Tablets, Foldables, and Samsung DeX** (`OneUiNavigationRail`, 2-column Global, and List-Detail Catalog).
-- **Interactive Preview & Controls:** Simulated lock screen blur, glass sheen, animated audio waveforms, pure-Java One UI 8 Swatches/Spectrum color picker (`OneUiColorPickerDialog`), persistent charging capsule option (with native lockscreen charging info suppression), and **EN / ES / PT** localization.
-- **Diagnostics, Rootless Restart & Updates:** On-device DexKit diagnostics with voluntary Cloudflare Worker report upload (6-hour anti-spam cooldown & 500-char optional note), rootless authenticated `SystemUI` / `AOD_Service` restart (`ProcessRestartGuard`), and an in-app GitHub Releases update checker.
-- **Smooth Performance:** Stacked-capsule visibility evaluation for Neon and GIF animations, batched color updates, deferred offscreen expanded panel inflation, cached native resource IDs, and LRU-cached pre-baked image rendering.
+### Companion App & Usability
+- **Native One UI Design & Adaptive Layouts:** Collapsing headers, native **System / Light / Dark Mode**, One UI-style Swatches & Spectrum color picker, and responsive layouts for **Tablets, Foldables, and Samsung DeX**.
+- **Live Interactive Preview:** Preview blur, glass sheen, and animated media waveforms directly inside the app before applying changes.
+- **Extra Tweaks:** Persistent charging capsule option (with native lock screen charging text suppression) and full localization in **English, Spanish, and Portuguese (EN / ES / PT)**.
+- **Built-In Diagnostics & Updates:** On-device hook diagnostics with direct one-tap report submission, an in-app GitHub Releases update checker, and convenient in-app `SystemUI` / `AOD_Service` restart once the module is active (no direct `su` permission needed for the companion app).
+
+<details>
+<summary><b>Technical Architecture & Internals (for developers & enthusiasts)</b></summary>
+<br>
+
+- **Xposed & Adapters:** Built exclusively on **libxposed API 102**. Version-specific hooks are isolated into dedicated adapters (`OneUi80Adapter`, `OneUi85Adapter`, `OneUi9Adapter`, `OneUi95Adapter`) managed from `NowBarHook.java`.
+- **Dynamic Hook Resolution:** `AodScanner` uses on-device **DexKit** to scan both `SystemUI` and `AOD_Service` / `ClockPack` APKs, caching resolved slots via `HookMap` and serving configuration through `ConfigProvider`.
+- **Target Views & Rendering:** Hooks `NowBarMediaCardView`, `NowBarBatteryCardView` (including `>145dp` tall layouts), `NowBarBriefCardView`, and `NowBarCardStackView`, avoiding GenUI double-painting artifacts and utilizing saturated `SemBlurInfo` curves for Glass Blur.
+- **Performance Optimizations:** Visibility-driven evaluation pauses Neon Border and GIF/WebP animations when capsules are buried in `NowBarCardStackView`, paired with cached pre-baked image filters (avoiding GIF re-optimization), LRU image caching, batched color updates, cached native resource IDs, and deferred offscreen expanded panel inflation.
+- **Companion App Architecture:** Pure-Java UI featuring `OneUiCollapsingScreen`, `SwitchPreferenceScreen`-style catalog subscreens, `OneUiThemePalette`, `OneUiNavigationRail` (2-column Global & List-Detail Catalog for large screens), `OneUiColorPickerDialog`, and authenticated in-app process restarts via `ProcessRestartGuard` (available after the initial post-install reboot).
+- **Lyrics IPC:** LRCLIB requests are handled entirely inside the companion app and passed to `SystemUI` over IPC so `SystemUI` never performs network calls.
+
+</details>
 
 ---
 
 ## Tested Environments
 
-This project is still actively evolving. Because ported ROMs often bundle newer flagship `AOD_Service` APKs, untested stock builds may occasionally hit unmapped hooks even with DexKit scanning.
+This project is actively evolving. Because ported ROMs often bundle newer flagship `AOD_Service` APKs, untested stock builds may occasionally hit unmapped hooks even with DexKit scanning.
 
-| Device | Environment & One UI | Verified `AOD_Service` Build (`versionCode`) | Adapter |
+| Device | Environment & One UI | Verified `AOD_Service` / `ClockPack` Build (`versionCode`) | Adapter |
 | :--- | :--- | :--- | :--- |
-| **Galaxy S23 Ultra** | Custom ROM / Port (`SM-S938B`), One UI 9.0 (Android 17) | `8.9.65.90` (`896590000`) & `8.9.67.3` (`896703000`) | `OneUi9Adapter` |
+| **Galaxy S23 Ultra** | Custom ROM / Port (`SM-S938B` base), One UI 9.0 (Android 17) | `8.9.65.90` (`896590000`) & `8.9.67.3` (`896703000`) | `OneUi9Adapter` |
 | **Galaxy S20 FE (`SM-G780G`)** | Custom ROM / Port, One UI 9.5 (Android 17) | `8.9.81.55` (`898155010`) | `OneUi95Adapter` |
 | **Galaxy S20 FE (`SM-G780G`)** | Custom ROM / Port, One UI 8.5 (Android 16) | `8.9.32.89` (`893289000`) | `OneUi85Adapter` |
-| **Galaxy S22 Ultra** | Custom ROM / Port (`SM-S901E`), One UI 8.0 (Android 16) | `8.9.15.39` (`891539000`) | `OneUi80Adapter` |
+| **Galaxy S22 Ultra** | Custom ROM / Port, One UI 8.0 (Android 16) | `8.9.15.39` (`891539000`) | `OneUi80Adapter` |
 | **Galaxy Tab S10 FE** | One UI 9.0 (IPS/LCD Tablet), tested by [@ishigami98](https://github.com/ishigami98) | `ClockPack_v80` (`896597100`) | `OneUi9Adapter` |
 
-- **RootTemporal:** Confirmed working on locked-bootloader temporary root setups via LSPosed / Vector without modifying system partitions.
+- **RootTemporal:** Confirmed working on locked-bootloader temporary root setups via compatible libxposed API 102 managers without modifying system partitions.
 
 ---
 
@@ -120,16 +137,13 @@ This project is still actively evolving. Because ported ROMs often bundle newer 
 
 ### Setup Steps
 
-1. Make sure **LSPosed** (or **Vector** / JingMatrix fork) is active on your One UI 8.0, 8.5, or 9.0+ device.
+1. Make sure an Xposed manager supporting **libxposed API 102** (such as **Vector** or a compatible modern **LSPosed** fork) is active on your One UI 8.0, 8.5, 9.0, or 9.5+ device. *(Legacy LSPosed v1.9.2 / API 93 is not supported.)*
 2. Install `NowBarColor.apk` from GitHub Releases or the LSPosed / Vector Repository.
 3. Enable **Now Bar Color** in your manager and check both recommended scopes:
    - **System UI** (`com.android.systemui`)
-   - **Always On Display** (`com.samsung.android.app.aodservice`)
-4. Open the **Now Bar Color** app once so DexKit scans your `AOD_Service` / `ClockPack` APK and caches the hook map.
-5. **Reboot** (recommended), or restart both target processes manually:
-   ```bash
-   su -c "pkill -f com.android.systemui; pkill -f com.samsung.android.app.aodservice"
-   ```
+   - **Always On Display** (`com.samsung.android.app.aodservice`) *(or `ClockPack` on IPS/LCD tablets)*
+4. Open the **Now Bar Color** app once so DexKit scans your `SystemUI` and `AOD_Service` / `ClockPack` APKs and caches the hook map.
+5. **Reboot your device.** *(After this first reboot, future `SystemUI` / `AOD_Service` restarts can be triggered directly from inside the companion app.)*
 
 <details>
 <summary><b>Upgrading from legacy v1.x (removing old root ZIPs or standalone AOD_Service)</b></summary>
@@ -151,10 +165,20 @@ Do **not** flash legacy `v1.x` ZIPs on `v2.0.0+` (archived in [`4-1.3.0`](https:
 
 ## Troubleshooting
 
-- **Module shows as inactive (`Module Active: false`):** Verify the module is enabled in LSPosed / Vector, confirm both `com.android.systemui` and `com.samsung.android.app.aodservice` are selected in scopes, and reboot.
-- **Colors stop working after a Galaxy Store AOD update:** The cached hook map is tied to the previous `AOD_Service` version. Open **Now Bar Color** (or tap **Re-scan** inside Diagnostics), then restart System UI / AOD or reboot.
-- **Diagnostics reports `MISSING(...)` or `AMBIGUOUS(...)` slots:** Try **Re-scan** first. If it persists, tap **Copy Diagnostics** and send the output along with your device model and ROM info via [GitHub Issues](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/issues) or Telegram ([@Tava_Mon97](https://t.me/Tava_Mon97)).
+- **Module shows as inactive (`Module Active: false`):** Confirm you are using a manager with **libxposed API 102** support, verify the module is enabled with both `com.android.systemui` and `com.samsung.android.app.aodservice` (or `ClockPack`) selected in scopes, and reboot.
+- **Colors stop working after a Galaxy Store AOD or system update:** The cached hook map is tied to your previous APK versions. Open **Now Bar Color**, tap **Re-scan** inside Diagnostics, and restart System UI / AOD from the app (or reboot).
+- **Diagnostics reports `MISSING(...)` or `AMBIGUOUS(...)` slots:** Tap **Re-scan** first. If it persists, use the **Send Diagnostics** button right inside the app (with an optional note about your device/ROM)—it delivers the report directly to the developer's Telegram bot. You can also use **Copy Diagnostics** to open a [GitHub Issue](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/issues).
 - **Duplicated cards or glitches after updating from `v1.x`:** Make sure legacy `NowBar_LockScreen_Suite` and `LockScreenFix_OU9` root modules are removed and the device has been rebooted.
+
+---
+
+## Privacy & Network
+
+- **Zero network traffic inside `SystemUI` / `AOD_Service`:** The Xposed hook never opens network connections.
+- **Companion App network requests are minimal and transparent:**
+  - **LRCLIB (optional):** Used only when **Real-Time Synced Lyrics** is enabled, sending only sanitized track metadata (title/artist/duration) to fetch `.lrc` lyrics.
+  - **GitHub Releases API:** Used for the in-app update checker to compare your installed version with the latest public release.
+  - **Voluntary Diagnostics Upload:** Sent **only** when you explicitly submit a report from the Diagnostics screen. It uses an open-source Cloudflare Worker proxy (`docs/diagnostics-worker/`) with a 6-hour anti-spam cooldown to forward your technical hook report (and optional 500-character note) directly to the developer's Telegram bot. No personal files or tracking telemetry are collected.
 
 ---
 
@@ -163,8 +187,9 @@ Do **not** flash legacy `v1.x` ZIPs on `v2.0.0+` (archived in [`4-1.3.0`](https:
 The repo uses a standalone Python build script (`build.py`) that works on Linux, desktop OSes, and Android (**Termux**).
 
 ### Requirements
-- **Target Device:** Android 15+ (`minSdk 35`)
-- **JDK 8+** (`javac`, `keytool`)
+- **Target Device:** Android 15+ (`minSdk 35`) — officially supported on One UI 8.0+ (Android 16+)
+- **Python 3** (`python3`)
+- **JDK 8+** (`javac`, `keytool`) *(JDK 17+ recommended when using Build Tools `35.0.0+`)*
 - **Android SDK Platform `android-35+`** (via `--android-jar`, `ANDROID_HOME`, or `ANDROID_SDK_ROOT`)
 - **Android SDK Build Tools `35.0.0+`** recommended (for `zipalign -P 16` 16 KB page alignment of `libdexkit.so` on Android 15+/16+; automatically falls back to `-p` on `34.0.0`)
 
@@ -202,11 +227,11 @@ python3 build.py --keystore /path/to/release.keystore --alias mykey
 │   ├── NowBarHook.java & adapters  # Xposed hooks & OneUi80/85/9/95 isolated adapters
 │   ├── AodScanner & HookMap        # On-device DexKit scanner, cache & ConfigProvider
 │   ├── NeonBorder* & MediaLyrics*  # Neon edge shader/visibility & LRCLIB synced lyrics engine
-│   ├── Diagnostics* & UpdateCheck  # Voluntary diagnostics uploader, rootless restart & update checker
+│   ├── Diagnostics* & UpdateCheck  # Voluntary diagnostics uploader, in-app restart & update checker
 │   └── CapsuleStyle, Image & Blur  # Solid, H/V Gradient, GIF/Image & Color Blur rendering
 ├── docs/diagnostics-worker/        # Open-source Cloudflare Worker proxy for diagnostics
 ├── libs/                           # Prebuilt DexKit native/runtime JARs
-├── LICENSES/                       # Full LGPL-3.0, GPL-3.0 & Apache-2.0 texts
+├── LICENSES/                       # LGPL-3.0, Apache-2.0 & GPL-3.0 (legal companion to LGPL-3.0)
 └── tests/                          # Host unit tests (run_host_tests.py)
 ```
 
@@ -214,9 +239,10 @@ python3 build.py --keystore /path/to/release.keystore --alias mykey
 
 ## Support & Feedback
 
-Found a bug or want to share diagnostics from an untested Galaxy model or stock ROM?
+Found a bug or testing an unsupported/untested Galaxy model (including One UI 7)?
 
-- **Telegram:** [@Tava_Mon97](https://t.me/Tava_Mon97) *(include **Copy Diagnostics** from the app for bug reports)*
+- **In-App Diagnostics (Fastest):** Tap **Send Diagnostics** inside the app to send your report directly to the developer.
+- **Telegram:** [@Tava_Mon97](https://t.me/Tava_Mon97)
 - **GitHub:** [Open an Issue](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/issues)
 
 ---
@@ -224,5 +250,5 @@ Found a bug or want to share diagnostics from an untested Galaxy model or stock 
 ## License & Author
 
 - **Source Code:** [MIT License](LICENSE)
-- **Third-Party Libraries (`libs/`):** Includes prebuilt **DexKit Core (`libdexkit.so`)** under **GNU LGPL v3.0**, and **DexKit API (`dexkit.jar`)**, **FlatBuffers Java**, and **Kotlin Standard Library** under **Apache License 2.0**. Full attribution, upstream links, checksums, and license texts are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+- **Third-Party Libraries (`libs/`):** Includes prebuilt **DexKit Core (`libdexkit.so`)** under **GNU LGPL v3.0** *(the full GPL-3.0 text is bundled in `LICENSES/` solely as a legal requirement of LGPL-3.0)*, and **DexKit API (`dexkit.jar`)**, **FlatBuffers Java**, and **Kotlin Standard Library** under **Apache License 2.0**. Full attribution, upstream links, checksums, and license texts are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - **Author:** **tavataan** ([@Tava_Mon97](https://t.me/Tava_Mon97))
