@@ -249,19 +249,20 @@ final class CapsuleCropDialog {
             dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         }
 
+        OneUiThemePalette p = OneUiThemePalette.of(ctx);
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(0xFF232325);
+        cardBg.setColor(p.elevatedSurface);
         cardBg.setCornerRadius(26f * d);
-        cardBg.setStroke(Math.max(1, Math.round(d)), 0xFF38383B);
+        cardBg.setStroke(Math.max(1, Math.round(d)), p.elevatedStroke);
         card.setBackground(cardBg);
         int pad = Math.round(16f * d);
         card.setPadding(pad, pad, pad, pad);
 
         TextView titleTv = new TextView(ctx);
         titleTv.setText(I18n.get(ctx, "crop_dialog_title"));
-        titleTv.setTextColor(0xFFFFFFFF);
+        titleTv.setTextColor(p.textPrimary);
         titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         card.addView(titleTv);
@@ -274,8 +275,9 @@ final class CapsuleCropDialog {
         card.addView(hintTv);
 
         final CropStageView stageView = new CropStageView(ctx, sourceBitmap, animDrawable, initZoom, initPanX, initPanY);
-        int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
-        int stageH = Math.min(Math.round(240f * d), Math.max(Math.round(140f * d), Math.round(screenH * 0.38f)));
+        OneUiWindowLayoutSpec winSpec = OneUiWindowLayoutSpec.fromContext(ctx);
+        int windowH = Math.max(Math.round(winSpec.windowHeightDp * d), Math.round(280f * d));
+        int stageH = Math.min(Math.round(240f * d), Math.max(Math.round(130f * d), Math.round(windowH * 0.36f)));
         int btnH = Math.round(42f * d);
         LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, stageH);
@@ -319,7 +321,7 @@ final class CapsuleCropDialog {
 
         final AtomicBoolean transcodeCancelled = new AtomicBoolean(false);
         final Button btnCancel = makePillButton(ctx, I18n.get(ctx, "cancel"), false, d);
-        btnCancel.setTextColor(0xFFB0B8C8);
+        btnCancel.setTextColor(p.textSecondary);
         btnCancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -472,6 +474,13 @@ final class CapsuleCropDialog {
         });
         dialog.setView(card);
         dialog.show();
+        Window dialogWin = dialog.getWindow();
+        OneUiThemePalette.applyDialogSystemBarAppearance(dialogWin, OneUiThemePalette.of(ctx));
+        if (dialogWin != null && OneUiWindowLayoutSpec.fromContext(ctx).dialogMaxWidthDp > 0) {
+            dialogWin.setLayout(
+                    OneUiWindowLayoutSpec.resolveDialogWidthPx(ctx, 0),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     private static Button makePillButton(Context ctx, String text, boolean accent, float d) {
@@ -490,11 +499,12 @@ final class CapsuleCropDialog {
     }
 
     private static void styleButton(Button b, boolean accent, float d) {
-        b.setTextColor(accent ? 0xFFFFFFFF : 0xFFE0E0E5);
+        OneUiThemePalette p = OneUiThemePalette.of(b.getContext());
+        b.setTextColor(accent ? 0xFFFFFFFF : p.textPrimary);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(14f * d);
-        bg.setColor(accent ? 0xFF1477FF : 0xFF2E2E32);
-        bg.setStroke(Math.max(1, Math.round(d)), accent ? 0xFF3367B8 : 0xFF45454A);
+        bg.setColor(accent ? 0xFF1477FF : p.secondarySurface);
+        bg.setStroke(Math.max(1, Math.round(d)), accent ? 0xFF3367B8 : p.secondaryStroke);
         b.setBackground(bg);
     }
 

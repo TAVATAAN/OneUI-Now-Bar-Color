@@ -93,6 +93,10 @@ public class OneUISwitch extends View implements Checkable {
     private ValueAnimator mStretchAnimator;
     private OnCheckedChangeListener mListener;
 
+    private int mTrackOffColor = COLOR_TRACK_OFF;
+    private int mStrokeOffColor = COLOR_STROKE_OFF;
+    private int mThumbOffColor = COLOR_THUMB_OFF;
+
     // Gesture tracking
     private float mStartX;
     private float mStartY;
@@ -125,6 +129,10 @@ public class OneUISwitch extends View implements Checkable {
         mThumbMaxStretch = THUMB_MAX_STRETCH_DP * density;
         mThumbMargin = THUMB_MARGIN_DP * density;
 
+        OneUiThemePalette p = OneUiThemePalette.of(context);
+        mTrackOffColor = p.switchTrackOff;
+        mStrokeOffColor = p.switchStrokeOff;
+        mThumbOffColor = p.switchThumbOff;
         mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setFocusable(true);
         setClickable(true);
@@ -151,6 +159,10 @@ public class OneUISwitch extends View implements Checkable {
 
     public void setChecked(boolean checked, boolean animate) {
         setCheckedInternal(checked, animate, false);
+    }
+
+    public void toggleFromUser() {
+        setCheckedInternal(!mChecked, true, true);
     }
 
     private void setCheckedInternal(boolean checked, boolean animate, boolean notifyListener) {
@@ -231,9 +243,9 @@ public class OneUISwitch extends View implements Checkable {
 
         mTrackRect.set(trackLeft, trackTop, trackRight, trackBottom);
 
-        int trackFill = evaluateColor(mProgress, COLOR_TRACK_OFF, COLOR_TRACK_ON);
-        int trackStroke = evaluateColor(mProgress, COLOR_STROKE_OFF, COLOR_STROKE_ON);
-        int thumbColor = evaluateColor(mProgress, COLOR_THUMB_OFF, COLOR_THUMB_ON);
+        int trackFill = evaluateColor(mProgress, mTrackOffColor, COLOR_TRACK_ON);
+        int trackStroke = evaluateColor(mProgress, mStrokeOffColor, COLOR_STROKE_ON);
+        int thumbColor = evaluateColor(mProgress, mThumbOffColor, COLOR_THUMB_ON);
 
         int alpha = isEnabled() ? 255 : 128;
 

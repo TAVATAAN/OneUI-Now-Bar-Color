@@ -4,9 +4,9 @@
 
 # Now Bar Color
 
-**Customize the collapsed Now Bar capsule background on Samsung One UI 8.0, 8.5, and 9.0+ (Lock Screen & AOD)**
+**Customize the collapsed Now Bar capsule background on Samsung One UI 8.0, 8.5, 9.0, and 9.5+ (Android 15+ / Lock Screen & AOD)**
 
-[![One UI](https://img.shields.io/badge/One_UI-8.0_%7C_8.5_%7C_9.0+-0072DE?style=flat-square&logo=samsung&logoColor=white)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases)
+[![One UI](https://img.shields.io/badge/One_UI-8.0_%7C_8.5_%7C_9.0_%7C_9.5+-0072DE?style=flat-square&logo=samsung&logoColor=white)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases)
 [![Framework](https://img.shields.io/badge/Framework-LSPosed_%7C_Vector-EC407A?style=flat-square)](https://modules.lsposed.org/module/io.github.tavataan.nowbarcolor)
 [![Release](https://img.shields.io/github/v/release/TAVATAAN/OneUI-Now-Bar-Color?style=flat-square&color=2EA043)](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/latest)
 [![Languages](https://img.shields.io/badge/I18n-EN_%7C_ES_%7C_PT-8A2BE2?style=flat-square)](#features)
@@ -26,9 +26,9 @@
 
 ## Overview
 
-**Now Bar Color** is an Xposed module (libxposed API 102, LSPosed / Vector) for rooted Samsung Galaxy devices running **One UI 8.0, 8.5, or 9.0+**, including AMOLED phones and IPS/LCD tablets (`ClockPack_v80`).
+**Now Bar Color** is an Xposed module (libxposed API 102, LSPosed / Vector) for rooted Samsung Galaxy devices running **Android 15+ (`minSdk 35`)** with **One UI 8.0, 8.5, 9.0, or 9.5+**, including AMOLED phones and IPS/LCD tablets (`ClockPack_v80`).
 
-It lets you customize the collapsed Lock Screen and Always On Display (AOD) Now Bar capsule backgrounds using solid colors, two-stop gradients, One UI 8.5-style frosted glass blur, wallpaper-adaptive palettes, or cropped custom photos, while keeping native icons, album art, text contrast, and animations intact.
+It lets you customize the collapsed Lock Screen and Always On Display (AOD) Now Bar capsule backgrounds using solid colors, horizontal/vertical two-stop gradients, One UI 8.5-style frosted glass blur, wallpaper-adaptive palettes, cropped custom photos or animated GIFs/WebPs, neon edge borders, and real-time synced media lyrics—while keeping native icons, album art, text contrast, and animations intact.
 
 The module ships as a single universal APK (`arm64-v8a`). It uses **DexKit** on-device to scan your installed `SystemUI` and `AOD_Service` / `ClockPack` APKs dynamically, so no separate patched `AOD_Service` APK or root flashable ZIP is needed. It supports Hot Reload, Direct Boot, and works on **RootTemporal** setups (temporary root with a locked bootloader).
 
@@ -63,10 +63,12 @@ The module ships as a single universal APK (`arm64-v8a`). It uses **DexKit** on-
 ## Features
 
 ### Visual Modes
-- **Custom Photo (Image Mode):** Pick any image via Android's Photo Picker (no storage permissions needed) and frame it with an in-app pan-and-zoom pill cropper. Includes 6 pre-baked styles (**Original**, **Glass Blur**, **Duotone** with Monet/Cyber/Sunset/Ocean/Crimson presets, **Noir**, **Pixel**, and **Cinema** vignette), a uniform or reading-gradient darkening scrim, tinted 1dp border, automatic text/icon contrast, and 45% AOD dimming (or hidden on AOD).
-- **Pure Solid Color:** Crisp solid backgrounds with accurate `<100%` opacity across lock screen states and media expand/collapse transitions.
-- **Two-Stop Gradients:** Smooth horizontal gradients globally or per category, without GenUI double-painting artifacts.
+- **Custom Photo & Animated GIF / WebP (Image Mode):** Pick any photo, GIF (up to 30 MB), or animated WebP via Android's Photo Picker and frame it with an in-app pan-and-zoom pill cropper. Includes 6 styles (**Original**, **Glass Blur**, **Duotone** with 8 curated high-contrast presets plus Monet, **Noir**, **Pixel**, and **Cinema** vignette), cached pre-baked re-filtering without re-optimizing GIFs, visibility-driven stack animation, uniform or reading-gradient darkening scrim, tinted 1dp border, automatic text/icon contrast, and 45% AOD dimming (or hidden on AOD).
+- **Pure Solid Color:** Crisp solid backgrounds with accurate `<100%` opacity across lock screen states, backstack cards, and media expand/collapse transitions.
+- **Two-Stop Gradients (Horizontal & Vertical):** Smooth linear gradients globally or per category with a one-tap **Rotate** toggle between horizontal (left → right) and vertical (top → bottom) orientations, without GenUI double-painting artifacts.
 - **Glass Color Blur:** One UI 8.5-style frosted blur (`16px–100px`) with independent tint opacity (`25%–85%`), saturated `SemBlurInfo` curves, and a subtle diagonal glass rim.
+- **Neon Border Lights:** Animated multicolor edge lighting with 8 presets + custom palette, 5 wave modes, adaptive wallpaper colors, 30/45/60 FPS smoothness control, and visibility-driven animation in `NowBarCardStackView`.
+- **Real-Time Synced Lyrics (Media):** Powered by LRCLIB via companion-app IPC (`zero` network traffic inside `SystemUI`), featuring 3 animated background styles, YouTube / YouTube Music / SoundCloud metadata sanitization, an Ignored Apps manager, optional +10 s lock screen timeout extension, and optional hiding of native media title/controls.
 - **Wallpaper-Adaptive:** Automatically pulls colors from the lock screen wallpaper's bottom zone, Monet accent, or dominant palette.
 
 ### Per-Category Controls
@@ -86,10 +88,10 @@ Each of the **10 Now Bar categories** can be toggled and styled independently (c
 | 10 | **Other Live Activities** | Interpreter, Smart View, and third-party chips |
 
 ### Companion App & Performance
-- Interactive live preview stage with simulated wallpaper blur, glass sheen, and animated audio waveforms.
-- Built-in HSV color picker, per-capsule expandable controls, and **EN / ES / PT** localization.
-- On-device compatibility diagnostics with one-tap report copy and manual DexKit re-scan.
-- Stacked-capsule swipe optimizations (batched color updates, deferred offscreen expanded panel inflation, and cached native resource IDs) plus LRU-cached pre-baked image rendering to avoid stutters in System UI.
+- **One UI 8.5 Adaptive Design & Native Light Mode:** `OneUiCollapsingScreen` three-stage headers, `SwitchPreferenceScreen`-style category catalog with dedicated subscreens, native **Light Mode** (`OneUiThemePalette` System/Light/Dark), and responsive layouts for **Tablets, Foldables, and Samsung DeX** (`OneUiNavigationRail`, 2-column Global, and List-Detail Catalog).
+- **Interactive Preview & Controls:** Simulated lock screen blur, glass sheen, animated audio waveforms, pure-Java One UI 8 Swatches/Spectrum color picker (`OneUiColorPickerDialog`), persistent charging capsule option (with native lockscreen charging info suppression), and **EN / ES / PT** localization.
+- **Diagnostics, Rootless Restart & Updates:** On-device DexKit diagnostics with voluntary Cloudflare Worker report upload (6-hour anti-spam cooldown & 500-char optional note), rootless authenticated `SystemUI` / `AOD_Service` restart (`ProcessRestartGuard`), and an in-app GitHub Releases update checker.
+- **Smooth Performance:** Stacked-capsule visibility evaluation for Neon and GIF animations, batched color updates, deferred offscreen expanded panel inflation, cached native resource IDs, and LRU-cached pre-baked image rendering.
 
 ---
 
@@ -100,6 +102,7 @@ This project is still actively evolving. Because ported ROMs often bundle newer 
 | Device | Environment & One UI | Verified `AOD_Service` Build (`versionCode`) | Adapter |
 | :--- | :--- | :--- | :--- |
 | **Galaxy S23 Ultra** | Custom ROM / Port (`SM-S938B`), One UI 9.0 (Android 17) | `8.9.65.90` (`896590000`) & `8.9.67.3` (`896703000`) | `OneUi9Adapter` |
+| **Galaxy S20 FE (`SM-G780G`)** | Custom ROM / Port, One UI 9.5 (Android 17) | `8.9.81.55` (`898155010`) | `OneUi95Adapter` |
 | **Galaxy S20 FE (`SM-G780G`)** | Custom ROM / Port, One UI 8.5 (Android 16) | `8.9.32.89` (`893289000`) | `OneUi85Adapter` |
 | **Galaxy S22 Ultra** | Custom ROM / Port (`SM-S901E`), One UI 8.0 (Android 16) | `8.9.15.39` (`891539000`) | `OneUi80Adapter` |
 | **Galaxy Tab S10 FE** | One UI 9.0 (IPS/LCD Tablet), tested by [@ishigami98](https://github.com/ishigami98) | `ClockPack_v80` (`896597100`) | `OneUi9Adapter` |
@@ -160,8 +163,9 @@ Do **not** flash legacy `v1.x` ZIPs on `v2.0.0+` (archived in [`4-1.3.0`](https:
 The repo uses a standalone Python build script (`build.py`) that works on Linux, desktop OSes, and Android (**Termux**).
 
 ### Requirements
+- **Target Device:** Android 15+ (`minSdk 35`)
 - **JDK 8+** (`javac`, `keytool`)
-- **Android SDK Platform `android-34+`** (via `--android-jar`, `ANDROID_HOME`, or `ANDROID_SDK_ROOT`)
+- **Android SDK Platform `android-35+`** (via `--android-jar`, `ANDROID_HOME`, or `ANDROID_SDK_ROOT`)
 - **Android SDK Build Tools `35.0.0+`** recommended (for `zipalign -P 16` 16 KB page alignment of `libdexkit.so` on Android 15+/16+; automatically falls back to `-p` on `34.0.0`)
 
 ### Build & Sign
@@ -194,10 +198,13 @@ python3 build.py --keystore /path/to/release.keystore --alias mykey
 ├── meta_xposed/ & SCOPE & SUMMARY  # LSPosed / Vector repository metadata
 ├── assets/ & res/                  # xposed_init, preview assets, vectors & strings
 ├── src/.../nowbarcolor/
-│   ├── MainActivity & CapsuleCrop  # Companion UI, photo cropper, preview stage & I18n
-│   ├── NowBarHook.java & adapters  # Xposed hooks & OneUi80/85/9 isolated adapters
+│   ├── MainActivity, OneUi* & UI   # One UI 8.5 collapsing screens, Light Mode, Rail, Color Picker & I18n
+│   ├── NowBarHook.java & adapters  # Xposed hooks & OneUi80/85/9/95 isolated adapters
 │   ├── AodScanner & HookMap        # On-device DexKit scanner, cache & ConfigProvider
-│   └── CapsuleStyle, Image & Blur  # Solid, Gradient, pre-baked Image & Color Blur rendering
+│   ├── NeonBorder* & MediaLyrics*  # Neon edge shader/visibility & LRCLIB synced lyrics engine
+│   ├── Diagnostics* & UpdateCheck  # Voluntary diagnostics uploader, rootless restart & update checker
+│   └── CapsuleStyle, Image & Blur  # Solid, H/V Gradient, GIF/Image & Color Blur rendering
+├── docs/diagnostics-worker/        # Open-source Cloudflare Worker proxy for diagnostics
 ├── libs/                           # Prebuilt DexKit native/runtime JARs
 ├── LICENSES/                       # Full LGPL-3.0, GPL-3.0 & Apache-2.0 texts
 └── tests/                          # Host unit tests (run_host_tests.py)

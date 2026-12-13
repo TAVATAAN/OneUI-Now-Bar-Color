@@ -148,6 +148,28 @@ public class OneUIMediaCapsuleView extends View {
     private long mWaveStartTime = 0;
     private ValueAnimator mWaveAnimator;
     private boolean mIsAnimating = false;
+    private NeonBorderController mNeonController;
+    private boolean mNeonEnabled = false;
+    private float mNeonInsetPx = 0f;
+    private final LyricsBackgroundRenderer mLyricsRenderer = new LyricsBackgroundRenderer();
+    private final android.graphics.Rect mLyricsBounds = new android.graphics.Rect();
+    private boolean mLyricsPreviewEnabled = false;
+    private int mLyricsPreviewPreset = LyricsBackgroundRenderer.PRESET_KINETIC_3D_TUNNEL;
+    private int mLyricsBgOpacity = LyricsBackgroundRenderer.DEFAULT_BG_OPACITY;
+    private boolean mLyricsPreviewAnimate = true;
+    private boolean mLyricsShowTitleOnInstrumental = true;
+    private int mLyricsAccentColor = 0xFF00E5FF;
+    private long mLyricsPreviewStartMs = 0L;
+    private boolean mHideTitle = false;
+    private boolean mHideControls = false;
+    private static final long[] SAMPLE_TIMESTAMPS = new long[]{0L, 2600L, 5200L, 7800L};
+    private static final String[] SAMPLE_LYRICS = new String[]{
+            "Soft winds blow through emerald leaves",
+            "Echoes fade into the midnight glow",
+            "Dancing shadows on the silver glass",
+            "Hold the rhythm till the morning comes"
+    };
+    private static final long SAMPLE_LOOP_MS = 14800L; // includes 11.8s..14.8s instrumental outro gap
 
     // Cached density values
     private float mDensity;
@@ -274,17 +296,24 @@ public class OneUIMediaCapsuleView extends View {
     }
 
     /**
-     * Two-stop horizontal linear gradient: startArgb on the left edge, endArgb on the right edge.
+     * Two-stop linear gradient: horizontal (left to right) or vertical (top to bottom).
      */
     public void setCapsuleGradient(int startArgb, int endArgb, boolean isBlur, int strokeColor) {
-        setCapsuleGradient(startArgb, endArgb, isBlur,
+        setCapsuleGradient(startArgb, endArgb, false, isBlur,
                 isBlur ? OneUiBlurSpec.radiusPxFromPercent(OneUiBlurSpec.DEFAULT_BLUR_INTENSITY) : 0,
                 strokeColor);
     }
 
     public void setCapsuleGradient(int startArgb, int endArgb, boolean isBlur, int blurRadiusPx, int strokeColor) {
+        setCapsuleGradient(startArgb, endArgb, false, isBlur, blurRadiusPx, strokeColor);
+    }
+
+    public void setCapsuleGradient(
+            int startArgb, int endArgb, boolean vertical,
+            boolean isBlur, int blurRadiusPx, int strokeColor) {
         mGradStart = startArgb;
         mGradEnd = endArgb;
+        mGradVertical = vertical;
         mIsGradient = true;
         mIsImage = false;
         stopAndDetachCapsuleAnim();
@@ -297,6 +326,7 @@ public class OneUIMediaCapsuleView extends View {
         mStrokeColor = strokeColor;
         mCapsuleColor = startArgb;
         mGradShaderWidth = -1f; // force shader rebuild
+        mGradShaderHeight = -1f;
         updateColors();
         invalidate();
     }
@@ -327,7 +357,8 @@ public class OneUIMediaCapsuleView extends View {
             }
         }
         if (Build.VERSION.SDK_INT >= 28 && mCapsuleAnim != null) {
-            mCapsuleAnim.setColorFilter(prebaked
+            boolean filterPrebaked = prebaked && CapsuleImageProcessor.requiresGifFilterBake(mAnimStyle);
+            mCapsuleAnim.setColorFilter(filterPrebaked
                     ? null
                     : CapsuleImageProcessor.buildRealtimeStyleColorFilter(
                             mAnimStyle, duotonePreset, wallPrimary, wallAccent));
@@ -386,9 +417,11 @@ public class OneUIMediaCapsuleView extends View {
     }
 
     private boolean mIsGradient = false;
+    private boolean mGradVertical = false;
     private int mGradStart = 0xFF1477FF;
     private int mGradEnd = 0xFF9D4EDD;
     private float mGradShaderWidth = -1f;
+    private float mGradShaderHeight = -1f;
 
     private boolean mIsImage = false;
     private Bitmap mCapsuleImage = null;
@@ -483,6 +516,74 @@ public class OneUIMediaCapsuleView extends View {
         mWaveStartTime = 0;
     }
 
+    public void setMediaForegroundVisibility(boolean hideTitle, boolean hideControls) {
+        if (mHideTitle != hideTitle || mHideControls != hideControls) {
+            mHideTitle = hideTitle;
+            mHideControls = hideControls;
+            invalidate();
+        }
+    }
+
+    public void setLyricsPreview(
+            boolean enabled, int stylePreset, int bgOpacityPercent,
+            boolean animateTransitions, boolean showTitleOnInstrumental, int accentColor) {
+        int clampedPreset = LyricsBackgroundRenderer.clampPreset(stylePreset);
+        int clampedOp = LyricsBackgroundRenderer.clampBgOpacity(bgOpacityPercent);
+        boolean changed = (mLyricsPreviewEnabled != enabled
+                || mLyricsPreviewPreset != clampedPreset
+                || mLyricsBgOpacity != clampedOp
+                || mLyricsPreviewAnimate != animateTransitions
+                || mLyricsShowTitleOnInstrumental != showTitleOnInstrumental
+                || mLyricsAccentColor != accentColor);
+        mLyricsPreviewEnabled = enabled;
+        mLyricsPreviewPreset = clampedPreset;
+        mLyricsBgOpacity = clampedOp;
+        mLyricsPreviewAnimate = animateTransitions;
+        mLyricsShowTitleOnInstrumental = showTitleOnInstrumental;
+        mLyricsAccentColor = accentColor;
+        if (enabled && mLyricsPreviewStartMs == 0L) {
+            mLyricsPreviewStartMs = android.os.SystemClock.uptimeMillis();
+        } else if (!enabled) {
+            mLyricsPreviewStartMs = 0L;
+        }
+        if (changed) {
+            invalidate();
+        }
+    }
+
+    public void setNeonBorder(
+            boolean enabled, int mode, int direction, int[] colors,
+            float speed, float thicknessDp, int glow, int tail, int saturation, int fps) {
+        mNeonEnabled = enabled;
+        mNeonInsetPx = enabled ? dp(NeonBorderSpec.clampThicknessDp(thicknessDp)) : 0f;
+        if (!enabled) {
+            if (mNeonController != null) {
+                NeonBorderController.detach(this);
+                mNeonController = null;
+            }
+            invalidate();
+            return;
+        }
+        float thicknessPx = dp(NeonBorderSpec.clampThicknessDp(thicknessDp));
+        mNeonController = NeonBorderController.attachOrUpdate(
+                this,
+                true,
+                mCapsuleRadius,
+                Math.round(mCapsuleHeight),
+                mode,
+                direction,
+                colors,
+                speed,
+                thicknessPx,
+                glow,
+                tail,
+                saturation,
+                fps,
+                1.0f,
+                null);
+        invalidate();
+    }
+
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
@@ -490,6 +591,9 @@ public class OneUIMediaCapsuleView extends View {
             startWaveAnimation();
         }
         syncCapsuleAnimPlayback();
+        if (mNeonController != null) {
+            mNeonController.syncPlayback();
+        }
     }
 
     @Override
@@ -497,6 +601,9 @@ public class OneUIMediaCapsuleView extends View {
         super.onDetachedFromWindow();
         stopWaveAnimation();
         syncCapsuleAnimPlayback();
+        if (mNeonController != null) {
+            mNeonController.stopLoop();
+        }
     }
 
     @Override
@@ -508,6 +615,9 @@ public class OneUIMediaCapsuleView extends View {
             stopWaveAnimation();
         }
         syncCapsuleAnimPlayback();
+        if (mNeonController != null) {
+            mNeonController.syncPlayback();
+        }
     }
 
     @Override
@@ -519,6 +629,9 @@ public class OneUIMediaCapsuleView extends View {
             stopWaveAnimation();
         }
         syncCapsuleAnimPlayback();
+        if (mNeonController != null) {
+            mNeonController.syncPlayback();
+        }
     }
 
     @Override
@@ -599,7 +712,7 @@ public class OneUIMediaCapsuleView extends View {
                     } finally {
                         canvas.restoreToCount(save);
                     }
-                    if (!mAnimPrebaked && mAnimStyle == ConfigManager.IMG_STYLE_VIGNETTE) {
+                    if (mAnimStyle == ConfigManager.IMG_STYLE_VIGNETTE) {
                         if (mAnimVigWidth != width) {
                             mAnimVigWidth = width;
                             float cx = width * 0.5f;
@@ -639,10 +752,12 @@ public class OneUIMediaCapsuleView extends View {
                 ((CapsulePreviewStage) getParent()).drawBlurredBackdrop(canvas, this, mBlurRadiusPx);
                 canvas.restoreToCount(backdropSave);
             }
-            if (mIsGradient && mGradShaderWidth != width) {
+            if (mIsGradient && (mGradShaderWidth != width || mGradShaderHeight != mCapsuleHeight)) {
                 mGradShaderWidth = width;
-                mBgPaint.setShader(new LinearGradient(0, 0, width, 0,
-                        mGradStart, mGradEnd, Shader.TileMode.CLAMP));
+                mGradShaderHeight = mCapsuleHeight;
+                mBgPaint.setShader(mGradVertical
+                        ? new LinearGradient(0, 0, 0, mCapsuleHeight, mGradStart, mGradEnd, Shader.TileMode.CLAMP)
+                        : new LinearGradient(0, 0, width, 0, mGradStart, mGradEnd, Shader.TileMode.CLAMP));
             }
             canvas.drawRoundRect(mCapsuleRect, radius, radius, mBgPaint);
 
@@ -655,18 +770,52 @@ public class OneUIMediaCapsuleView extends View {
             }
         }
 
-        // 3. Subtle Inner Stroke / Specular Diagonal Glass Border (1dp)
-        float halfStroke = dp(0.5f);
-        mStrokeRect.set(halfStroke, halfStroke, width - halfStroke, mCapsuleHeight - halfStroke);
-        if ((mIsBlur || mIsImage) && mSpecularStrokeWidthCached != width) {
-            mSpecularStrokeWidthCached = width;
-            mStrokePaint.setShader(mIsImage
-                    ? OneUiBlurSpec.createTintedSpecularBorderShader(
-                            halfStroke, halfStroke, width - halfStroke, mCapsuleHeight - halfStroke, mImageDomColor, 1.0f)
-                    : OneUiBlurSpec.createSpecularBorderShader(
-                            halfStroke, halfStroke, width - halfStroke, mCapsuleHeight - halfStroke, 1.0f));
+        // 2.5 Synced Lyrics Background Layer (behind album art, native title, waves & controls)
+        boolean previewInstrumentalGap = false;
+        if (mLyricsPreviewEnabled) {
+            if (mLyricsPreviewStartMs == 0L) {
+                mLyricsPreviewStartMs = android.os.SystemClock.uptimeMillis();
+            }
+            long posMs = (android.os.SystemClock.uptimeMillis() - mLyricsPreviewStartMs) % SAMPLE_LOOP_MS;
+            int lineIdx = LyricsSyncEngine.findActiveLineIndex(SAMPLE_TIMESTAMPS, posMs);
+            previewInstrumentalGap = LyricsSyncEngine.isInstrumentalGap(
+                    SAMPLE_TIMESTAMPS, SAMPLE_LYRICS, lineIdx, posMs);
+            if (!(previewInstrumentalGap && mLyricsShowTitleOnInstrumental)) {
+                boolean wordByWord = LyricsBackgroundRenderer.isWordByWordPreset(mLyricsPreviewPreset);
+                LyricsSyncEngine.ChunkSnapshot snap = LyricsSyncEngine.computeChunkSnapshot(
+                        SAMPLE_TIMESTAMPS, SAMPLE_LYRICS, null, lineIdx, posMs, wordByWord);
+                mLyricsBounds.set(0, 0, Math.round(width), Math.round(mCapsuleHeight));
+                float contentLeft = mAlbumLeftMargin + mAlbumSize + dp(8f);
+                mLyricsRenderer.draw(
+                        canvas,
+                        mLyricsBounds,
+                        radius,
+                        contentLeft,
+                        mNeonInsetPx,
+                        snap,
+                        mLyricsPreviewPreset,
+                        mTextPaint.getColor(),
+                        mLyricsAccentColor,
+                        mLyricsBgOpacity,
+                        mLyricsPreviewAnimate,
+                        1.0f);
+            }
         }
-        canvas.drawRoundRect(mStrokeRect, radius - halfStroke, radius - halfStroke, mStrokePaint);
+
+        // 3. Subtle Inner Stroke / Specular Diagonal Glass Border (1dp) - skipped when Neon Border is active
+        if (!mNeonEnabled) {
+            float halfStroke = dp(0.5f);
+            mStrokeRect.set(halfStroke, halfStroke, width - halfStroke, mCapsuleHeight - halfStroke);
+            if ((mIsBlur || mIsImage) && mSpecularStrokeWidthCached != width) {
+                mSpecularStrokeWidthCached = width;
+                mStrokePaint.setShader(mIsImage
+                        ? OneUiBlurSpec.createTintedSpecularBorderShader(
+                                halfStroke, halfStroke, width - halfStroke, mCapsuleHeight - halfStroke, mImageDomColor, 1.0f)
+                        : OneUiBlurSpec.createSpecularBorderShader(
+                                halfStroke, halfStroke, width - halfStroke, mCapsuleHeight - halfStroke, 1.0f));
+            }
+            canvas.drawRoundRect(mStrokeRect, radius - halfStroke, radius - halfStroke, mStrokePaint);
+        }
 
         // 4. Album Art (56dp circle, 14dp left margin, 14dp top margin)
         float albumLeft = mAlbumLeftMargin;
@@ -715,15 +864,19 @@ public class OneUIMediaCapsuleView extends View {
 
         canvas.restoreToCount(saveCount);
 
-        // 7. Song Title: "Greenpath • TAVATAAN"
-        float textY = dp(23f);
-        mTextPaint.setTextSize(rightWidth < dp(140f) ? sp(11.5f) : sp(13.5f));
-        canvas.drawText("Greenpath • TAVATAAN", controlsCenterX, textY, mTextPaint);
+        // 7. Song Title: "Greenpath • TAVATAAN" (always 100% native on top unless hidden by user)
+        if (!mHideTitle || (mLyricsPreviewEnabled && previewInstrumentalGap && mLyricsShowTitleOnInstrumental)) {
+            float textY = dp(23f);
+            mTextPaint.setTextSize(rightWidth < dp(140f) ? sp(11.5f) : sp(13.5f));
+            canvas.drawText("Greenpath • TAVATAAN", controlsCenterX, textY, mTextPaint);
+        }
 
         // 8. Playback Controls (Previous, Pause, Next)
-        float controlsCenterY = dp(49.0f);
-        float adaptiveSpacing = Math.min(mControlsSpacing, rightWidth * 0.28f);
-        drawPlaybackControls(canvas, controlsCenterX, controlsCenterY, adaptiveSpacing);
+        if (!mHideControls) {
+            float controlsCenterY = dp(49.0f);
+            float adaptiveSpacing = Math.min(mControlsSpacing, rightWidth * 0.28f);
+            drawPlaybackControls(canvas, controlsCenterX, controlsCenterY, adaptiveSpacing);
+        }
     }
 
     private void drawPlaybackControls(Canvas canvas, float centerX, float centerY, float spacing) {

@@ -1,19 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.tavataan.nowbarcolor"
-    android:versionCode="8"
-    android:versionName="3.1.0">
+    android:versionCode="9"
+    android:versionName="3.2.0">
 
     <uses-sdk
-        android:minSdkVersion="31"
+        android:minSdkVersion="35"
         android:targetSdkVersion="35" />
 
-    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <queries>
         <package android:name="com.samsung.android.app.aodservice" />
         <package android:name="com.samsung.android.app.clockpack" />
         <package android:name="com.android.systemui" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -22,7 +26,8 @@
         android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
         android:description="@string/module_desc"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        android:resizeableActivity="true"
+        android:theme="@style/Theme.NowBarColor"
         android:extractNativeLibs="false"
         android:allowBackup="true">
 
@@ -42,7 +47,8 @@
             android:name=".MainActivity"
             android:label="@string/app_name"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden">
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

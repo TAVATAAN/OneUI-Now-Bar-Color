@@ -13,6 +13,7 @@ import android.graphics.RenderNode;
 import android.graphics.Shader;
 import android.os.Build;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 /** Illustrative backdrop. The actual lockscreen material is rendered by Samsung.
@@ -26,12 +27,44 @@ final class CapsulePreviewStage extends FrameLayout {
     private boolean dirty = true;
     private boolean lastDark;
     private int lastBlurRadiusPx = -1;
+    private int maxCapsuleWidthPx = 0;
     private RenderNode backdrop;
 
     CapsulePreviewStage(Context context, int color) {
         super(context);
         baseColor = color | 0xff000000;
         setWillNotDraw(false);
+    }
+
+    void setMaxCapsuleWidthPx(int maxWidthPx) {
+        int clamped = Math.max(0, maxWidthPx);
+        if (this.maxCapsuleWidthPx != clamped) {
+            this.maxCapsuleWidthPx = clamped;
+            requestLayout();
+        }
+    }
+
+    @Override
+    protected void measureChildWithMargins(
+            View child,
+            int parentWidthMeasureSpec,
+            int widthUsed,
+            int parentHeightMeasureSpec,
+            int heightUsed) {
+        if (maxCapsuleWidthPx > 0 && MeasureSpec.getMode(parentWidthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+            int availW = Math.max(0, MeasureSpec.getSize(parentWidthMeasureSpec)
+                    - getPaddingLeft() - getPaddingRight() - widthUsed);
+            if (availW > maxCapsuleWidthPx) {
+                ViewGroup.LayoutParams rawLp = child.getLayoutParams();
+                int capW = maxCapsuleWidthPx;
+                int mode = (rawLp != null && rawLp.width == ViewGroup.LayoutParams.MATCH_PARENT)
+                        ? MeasureSpec.EXACTLY
+                        : MeasureSpec.AT_MOST;
+                parentWidthMeasureSpec = MeasureSpec.makeMeasureSpec(
+                        capW + getPaddingLeft() + getPaddingRight() + widthUsed, mode);
+            }
+        }
+        super.measureChildWithMargins(child, parentWidthMeasureSpec, widthUsed, parentHeightMeasureSpec, heightUsed);
     }
 
     void setBaseColor(int color) {

@@ -1,0 +1,73 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="128dp"
+    android:height="128dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <!-- Cuerpo rojo principal del sombrero -->
+    <path
+        android:fillColor="#EE0909"
+        android:pathData="M40,56 C46,48 54,44 64,37 C76,27 92,19 108,16 C116,14 123,17 130,25 C138,34 146,44 152,54 C157,61 163,65 165,73 C167,80 174,86 174,94 C174,102 164,107 159,115 C156,122 156,133 155,144 L138,144 C138,132 137,120 135,112 L40,56 Z" />
+
+    <!-- Pliegue superior izquierdo -->
+    <path
+        android:fillColor="#D40505"
+        android:pathData="M64,40 C78,30 94,22 109,18 C114,17 115,21 110,25 C100,30 85,35 72,43 C65,47 59,44 64,40 Z" />
+
+    <!-- Sombra central izquierda sobre el borde -->
+    <path
+        android:fillColor="#C60404"
+        android:pathData="M48,58 C62,48 78,38 94,35 C103,33 108,42 114,53 C119,63 128,72 137,79 L134,92 L48,58 Z" />
+
+    <!-- Pliegue profundo de la caída derecha -->
+    <path
+        android:fillColor="#B80303"
+        android:pathData="M124,25 C134,37 144,53 150,71 C155,85 156,99 152,115 C149,125 148,134 148,143 L140,143 C141,127 144,109 145,95 C145,81 140,67 132,57 C127,50 123,39 122,29 C121,26 123,24 124,25 Z" />
+
+    <!-- Brillo suave en la copa frontal -->
+    <path
+        android:fillAlpha="0.30"
+        android:fillColor="#FF2A2A"
+        android:pathData="M86,28 C98,21 108,19 114,22 C118,25 119,34 126,46 C132,56 138,68 134,74 C128,74 114,66 106,56 C98,46 92,38 82,34 C78,32 81,30 86,28 Z" />
+
+    <!-- Brillo suave en el pliegue exterior derecho -->
+    <path
+        android:fillAlpha="0.25"
+        android:fillColor="#FF2A2A"
+        android:pathData="M157,74 C164,81 170,88 169,95 C168,100 162,104 157,108 C156,102 158,94 157,86 C156,81 155,77 157,74 Z" />
+
+    <!-- Borde blanco esponjoso (base) -->
+    <path
+        android:fillColor="#EEF2F7"
+        android:pathData="M42,48 C47,46 52,48 56,49 C61,49 66,51 71,53 C76,54 82,56 88,58 C94,59 99,62 105,64 C111,66 117,69 123,72 C129,75 135,77 139,82 C142,86 142,92 142,97 C143,103 142,109 141,115 C140,121 138,127 133,130 C128,132 122,128 117,125 C110,121 102,116 94,112 C86,108 77,104 68,101 C59,97 49,95 40,93 C34,92 28,91 26,86 C24,81 26,75 28,69 C30,63 32,57 36,52 C38,50 40,49 42,48 Z" />
+
+    <!-- Sombra inferior del borde blanco -->
+    <path
+        android:fillAlpha="0.75"
+        android:fillColor="#DCE2EC"
+        android:pathData="M28,84 C38,87 54,90 74,95 C94,100 115,109 134,120 C138,113 140,104 140,95 C141,106 140,121 133,129 C127,131 118,125 106,118 C89,109 68,100 44,94 C34,92 27,90 26,85 C26,84 27,84 28,84 Z" />
+
+    <!-- Luz superior del borde blanco -->
+    <path
+        android:fillAlpha="0.80"
+        android:fillColor="#F7F9FC"
+        android:pathData="M44,52 C62,54 88,61 116,74 C124,78 130,83 134,88 C122,82 102,74 78,67 C58,61 42,60 35,66 C36,59 39,54 44,52 Z" />
+
+    <!-- Pompón blanco (base) -->
+    <path
+        android:fillColor="#EEF2F7"
+        android:pathData="M149,138 C155,138 161,140 165,144 C169,148 172,154 172,160 C172,166 170,172 166,177 C161,182 155,185 148,185 C142,185 136,182 132,177 C128,173 126,167 126,161 C126,154 129,148 134,143 C138,139 143,138 149,138 Z" />
+
+    <!-- Sombra suave del pompón -->
+    <path
+        android:fillAlpha="0.75"
+        android:fillColor="#DCE2EC"
+        android:pathData="M128,159 C128,171 137,181 149,182 C156,182 162,179 166,175 C161,181 155,184 148,184 C136,184 126,174 126,161 C126,156 128,152 130,148 C129,152 128,155 128,159 Z" />
+
+    <!-- Luz suave del pompón -->
+    <path
+        android:fillAlpha="0.70"
+        android:fillColor="#F8FAFD"
+        android:pathData="M148,141 C156,141 163,146 167,153 C168,156 168,160 167,163 C166,156 161,148 153,145 C149,144 146,143 144,142 C145,141 146,141 148,141 Z" />
+
+</vector>

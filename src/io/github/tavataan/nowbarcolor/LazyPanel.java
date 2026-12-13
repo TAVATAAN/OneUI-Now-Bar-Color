@@ -10,6 +10,7 @@ import io.github.libxposed.api.XposedInterface;
 
 final class LazyPanel {
  static final java.util.List<LazyPanel> active = new java.util.concurrent.CopyOnWriteArrayList<>();
+ static final Set<ClassLoader> INSTALLED_LOADERS = Collections.synchronizedSet(new HashSet<>());
  static volatile String status = "NOT_INSTALLED";
  volatile boolean disposed;
  static void cleanup() {
@@ -18,6 +19,7 @@ final class LazyPanel {
    panel.main.removeCallbacks(panel.settled);
   }
   active.clear();
+  INSTALLED_LOADERS.clear();
  }
 
  final WeakHashMap<View,Boolean> pending=new WeakHashMap<>();
@@ -26,38 +28,62 @@ final class LazyPanel {
  final Class<?> ongoing;
  final Method apply,item,expandedView;
  final Field expanded;
+ final int expandStateArgIndex;
  View current;
  Object currentItem;
  boolean touch,refresh,flushing;
  long last;
  int skipped;
  LazyPanel(Class<?> card, HookMap map)throws Exception{
+  this(card, map, 2);
+ }
+ LazyPanel(Class<?> card, HookMap map, int expandStateArgIndex)throws Exception{
   ongoing=card;apply=card.getDeclaredMethod(map.optimization("applyContent"));item=card.getMethod("getItem");
   Method ev = null;
   try { ev = card.getMethod("getExpandedView"); } catch (NoSuchMethodException ignored) {}
   expandedView = ev;
   expanded=card.getSuperclass().getDeclaredField(map.baseExpandField);expanded.setAccessible(true);
+  this.expandStateArgIndex = expandStateArgIndex;
+ }
+ private static Method resolveMethod(Class<?> cls, String name, Class<?>[] primary, Class<?>[] fallback) throws NoSuchMethodException {
+  try {
+   return cls.getDeclaredMethod(name, primary);
+  } catch (NoSuchMethodException e) {
+   return cls.getDeclaredMethod(name, fallback);
+  }
  }
  static void install(ClassLoader loader, HookMap map){
   java.util.List<XposedInterface.HookHandle> handles = new java.util.ArrayList<>();
   try{
    if(!Application.getProcessName().equals("com.android.systemui"))return;
+   if(loader == null || !INSTALLED_LOADERS.add(loader)) return;
    Class<?> s=loader.loadClass(map.stackViewClass);
    Class<?> c=loader.loadClass(map.optimization("ongoingClass"));
-   LazyPanel l=new LazyPanel(c, map);Class<?> b=c.getSuperclass(),i=l.item.getReturnType();
-   Method hook=NowBarHook.class.getDeclaredMethod("hookExecutable",Executable.class,XposedInterface.Hooker.class);hook.setAccessible(true);
-   Method[] ms={s.getDeclaredMethod(map.optimization("touchStart"),MotionEvent.class),s.getDeclaredMethod(map.stackRefreshMethod,CopyOnWriteArrayList.class),l.apply,
+   Class<?> b=c.getSuperclass(), i=c.getMethod("getItem").getReturnType();
+   Method stackRefresh = resolveMethod(s, map.stackRefreshMethod,
+    new Class<?>[]{CopyOnWriteArrayList.class},
+    new Class<?>[]{i, CopyOnWriteArrayList.class});
+   Method setExpandState;
+   int expandArgIdx = 2;
+   try {
+    setExpandState = b.getDeclaredMethod(map.baseSetExpandStateMethod, i, boolean.class, boolean.class);
+   } catch (NoSuchMethodException e) {
+    setExpandState = b.getDeclaredMethod(map.baseSetExpandStateMethod, boolean.class, boolean.class, i);
+    expandArgIdx = 0;
+   }
+   LazyPanel l=new LazyPanel(c, map, expandArgIdx);
+   Method[] ms={s.getDeclaredMethod(map.optimization("touchStart"),MotionEvent.class),stackRefresh,l.apply,
     i.getMethod("getOngoingExpandView"),s.getDeclaredMethod(map.optimization("cardClick"),s,View.class),b.getDeclaredMethod(map.baseExpandMethod,boolean.class),
-    b.getDeclaredMethod(map.baseSetExpandStateMethod,i,boolean.class,boolean.class),c.getMethod("onAttachedToWindow")};
+    setExpandState,c.getMethod("onAttachedToWindow")};
    for(int n=0;n<ms.length;n++){final int id=n;
-    XposedInterface.HookHandle handle = (XposedInterface.HookHandle)
-      hook.invoke(null,ms[n],(XposedInterface.Hooker)chain->l.run(id,chain));
-    if(handle == null) throw new IllegalStateException("Hook installation failed");
+    XposedInterface.HookHandle handle = NowBarHook.hookOptimizationExecutable(ms[n], chain -> l.run(id, chain));
+    if(handle == null) throw new IllegalStateException("Hook installation failed on " + ms[n].getName());
     handles.add(handle);
    }
    active.add(l); status = "ACTIVE";
    Log.i("LazyPanelTrial","installed");
   }catch(Exception e){
+   if(loader != null) INSTALLED_LOADERS.remove(loader);
    for (XposedInterface.HookHandle handle : handles) NowBarHook.removeOptimizationHook(handle);
    status = "SKIPPED: " + e.getClass().getSimpleName() + ": " + e.getMessage();
    Log.e("LazyPanelTrial","install",e);
@@ -85,7 +111,7 @@ final class LazyPanel {
   }
   if(id==4){flush((View)c.getArgs().get(1),"click");}
   else if(id==5 && Boolean.TRUE.equals(c.getArgs().get(0)))flush((View)self,"expand");
-  else if(id==6 && Boolean.TRUE.equals(c.getArgs().get(2)))flush((View)self,"state");
+  else if(id==6 && c.getArgs().size() > expandStateArgIndex && Boolean.TRUE.equals(c.getArgs().get(expandStateArgIndex)))flush((View)self,"state");
   else if(id==7 && SystemClock.uptimeMillis()-last>=220)flush((View)self,"attach");
   return c.proceed();
  }

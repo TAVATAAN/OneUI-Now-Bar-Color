@@ -46,6 +46,37 @@ public final class BatteryCapsulePolicy {
     }
 
     /**
+     * Returns {@code true} when native lockscreen charging text ({@code BATTERY} /
+     * {@code BATTERY_RESTING}) should be suppressed because the persistent charging capsule
+     * is enabled and active.
+     */
+    public static boolean shouldSuppressLockscreenChargingIndication(
+            boolean masterEnabled,
+            boolean categoryEnabled,
+            boolean keepEnabled,
+            boolean dismissedByUser) {
+        return masterEnabled && categoryEnabled && keepEnabled && !dismissedByUser;
+    }
+
+    public static boolean shouldSuppressLockscreenChargingIndication(
+            ConfigManager.Config cfg, boolean dismissedByUser) {
+        if (cfg == null) return false;
+        ConfigManager.CategoryConfig cc = cfg.categories.get(ConfigManager.CAT_BATTERY);
+        boolean catEnabled = cc == null || cc.enabled;
+        boolean keepEnabled = cc != null && cc.keepChargingCapsuleVisible;
+        return shouldSuppressLockscreenChargingIndication(
+                cfg.masterEnabled, catEnabled, keepEnabled, dismissedByUser);
+    }
+
+    /**
+     * Matches only Samsung's charging indication event types so biometrics, unlock guide,
+     * and owner info are never suppressed.
+     */
+    public static boolean isChargingIndicationEventTypeName(String enumName) {
+        return "BATTERY".equals(enumName) || "BATTERY_RESTING".equals(enumName);
+    }
+
+    /**
      * Uses {@code "battery_plugged_in"} only on initial plug-in insertion so Samsung's
      * 1.7s charging-speed intro animation does not replay on subsequent % updates.
      */

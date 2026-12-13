@@ -1,0 +1,50 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+
+    <!-- Relleno blanco de la barba -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M118,158 Q252,85 386,158 C428,205 432,272 396,322 Q395,308 390,294 C380,378 322,442 230,478 C232,436 210,404 174,376 C142,351 122,326 114,294 Q109,308 108,322 C72,272 76,205 118,158 Z" />
+
+    <!-- Sombra suave inferior de la barba -->
+    <path
+        android:fillColor="#E9ECEF"
+        android:pathData="M390,294 C380,378 322,442 230,478 C232,436 210,404 174,376 C142,351 122,326 114,294 C128,322 148,342 178,364 C214,390 232,418 238,452 C314,424 366,368 390,294 Z" />
+
+    <!-- Sombra proyectada por el bigote sobre la barba -->
+    <path
+        android:fillColor="#DCE0E5"
+        android:pathData="M114,168 C165,192 220,174 252,158 C284,174 339,192 390,168 L386,154 Q252,108 118,154 Z" />
+
+    <!-- Contorno negro de la barba -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="10"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M386,158 C428,205 432,272 396,322 Q395,308 390,294 C380,378 322,442 230,478 C232,436 210,404 174,376 C142,351 122,326 114,294 Q109,308 108,322 C72,272 76,205 118,158" />
+
+    <!-- Relleno blanco del bigote -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M252,86 C276,56 312,56 342,84 C378,108 424,104 452,64 C438,164 338,186 252,128 C166,186 66,164 52,64 C80,104 126,108 162,84 C192,56 228,56 252,86 Z" />
+
+    <!-- Sombra suave inferior del bigote -->
+    <path
+        android:fillColor="#E5E8EC"
+        android:pathData="M452,64 C438,164 338,186 252,128 C166,186 66,164 52,64 C74,146 168,164 252,112 C336,164 430,146 452,64 Z" />
+
+    <!-- Contorno negro del bigote -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="10"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M252,86 C276,56 312,56 342,84 C378,108 424,104 452,64 C438,164 338,186 252,128 C166,186 66,164 52,64 C80,104 126,108 162,84 C192,56 228,56 252,86 Z" />
+
+</vector>

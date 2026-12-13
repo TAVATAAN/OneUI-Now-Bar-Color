@@ -4,16 +4,18 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.provider.Settings;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -40,11 +42,15 @@ public class ConfigManager {
     public static final int SCRIM_GRADIENT = 1;
 
     public static final int DUOTONE_MONET = 0;
-    public static final int DUOTONE_CYBER = 1;
+    public static final int DUOTONE_MINT = 1;
     public static final int DUOTONE_SUNSET = 2;
-    public static final int DUOTONE_OCEAN = 3;
-    public static final int DUOTONE_CRIMSON = 4;
-    public static final int DUOTONE_COUNT = 5;
+    public static final int DUOTONE_CYBER = 3;
+    public static final int DUOTONE_FUCHSIA = 4;
+    public static final int DUOTONE_OCEAN = 5;
+    public static final int DUOTONE_AMBER = 6;
+    public static final int DUOTONE_CRIMSON = 7;
+    public static final int DUOTONE_NOIR = 8;
+    public static final int DUOTONE_COUNT = 9;
 
     public static final int DEFAULT_IMAGE_SCRIM = 40;
     public static final int MAX_IMAGE_SCRIM = 80;
@@ -78,7 +84,7 @@ public class ConfigManager {
     }
 
     public static int clampDuotonePreset(int v) {
-        return Math.max(0, Math.min(DUOTONE_COUNT - 1, v));
+        return (v >= 0 && v < DUOTONE_COUNT) ? v : DUOTONE_MONET;
     }
 
     public static float clampCropZoom(float z) {
@@ -240,6 +246,7 @@ public class ConfigManager {
         public int customColorMode = MODE_FIXED_COLOR;
         public int customGradientStart = 0xFF1477FF;
         public int customGradientEnd = 0xFF9D4EDD;
+        public boolean customGradientVertical = false;
         public long customImageRev = 0L;
         public int customImageStyle = IMG_STYLE_ORIGINAL;
         public int customImageBlurPercent = DEFAULT_IMAGE_BLUR;
@@ -308,6 +315,7 @@ public class ConfigManager {
         public int globalColor = 0xFF1E88E5;
         public int gradientStartColor = 0xFF1477FF;
         public int gradientEndColor = 0xFF9D4EDD;
+        public boolean gradientVertical = false;
         public long imageRev = 0L;
         public int imageStyle = IMG_STYLE_ORIGINAL;
         public int imageBlurPercent = DEFAULT_IMAGE_BLUR;
@@ -325,6 +333,39 @@ public class ConfigManager {
         public int cachedWallpaperSecondary = 0xFF3949AB;
         public int cachedWallpaperAccent = 0xFF00ACC1;
         public int cachedWallpaperBottom = 0xFF1565C0;
+
+        // Neon Border (combinable overlay layer, disabled by default)
+        public boolean neonEnabled = false;
+        public int neonPreset = NeonBorderSpec.PRESET_GALAXY_AI;
+        public int neonMode = NeonBorderSpec.MODE_CONTINUOUS;
+        public int neonDirection = NeonBorderSpec.DIR_CW;
+        public float neonSpeed = 1.0f;
+        public float neonThicknessDp = 2.5f;
+        public int neonGlow = 65;
+        public int neonTail = 100;
+        public int neonSaturation = 110;
+        public int neonFps = NeonBorderSpec.FPS_30;
+        public boolean neonAdaptive = false;
+        public int[] neonColors = NeonBorderSpec.getPreset(NeonBorderSpec.PRESET_GALAXY_AI).copyColors();
+
+        // Synced Lyrics on Media capsule (disabled by default)
+        public boolean lyricsEnabled = false;
+        public int lyricsStylePreset = LyricsBackgroundRenderer.PRESET_KINETIC_3D_TUNNEL;
+        public int lyricsBgOpacity = LyricsBackgroundRenderer.DEFAULT_BG_OPACITY; // 10..75
+        public int lyricsOffsetMs = 0; // -2000..+2000
+        public int lyricsPauseBehavior = 0; // 0 = hide on pause, 1 = freeze current line
+        public boolean lyricsShowTitleOnInstrumental = true;
+        public boolean lyricsAnimateTransitions = true;
+        public boolean allowPlainLyricsFallback = true;
+        public boolean hideMediaTitle = false;
+        public boolean hideMediaControls = false;
+        public boolean ignoredLyricsPackagesCustomized = false;
+        public final Set<String> ignoredLyricsPackages = LyricsPackageFilter.createDefaultIgnoredPackages();
+
+        // Lockscreen screen-off timeout extension (+10s)
+        public boolean extendLockscreenTimeout = false;
+        public boolean extendLockscreenTimeoutOnlyWithMedia = true;
+
         public final Map<String, CategoryConfig> categories = new LinkedHashMap<>();
 
         public Config() {
@@ -340,6 +381,30 @@ public class ConfigManager {
                 categories.put(id, cc);
             }
             return cc;
+        }
+
+        public void setIgnoredLyricsPackage(String packageName, boolean ignored) {
+            String norm = LyricsPackageFilter.normalizePackage(packageName);
+            if (norm.isEmpty()) {
+                return;
+            }
+            ignoredLyricsPackagesCustomized = true;
+            if (ignored) {
+                ignoredLyricsPackages.add(norm);
+            } else {
+                ignoredLyricsPackages.remove(norm);
+            }
+        }
+
+        public void clearIgnoredLyricsPackages() {
+            ignoredLyricsPackagesCustomized = true;
+            ignoredLyricsPackages.clear();
+        }
+
+        public void resetIgnoredLyricsPackagesToDefault() {
+            ignoredLyricsPackagesCustomized = false;
+            ignoredLyricsPackages.clear();
+            ignoredLyricsPackages.addAll(LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES);
         }
 
         public int resolveGlobalBaseRgb(Integer liveWallpaperColor) {
@@ -543,6 +608,14 @@ public class ConfigManager {
             return resolveGlobalGradientArgb();
         }
 
+        public boolean resolveGradientVerticalForCategory(String categoryId) {
+            CategoryConfig cc = getCategory(categoryId);
+            if (cc != null && cc.useCustomColor) {
+                return cc.customColorMode == MODE_GRADIENT && cc.customGradientVertical;
+            }
+            return colorMode == MODE_GRADIENT && gradientVertical;
+        }
+
         public int resolveBlurRadiusPx() {
             return OneUiBlurSpec.radiusPxFromPercent(blurIntensity);
         }
@@ -584,6 +657,37 @@ public class ConfigManager {
             return resolveGlobalBlurGradientArgb();
         }
 
+        public void applyNeonPreset(int presetId) {
+            int clamped = NeonBorderSpec.clampPreset(presetId);
+            if (clamped == NeonBorderSpec.PRESET_CUSTOM) {
+                neonPreset = NeonBorderSpec.PRESET_CUSTOM;
+                return;
+            }
+            NeonBorderSpec.Preset p = NeonBorderSpec.getPreset(clamped);
+            neonPreset = p.id;
+            neonMode = p.mode;
+            neonDirection = p.direction;
+            neonSpeed = p.speed;
+            neonThicknessDp = p.thicknessDp;
+            neonGlow = p.glow;
+            neonTail = p.tail;
+            neonSaturation = p.saturation;
+            neonAdaptive = p.adaptive;
+            neonColors = p.copyColors();
+        }
+
+        public int[] resolveNeonPalette(int fallbackCapsuleColor) {
+            if (neonAdaptive) {
+                return NeonBorderSpec.buildAdaptivePalette(
+                        cachedWallpaperPrimary,
+                        cachedWallpaperSecondary,
+                        cachedWallpaperAccent,
+                        cachedWallpaperBottom,
+                        fallbackCapsuleColor);
+            }
+            return NeonBorderSpec.sanitizePalette(neonColors);
+        }
+
         public String toJsonString() {
             try {
                 JSONObject root = new JSONObject();
@@ -598,6 +702,7 @@ public class ConfigManager {
                 root.put("globalColor", globalColor);
                 root.put("gradientStartColor", gradientStartColor);
                 root.put("gradientEndColor", gradientEndColor);
+                root.put("gradientVertical", gradientVertical);
                 root.put("imageRev", imageRev);
                 root.put("imageStyle", imageStyle);
                 root.put("imageBlurPercent", imageBlurPercent);
@@ -616,6 +721,41 @@ public class ConfigManager {
                 root.put("cachedWallpaperAccent", cachedWallpaperAccent);
                 root.put("cachedWallpaperBottom", cachedWallpaperBottom);
 
+                root.put("neonEnabled", neonEnabled);
+                root.put("neonPreset", NeonBorderSpec.clampPreset(neonPreset));
+                root.put("neonMode", NeonBorderSpec.clampMode(neonMode));
+                root.put("neonDirection", NeonBorderSpec.clampDirection(neonDirection));
+                root.put("neonSpeed", NeonBorderSpec.clampSpeed(neonSpeed));
+                root.put("neonThicknessDp", NeonBorderSpec.clampThicknessDp(neonThicknessDp));
+                root.put("neonGlow", NeonBorderSpec.clampGlow(neonGlow));
+                root.put("neonTail", NeonBorderSpec.clampTail(neonTail));
+                root.put("neonSaturation", NeonBorderSpec.clampSaturation(neonSaturation));
+                root.put("neonFps", NeonBorderSpec.normalizeFps(neonFps));
+                root.put("neonAdaptive", neonAdaptive);
+                root.put("neonColors", NeonBorderSpec.encodeColorsCsv(neonColors));
+
+                root.put("lyricsEnabled", lyricsEnabled);
+                root.put("lyricsStylePreset", LyricsBackgroundRenderer.clampPreset(lyricsStylePreset));
+                root.put("lyricsBgOpacity", LyricsBackgroundRenderer.clampBgOpacity(lyricsBgOpacity));
+                root.put("lyricsOffsetMs", Math.max(-2000, Math.min(2000, lyricsOffsetMs)));
+                root.put("lyricsPauseBehavior", lyricsPauseBehavior == 1 ? 1 : 0);
+                root.put("lyricsShowTitleOnInstrumental", lyricsShowTitleOnInstrumental);
+                root.put("lyricsAnimateTransitions", lyricsAnimateTransitions);
+                root.put("allowPlainLyricsFallback", allowPlainLyricsFallback);
+                root.put("hideMediaTitle", hideMediaTitle);
+                root.put("hideMediaControls", hideMediaControls);
+                root.put("ignoredLyricsPackagesCustomized", ignoredLyricsPackagesCustomized);
+                JSONArray ignoredArr = new JSONArray();
+                for (String pkg : ignoredLyricsPackages) {
+                    String norm = LyricsPackageFilter.normalizePackage(pkg);
+                    if (!norm.isEmpty()) {
+                        ignoredArr.put(norm);
+                    }
+                }
+                root.put("ignoredLyricsPackages", ignoredArr);
+                root.put("extendLockscreenTimeout", extendLockscreenTimeout);
+                root.put("extendLockscreenTimeoutOnlyWithMedia", extendLockscreenTimeoutOnlyWithMedia);
+
                 JSONObject catsObj = new JSONObject();
                 for (Map.Entry<String, CategoryConfig> entry : categories.entrySet()) {
                     JSONObject cObj = new JSONObject();
@@ -628,6 +768,7 @@ public class ConfigManager {
                     cObj.put("customColorMode", cc.customColorMode);
                     cObj.put("customGradientStart", cc.customGradientStart);
                     cObj.put("customGradientEnd", cc.customGradientEnd);
+                    cObj.put("customGradientVertical", cc.customGradientVertical);
                     cObj.put("customImageRev", cc.customImageRev);
                     cObj.put("customImageStyle", cc.customImageStyle);
                     cObj.put("customImageBlurPercent", cc.customImageBlurPercent);
@@ -672,6 +813,7 @@ public class ConfigManager {
                 cfg.globalColor = root.optInt("globalColor", 0xFF1E88E5);
                 cfg.gradientStartColor = root.optInt("gradientStartColor", 0xFF1477FF);
                 cfg.gradientEndColor = root.optInt("gradientEndColor", 0xFF9D4EDD);
+                cfg.gradientVertical = root.optBoolean("gradientVertical", false);
                 cfg.imageRev = Math.max(0L, root.optLong("imageRev", 0L));
                 cfg.imageStyle = clampImageStyle(root.optInt("imageStyle", IMG_STYLE_ORIGINAL));
                 cfg.imageBlurPercent = clampImageBlurPercent(root.optInt("imageBlurPercent", DEFAULT_IMAGE_BLUR));
@@ -690,6 +832,48 @@ public class ConfigManager {
                 cfg.cachedWallpaperAccent = root.optInt("cachedWallpaperAccent", 0xFF00ACC1);
                 cfg.cachedWallpaperBottom = root.optInt("cachedWallpaperBottom", 0xFF1565C0);
 
+                cfg.neonEnabled = root.optBoolean("neonEnabled", false);
+                cfg.neonPreset = NeonBorderSpec.clampPreset(root.optInt("neonPreset", NeonBorderSpec.PRESET_GALAXY_AI));
+                cfg.neonMode = NeonBorderSpec.clampMode(root.optInt("neonMode", NeonBorderSpec.MODE_CONTINUOUS));
+                cfg.neonDirection = NeonBorderSpec.clampDirection(root.optInt("neonDirection", NeonBorderSpec.DIR_CW));
+                cfg.neonSpeed = NeonBorderSpec.clampSpeed((float) root.optDouble("neonSpeed", 1.0));
+                cfg.neonThicknessDp = NeonBorderSpec.clampThicknessDp((float) root.optDouble("neonThicknessDp", 2.5));
+                cfg.neonGlow = NeonBorderSpec.clampGlow(root.optInt("neonGlow", 65));
+                cfg.neonTail = NeonBorderSpec.clampTail(root.optInt("neonTail", 100));
+                cfg.neonSaturation = NeonBorderSpec.clampSaturation(root.optInt("neonSaturation", 110));
+                cfg.neonFps = NeonBorderSpec.normalizeFps(root.optInt("neonFps", NeonBorderSpec.FPS_30));
+                cfg.neonAdaptive = root.optBoolean("neonAdaptive", false);
+                cfg.neonColors = NeonBorderSpec.decodeColorsCsv(root.optString("neonColors", ""));
+
+                cfg.lyricsEnabled = root.optBoolean("lyricsEnabled", false);
+                cfg.lyricsStylePreset = LyricsBackgroundRenderer.clampPreset(
+                        root.optInt("lyricsStylePreset", LyricsBackgroundRenderer.PRESET_KINETIC_3D_TUNNEL));
+                cfg.lyricsBgOpacity = LyricsBackgroundRenderer.clampBgOpacity(
+                        root.optInt("lyricsBgOpacity", LyricsBackgroundRenderer.DEFAULT_BG_OPACITY));
+                cfg.lyricsOffsetMs = Math.max(-2000, Math.min(2000, root.optInt("lyricsOffsetMs", 0)));
+                cfg.lyricsPauseBehavior = root.optInt("lyricsPauseBehavior", 0) == 1 ? 1 : 0;
+                cfg.lyricsShowTitleOnInstrumental = root.optBoolean("lyricsShowTitleOnInstrumental", true);
+                cfg.lyricsAnimateTransitions = root.optBoolean("lyricsAnimateTransitions", true);
+                cfg.allowPlainLyricsFallback = root.optBoolean("allowPlainLyricsFallback", true);
+                cfg.hideMediaTitle = root.optBoolean("hideMediaTitle", false);
+                cfg.hideMediaControls = root.optBoolean("hideMediaControls", false);
+                cfg.ignoredLyricsPackagesCustomized = root.optBoolean(
+                        "ignoredLyricsPackagesCustomized", root.has("ignoredLyricsPackages"));
+                if (cfg.ignoredLyricsPackagesCustomized || root.has("ignoredLyricsPackages")) {
+                    cfg.ignoredLyricsPackages.clear();
+                    JSONArray ignoredArr = root.optJSONArray("ignoredLyricsPackages");
+                    if (ignoredArr != null) {
+                        for (int i = 0; i < ignoredArr.length(); i++) {
+                            String norm = LyricsPackageFilter.normalizePackage(ignoredArr.optString(i, ""));
+                            if (!norm.isEmpty()) {
+                                cfg.ignoredLyricsPackages.add(norm);
+                            }
+                        }
+                    }
+                }
+                cfg.extendLockscreenTimeout = root.optBoolean("extendLockscreenTimeout", false);
+                cfg.extendLockscreenTimeoutOnlyWithMedia = root.optBoolean("extendLockscreenTimeoutOnlyWithMedia", true);
+
                 JSONObject catsObj = root.optJSONObject("categories");
                 if (catsObj != null) {
                     for (CategoryMeta meta : ALL_CATEGORIES) {
@@ -704,6 +888,7 @@ public class ConfigManager {
                             cc.customColorMode = cObj.optInt("customColorMode", MODE_FIXED_COLOR);
                             cc.customGradientStart = cObj.optInt("customGradientStart", 0xFF1477FF);
                             cc.customGradientEnd = cObj.optInt("customGradientEnd", 0xFF9D4EDD);
+                            cc.customGradientVertical = cObj.optBoolean("customGradientVertical", false);
                             cc.customImageRev = Math.max(0L, cObj.optLong("customImageRev", 0L));
                             cc.customImageStyle = clampImageStyle(cObj.optInt("customImageStyle", IMG_STYLE_ORIGINAL));
                             cc.customImageBlurPercent = clampImageBlurPercent(cObj.optInt("customImageBlurPercent", DEFAULT_IMAGE_BLUR));
@@ -767,19 +952,6 @@ public class ConfigManager {
                 }
             }
         } catch (Throwable ignored) {}
-
-        // 2. Fallback to Settings.System / Settings.Global
-        try {
-            String json = Settings.System.getString(context.getContentResolver(), SETTINGS_KEY);
-            if (json == null || json.isEmpty()) {
-                json = Settings.Global.getString(context.getContentResolver(), SETTINGS_KEY);
-            }
-            if (json != null && !json.isEmpty()) {
-                return Config.fromJsonString(json);
-            }
-        } catch (Throwable t) {
-            Log.e(TAG, "loadFromSystemSettings error", t);
-        }
         return new Config();
     }
 
@@ -799,12 +971,7 @@ public class ConfigManager {
 
         if (context == null) return;
 
-        // 2. Write to Settings.System (WRITE_SETTINGS is granted via appops)
-        try {
-            Settings.System.putString(context.getContentResolver(), SETTINGS_KEY, json);
-        } catch (Throwable ignored) {}
-
-        // 3. Notify ContentObservers on NowBarConfigProvider
+        // 2. Notify ContentObservers on NowBarConfigProvider
         try {
             context.getContentResolver().notifyChange(NowBarConfigProvider.CONTENT_URI, null);
         } catch (Throwable ignored) {}

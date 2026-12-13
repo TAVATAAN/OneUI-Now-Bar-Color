@@ -215,6 +215,15 @@ public final class AodScanner {
                                     .paramTypes("com.android.systemui.plugins.keyguardstatusview.NowBarItem", "boolean", "boolean")
                                     .usingStrings("setExpandState ")),
                             "baseSetExpandStateMethod", statuses);
+                    if (baseSetExpandStateMethod == null) {
+                        baseSetExpandStateMethod = findUniqueMethod(baseCd, FindMethod.create()
+                                .matcher(new MethodMatcher()
+                                        .modifiers(Modifier.PUBLIC)
+                                        .returnType("void")
+                                        .paramTypes("boolean", "boolean", "com.android.systemui.plugins.keyguardstatusview.NowBarItem")
+                                        .usingStrings("setExpandState ")),
+                                "baseSetExpandStateMethod", statuses);
+                    }
 
                     baseDarkModeMethod = findUniqueMethod(baseCd, FindMethod.create()
                             .matcher(new MethodMatcher()
@@ -265,6 +274,15 @@ public final class AodScanner {
                                     .returnType("void")
                                     .paramTypes("java.util.concurrent.CopyOnWriteArrayList")),
                             "stackRefreshMethod", statuses);
+                    if (stackRefreshMethod == null) {
+                        stackRefreshMethod = findUniqueMethod(stackCd, FindMethod.create()
+                                .matcher(new MethodMatcher()
+                                        .modifiers(Modifier.PUBLIC)
+                                        .returnType("void")
+                                        .paramTypes("com.android.systemui.plugins.keyguardstatusview.NowBarItem", "java.util.concurrent.CopyOnWriteArrayList")
+                                        .usingStrings("refreshAllViews")),
+                                "stackRefreshMethod", statuses);
+                    }
                 } else {
                     statuses.put("stackRefreshMethod", "SKIPPED(stackViewClass missing)");
                 }
@@ -328,6 +346,15 @@ public final class AodScanner {
                                     .paramTypes(briefCardClass, "boolean")
                                     .usingStrings("applyBlurToSettingCard isBlur:")),
                             "briefResetBgMethod", statuses);
+                    if (briefResetBgMethod == null) {
+                        briefResetBgMethod = findUniqueMethod(briefCd, FindMethod.create()
+                                .matcher(new MethodMatcher()
+                                        .modifiers(Modifier.PUBLIC)
+                                        .returnType("void")
+                                        .paramTypes("float", "boolean")
+                                        .usingStrings("applyBlurToSettingCard isBlur:")),
+                                "briefResetBgMethod", statuses);
+                    }
                 } else if (verCode > 0L && verCode < NowBarAdapterFactory.ONE_UI_85_AOD_MIN_VERSION
                         && "MISSING(0)".equals(statuses.get("briefCardClass"))) {
                     String naReason = HookMap.STATUS_NA_PREFIX + " (OneUI <8.5)";
@@ -353,6 +380,15 @@ public final class AodScanner {
                                     .paramTypes("int", "int")
                                     .usingStrings("showGradientView  adjustX :")),
                             "gradHideMethod", statuses);
+                    if (gradHideMethod == null) {
+                        gradHideMethod = findUniqueMethod(gradCd, FindMethod.create()
+                                .matcher(new MethodMatcher()
+                                        .modifiers(Modifier.PUBLIC)
+                                        .returnType("void")
+                                        .paramTypes("float", "float", "boolean")
+                                        .usingStrings("glow card=")),
+                                "gradHideMethod", statuses);
+                    }
                 } else {
                     statuses.put("gradHideMethod", "SKIPPED(gradViewClass missing)");
                 }
@@ -363,7 +399,7 @@ public final class AodScanner {
                         "settingsHelperClass", statuses);
                 String settingsHelperClass = settingsCd != null ? settingsCd.getName() : null;
                 String showNotiLockscreenMethod = resolveShowNotiLockscreenMethod(
-                        bridge, settingsHelperClass, statuses);
+                        bridge, settingsCd, settingsHelperClass, statuses);
 
                 Map<String, String> optimizationSymbols = new LinkedHashMap<>();
                 ClassData ongoing = findUniqueClass(bridge, FindClass.create()
@@ -733,47 +769,256 @@ public final class AodScanner {
     }
 
     /**
-     * Resolves SettingsHelper.A() via AODCommonUtils ("isAODNotificationEnabled: AOD - "),
-     * which uniquely invokes SettingsHelper's zero-arg boolean notification visibility check.
+     * Resolves {@code SettingsHelper}'s zero-arg boolean lockscreen notification check ({@code A()}),
+     * tracing the {@code LOCK_SCREEN_SHOW_NOTIFICATIONS} key field initialized in
+     * {@code SettingsHelper.<clinit>} and intersecting with NowBar/AOD notification callers when
+     * multiple aliases (e.g. Phone vs SubUI/NIO getters) read the same key.
      */
-    private static String resolveShowNotiLockscreenMethod(
-            DexKitBridge bridge, String settingsHelperClass, Map<String, String> statuses) {
-        if (settingsHelperClass == null) {
+    static String resolveShowNotiLockscreenMethod(
+            DexKitBridge bridge, ClassData settingsCd, String settingsHelperClass, Map<String, String> statuses) {
+        if (settingsHelperClass == null || settingsCd == null) {
             statuses.put("showNotiLockscreenMethod", "SKIPPED(settingsHelperClass missing)");
             return null;
         }
+        Set<String> tracedCandidates = resolveShowNotiLockscreenByKeyField(
+                bridge, settingsCd, settingsHelperClass);
+        if (tracedCandidates.size() == 1) {
+            statuses.put("showNotiLockscreenMethod", "OK");
+            return tracedCandidates.iterator().next();
+        }
+
+        Set<String> firstAmbiguous = tracedCandidates.size() > 1 ? tracedCandidates : null;
+        String[] callerMarkers = {
+                "isAODNotificationEnabled: AOD - ",
+                "registerItemUpdateReceiver",
+                "com.samsung.android.intent.action.NOW_BAR_CONTENTS",
+                "lock_screen_show_notifications_on_keyguard"
+        };
+        for (int m = 0; m < callerMarkers.length; m++) {
+            Set<String> candidates = findNoArgBooleanInvokesByCallerMarker(
+                    bridge, callerMarkers[m], settingsHelperClass, m == 0);
+            if (!tracedCandidates.isEmpty()) {
+                candidates.retainAll(tracedCandidates);
+            }
+            if (candidates.size() == 1) {
+                statuses.put("showNotiLockscreenMethod", "OK");
+                return candidates.iterator().next();
+            }
+            if (candidates.size() > 1 && firstAmbiguous == null) {
+                firstAmbiguous = candidates;
+            }
+        }
+
+        if (firstAmbiguous != null) {
+            return selectUniqueCandidate(firstAmbiguous, "showNotiLockscreenMethod", statuses);
+        }
+        statuses.put("showNotiLockscreenMethod", "MISSING(0)");
+        return null;
+    }
+
+    private static Set<String> findNoArgBooleanInvokesByCallerMarker(
+            DexKitBridge bridge, String marker, String targetClass, boolean allowGlobalFallback) {
         MethodDataList callers = bridge.findMethod(FindMethod.create()
                 .searchPackages(SEARCH_PKG)
-                .matcher(new MethodMatcher().usingStrings("isAODNotificationEnabled: AOD - ")));
-        if (callers == null || callers.isEmpty()) {
+                .matcher(new MethodMatcher().usingStrings(marker)));
+        if ((callers == null || callers.isEmpty()) && allowGlobalFallback) {
             callers = bridge.findMethod(FindMethod.create()
-                    .matcher(new MethodMatcher().usingStrings("isAODNotificationEnabled: AOD - ")));
+                    .matcher(new MethodMatcher().usingStrings(marker)));
         }
-        if (callers == null || callers.isEmpty()) {
-            callers = bridge.findMethod(FindMethod.create()
-                    .searchPackages(SEARCH_PKG)
-                    .matcher(new MethodMatcher().usingStrings("lock_screen_show_notifications_on_keyguard")));
+        return collectNoArgBooleanInvokes(callers, targetClass);
+    }
+
+    private static Set<String> resolveShowNotiLockscreenByKeyField(
+            DexKitBridge bridge, ClassData settingsCd, String settingsHelperClass) {
+        MethodDataList keyInitMethods = bridge.findMethod(FindMethod.create()
+                .matcher(new MethodMatcher().usingStrings("LOCK_SCREEN_SHOW_NOTIFICATIONS")));
+        Set<String> holderWrittenFields = collectWrittenStringFieldKeys(keyInitMethods);
+        if (holderWrittenFields.isEmpty()) {
+            return new LinkedHashSet<>();
         }
-        if (callers == null || callers.isEmpty()) {
-            statuses.put("showNotiLockscreenMethod", "MISSING(0)");
-            return null;
+        Set<String> pairedShFields = findSettingsFieldsPairedWithHolder(
+                settingsCd, settingsHelperClass, holderWrittenFields);
+        if (pairedShFields.isEmpty()) {
+            return new LinkedHashSet<>();
+        }
+
+        MethodDataList getters = settingsCd.findMethod(FindMethod.create()
+                .matcher(new MethodMatcher().returnType("boolean").paramCount(0)));
+        if (getters == null || getters.isEmpty()) {
+            return new LinkedHashSet<>();
+        }
+
+        Map<String, Set<String>> gettersByField = new LinkedHashMap<>();
+        Set<String> excludedShFields = new LinkedHashSet<>();
+        Set<String> positiveShFields = new LinkedHashSet<>();
+        for (int i = 0; i < getters.size(); i++) {
+            MethodData getter = getters.get(i);
+            String readField = findFirstReadSettingsStringField(getter, settingsHelperClass, pairedShFields);
+            if (readField == null) continue;
+            gettersByField.computeIfAbsent(readField, k -> new LinkedHashSet<>()).add(getter.getMethodName());
+
+            int classification = classifySettingsGetterCallers(getter);
+            if (classification < 0) {
+                excludedShFields.add(readField);
+            } else if (classification > 0) {
+                positiveShFields.add(readField);
+            }
+        }
+
+        Set<String> targetFields = new LinkedHashSet<>();
+        for (String shField : gettersByField.keySet()) {
+            if (!excludedShFields.contains(shField)
+                    && (positiveShFields.isEmpty() || positiveShFields.contains(shField))) {
+                targetFields.add(shField);
+            }
+        }
+        if (targetFields.isEmpty()) {
+            for (String shField : gettersByField.keySet()) {
+                if (!excludedShFields.contains(shField)) {
+                    targetFields.add(shField);
+                }
+            }
         }
 
         Set<String> candidates = new LinkedHashSet<>();
+        for (String shField : targetFields) {
+            Set<String> methods = gettersByField.get(shField);
+            if (methods != null) {
+                candidates.addAll(methods);
+            }
+        }
+        return candidates;
+    }
+
+    private static Set<String> collectWrittenStringFieldKeys(MethodDataList methods) {
+        Set<String> written = new LinkedHashSet<>();
+        if (methods == null) return written;
+        for (int i = 0; i < methods.size(); i++) {
+            MethodData md = methods.get(i);
+            String owner = md.getDeclaredClassName();
+            List<UsingFieldData> fields = md.getUsingFields();
+            if (fields == null) continue;
+            for (int j = 0; j < fields.size(); j++) {
+                UsingFieldData uf = fields.get(j);
+                FieldData fd = uf.getField();
+                if (uf.getUsingType().isWrite()
+                        && owner.equals(fd.getDeclaredClassName())
+                        && "java.lang.String".equals(fd.getTypeName())) {
+                    written.add(fd.getDeclaredClassName() + "#" + fd.getFieldName());
+                }
+            }
+        }
+        return written;
+    }
+
+    private static Set<String> findSettingsFieldsPairedWithHolder(
+            ClassData settingsCd, String settingsHelperClass, Set<String> holderWrittenFields) {
+        Set<String> paired = new LinkedHashSet<>();
+        MethodDataList clinits = settingsCd.findMethod(FindMethod.create()
+                .matcher(new MethodMatcher().name("<clinit>")));
+        if (clinits == null || clinits.isEmpty()) return paired;
+
+        for (int i = 0; i < clinits.size(); i++) {
+            List<UsingFieldData> fields = clinits.get(i).getUsingFields();
+            if (fields == null) continue;
+            boolean sawHolderRead = false;
+            for (int j = 0; j < fields.size(); j++) {
+                UsingFieldData uf = fields.get(j);
+                FieldData fd = uf.getField();
+                if (uf.getUsingType().isRead()) {
+                    String key = fd.getDeclaredClassName() + "#" + fd.getFieldName();
+                    sawHolderRead = holderWrittenFields.contains(key);
+                } else if (uf.getUsingType().isWrite()) {
+                    if (sawHolderRead
+                            && settingsHelperClass.equals(fd.getDeclaredClassName())
+                            && "java.lang.String".equals(fd.getTypeName())) {
+                        paired.add(fd.getFieldName());
+                    }
+                    sawHolderRead = false;
+                }
+            }
+        }
+        return paired;
+    }
+
+    private static String findFirstReadSettingsStringField(
+            MethodData getter, String settingsHelperClass, Set<String> candidateFields) {
+        List<UsingFieldData> fields = getter.getUsingFields();
+        if (fields == null) return null;
+        for (int i = 0; i < fields.size(); i++) {
+            UsingFieldData uf = fields.get(i);
+            FieldData fd = uf.getField();
+            if (uf.getUsingType().isRead()
+                    && settingsHelperClass.equals(fd.getDeclaredClassName())
+                    && "java.lang.String".equals(fd.getTypeName())
+                    && candidateFields.contains(fd.getFieldName())) {
+                return fd.getFieldName();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Classifies a getter reading a {@code SettingsHelper} holder-initialized string field:
+     * {@code -1} if called by clock-contrast/battery/setup paths, {@code +1} if called by
+     * lockscreen/AOD notification paths, or {@code 0} if ambiguous/callerless.
+     */
+    private static int classifySettingsGetterCallers(MethodData getter) {
+        MethodDataList callers = getter.getCallers();
+        if (callers == null || callers.isEmpty()) return 0;
+        boolean hasNoti = false;
+        for (int i = 0; i < callers.size(); i++) {
+            MethodData caller = callers.get(i);
+            String cls = caller.getDeclaredClassName();
+            if ("com.samsung.android.app.facewidget.utils.KeyguardClockProvider".equals(cls)
+                    || cls.startsWith("com.samsung.android.uniform.widget.battery.")) {
+                return -1;
+            }
+            List<String> strs = caller.getUsingStrings();
+            if (strs != null) {
+                for (int s = 0; s < strs.size(); s++) {
+                    String st = strs.get(s);
+                    if (st.startsWith("calculateIsClockBlurEffectEnabled")
+                            || st.contains("isNotPaletteInHighContrastFont")
+                            || st.contains("user_setup_complete")) {
+                        return -1;
+                    }
+                    if ("onChange: lockScreenShowNotifications=".equals(st)
+                            || "subscreen_show_notification".equals(st)
+                            || "cover_screen_show_notification".equals(st)
+                            || "isAODNotificationEnabled: AOD - ".equals(st)
+                            || "com.samsung.android.intent.action.NOW_BAR_CONTENTS".equals(st)) {
+                        hasNoti = true;
+                    }
+                }
+            }
+            if ("com.samsung.android.app.facewidget.nio.FaceWidgetKeyguardNIOController".equals(cls)
+                    || "com.samsung.android.app.subui.ui.util.SubUiSettingsHelper".equals(cls)) {
+                hasNoti = true;
+            }
+        }
+        return hasNoti ? 1 : 0;
+    }
+
+    private static Set<String> collectNoArgBooleanInvokes(MethodDataList callers, String targetClass) {
+        Set<String> candidates = new LinkedHashSet<>();
+        if (callers == null || targetClass == null) {
+            return candidates;
+        }
         for (int i = 0; i < callers.size(); i++) {
             MethodData caller = callers.get(i);
             MethodDataList invokes = caller.getInvokes();
             if (invokes == null) continue;
             for (int j = 0; j < invokes.size(); j++) {
                 MethodData inv = invokes.get(j);
-                if (settingsHelperClass.equals(inv.getDeclaredClassName())
+                if (targetClass.equals(inv.getDeclaredClassName())
                         && "boolean".equals(inv.getReturnTypeName())
                         && inv.getParamCount() == 0) {
                     candidates.add(inv.getMethodName());
                 }
             }
         }
-        return selectUniqueCandidate(candidates, "showNotiLockscreenMethod", statuses);
+        return candidates;
     }
 
     private static ClassData findUniqueClass(

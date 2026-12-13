@@ -134,7 +134,8 @@ final class CapsuleImageDrawable extends Drawable implements Drawable.Callback {
         animWallPrimary = wallPrimary;
         animWallAccent = wallAccent;
         if (Build.VERSION.SDK_INT >= 28 && animDrawable != null) {
-            animDrawable.setColorFilter(prebaked
+            boolean filterPrebaked = prebaked && CapsuleImageProcessor.requiresGifFilterBake(normalizedStyle);
+            animDrawable.setColorFilter(filterPrebaked
                     ? null
                     : CapsuleImageProcessor.buildRealtimeStyleColorFilter(
                             normalizedStyle, clampedDuotone, wallPrimary, wallAccent));
@@ -164,6 +165,10 @@ final class CapsuleImageDrawable extends Drawable implements Drawable.Callback {
 
     void stopAnimation() {
         setAnimationActive(false);
+    }
+
+    boolean hasAttachedAnimated() {
+        return animDrawable != null;
     }
 
     void detachAnimated() {
@@ -345,7 +350,7 @@ final class CapsuleImageDrawable extends Drawable implements Drawable.Callback {
                 } finally {
                     canvas.restoreToCount(save);
                 }
-                if (!animPrebaked && animStyle == ConfigManager.IMG_STYLE_VIGNETTE) {
+                if (animStyle == ConfigManager.IMG_STYLE_VIGNETTE) {
                     if (cachedVigW != w || cachedVigH != h) {
                         cachedVigW = w;
                         cachedVigH = h;

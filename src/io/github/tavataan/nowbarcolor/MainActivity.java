@@ -4,12 +4,16 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -23,17 +27,20 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.AnimatedImageDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.transition.AutoTransition;
-import android.transition.TransitionManager;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -98,12 +105,16 @@ public class MainActivity extends Activity {
     };
 
     private ConfigManager.Config mConfig;
+    private OneUiThemePalette mTheme;
     private WallpaperColorHelper.PaletteResult mWallpaperPalette;
+    private Dialog activeSendConsentDialog;
 
     // UI References for live updates
     private OneUIMediaCapsuleView mPreviewMediaCapsule;
     private CapsulePreviewStage mLockscreenStage;
-    private TextView mPreviewModeTag;
+    private LockableCardLayout mGlobalColorCard;
+    private LockableCardLayout mGlobalStyleCard;
+    private LockableCardLayout mCatalogCard;
 
     private Button mBtnFixedMode;
     private Button mBtnWallpaperMode;
@@ -119,11 +130,20 @@ public class MainActivity extends Activity {
     private final List<LinearLayout> mWallpaperVariantCards = new ArrayList<>();
 
     // Global gradient subtabs
-    private LinearLayout mBtnGlobalGradStart;
-    private LinearLayout mBtnGlobalGradEnd;
-    private View mDotGlobalGradStart;
-    private View mDotGlobalGradEnd;
-    private boolean mGlobalGradEditingEnd = false; // false = Primer color, true = Color final
+    private static final class GradientSubtabsRow {
+        LinearLayout row;
+        LinearLayout btnStart;
+        View dotStart;
+        LinearLayout btnRotate;
+        ImageView iconRotate;
+        LinearLayout btnEnd;
+        View dotEnd;
+    }
+
+    private TextView mGlobalGradInfoText;
+    private GradientSubtabsRow mGlobalGradRow;
+    private boolean mGlobalGradEditingEnd = false; // false = Start Color, true = End Color
+    private boolean mGlobalGradAnimatePending = false;
 
     private TextView mFinishCardTitle;
     private LinearLayout mColorFinishControlsContainer;
@@ -139,6 +159,11 @@ public class MainActivity extends Activity {
     private TextView mBlurTintValueText;
     private boolean mUpdatingSliders = false;
     private OneUISwitch mHideBgAodSwitch;
+    private OneUISwitch mExtendTimeoutSwitch;
+    private OneUISwitch mExtendTimeoutMediaOnlySwitch;
+    private LinearLayout mExtendTimeoutSubContainer;
+    private NeonBorderPanelHelper mNeonBorderPanel;
+    private LyricsPanelHelper mLyricsPanel;
 
     private static final int REQ_PICK_CAPSULE_IMAGE = 7001;
     private final Map<String, Bitmap> mUiImageBitmaps = new HashMap<>();
@@ -151,26 +176,83 @@ public class MainActivity extends Activity {
     private static final int TAB_GLOBAL = 0;
     private static final int TAB_INDIVIDUALS = 1;
     private static final String STATE_CURRENT_TAB = "state_current_tab";
+    private static final String STATE_SELECTED_CAT = "state_selected_cat";
+    private static final String STATE_OPEN_CAT = "state_open_cat";
+    private static final String STATE_MEDIA_DETAIL_TAB = "state_media_detail_tab";
     private static final PathInterpolator TAB_SWITCH_EASING =
             new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f);
+    private static final PathInterpolator ONE_UI_PAGE_EASING =
+            new PathInterpolator(0.22f, 0.25f, 0.0f, 1.0f);
 
     private LinearLayout mCategoriesListContainer;
-    private String mExpandedCategoryId = null;
 
-    private ScrollView mGlobalScroll;
-    private ScrollView mIndividualsScroll;
+    private OneUiWindowLayoutSpec mLayoutSpec;
+    private String mSelectedCatalogCategoryId = ConfigManager.CAT_MEDIA;
+    private boolean mWorkspaceRebuilding = false;
+    private final Runnable mLayoutRecheckRunnable = new Runnable() {
+        @Override
+        public void run() {
+            checkAndApplyWindowLayoutChange();
+        }
+    };
+
+    private FrameLayout mRootFrame;
+    private LinearLayout mWorkspaceRow;
+    private OneUiNavigationRail mNavRail;
+    private FrameLayout mContentHostFrame;
+    private OneUiCollapsingScreen mGlobalScreen;
+    private OneUiCollapsingScreen mIndividualsScreen;
     private LinearLayout mGlobalCol;
     private LinearLayout mIndividualsCol;
+    private FrameLayout mExpandedGlobalView;
+    private ScrollView mExpandedGlobalLeftScroll;
+    private LinearLayout mExpandedGlobalLeftCol;
+    private LinearLayout mExpandedGlobalRightCol;
+    private FrameLayout mExpandedCatalogView;
+    private ScrollView mExpandedCatalogLeftScroll;
+    private LinearLayout mExpandedCatalogLeftCol;
+    private ScrollView mExpandedCatalogRightScroll;
+    private LinearLayout mExpandedCatalogRightCol;
+    private TextView mExpandedDetailTitleTv;
+    private LinearLayout mExpandedDetailBody;
+    private View mBottomScrim;
+    private SnowmenParadeView mRootSnowmenParade;
+    private SnowfallOverlayView mSnowfallOverlay;
     private OneUIFloatingBar mFloatingBar;
     private int mCurrentTab = TAB_GLOBAL;
 
+    private OneUiCollapsingScreen mCategoryDetailScreen;
+    private LinearLayout mCategoryDetailContent;
+    private View mMediaDetailBottomScrim;
+    private OneUIFloatingBar mMediaDetailFloatingBar;
+    private IgnoredAppsScreenController mIgnoredAppsController;
+    private int mMediaDetailTab = 0;
+    private View mMediaSectionStyleView;
+    private View mMediaSectionLyricsView;
+    private Runnable mActiveDetailPreviewSync;
+    private Runnable mMediaSegmentedSyncRunnable;
+    private String mOpenCategoryId = null;
+    private boolean mCategoryTransitionRunning = false;
+    private Insets mLastSystemInsets = Insets.NONE;
+    private Object mBackInvokedCallback;
+    private boolean mBackCallbackRegistered = false;
+
     private final ExecutorService mScanExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mUiHandler = new Handler(Looper.getMainLooper());
     private TextView mStatusBadge;
+    private FrameLayout mRebootBtn;
+    private ImageView mRebootBtnIcon;
+    private FrameLayout mUpdateBtn;
+    private ImageView mUpdateBtnIcon;
+    private AppUpdateChecker.UpdateInfo mAvailableUpdate;
+    private boolean mRebootCooldownActive = false;
+    private Runnable mRebootCooldownResetRunnable;
     private TextView mCompatTitleText;
     private TextView mCompatDetailText;
     private volatile HookMap mCachedHookMap;
     private volatile String mLastScanError;
     private volatile boolean mScanningAod = false;
+    private volatile String mCachedOneUiVersion = null;
     private final NowBarApp.ServiceStateListener mServiceListener = new NowBarApp.ServiceStateListener() {
         @Override
         public void onServiceStateChanged(XposedService service) {
@@ -199,7 +281,9 @@ public class MainActivity extends Activity {
                 break;
             }
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog dlg = new AlertDialog.Builder(this, mTheme != null && !mTheme.isDark
+                ? android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(I18n.get(this, "select_lang_title"))
                 .setSingleChoiceItems(langNames, checkedItem, new DialogInterface.OnClickListener() {
                     @Override
@@ -211,20 +295,117 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton(I18n.get(this, "cancel"), null)
                 .show();
+        OneUiThemePalette.applyDialogSystemBarAppearance(dlg.getWindow(), mTheme);
     }
 
     private void rebuildFullUi() {
-        if (mGlobalCol == null || mIndividualsCol == null) return;
-        populateGlobalTab();
-        populateIndividualsTab();
-        if (mFloatingBar != null) {
-            mFloatingBar.updateContentDescriptions(
-                    I18n.get(this, "tab_global_cd"),
-                    I18n.get(this, "tab_individual_cd"));
-            mFloatingBar.setSelectedTab(mCurrentTab, false);
+        boolean newDark = OneUiThemePalette.of(this).isDark;
+        if (mTheme == null || newDark != mTheme.isDark) {
+            recreateShellPreservingState();
+            return;
         }
-        switchToTab(mCurrentTab, false);
+        mTheme = OneUiThemePalette.of(this);
+        mLayoutSpec = OneUiWindowLayoutSpec.fromContext(this);
+        syncSystemBarAppearance();
+        applyAdaptiveChromeAndScreens();
+    }
+
+    private void recreateShellPreservingState() {
+        boolean ignoredWasOpen = (mIgnoredAppsController != null && mIgnoredAppsController.isOpen());
+        String savedOpenCat = mOpenCategoryId;
+        int savedMediaTab = mMediaDetailTab;
+
+        if (mRootFrame != null) {
+            mRootFrame.removeCallbacks(mLayoutRecheckRunnable);
+        }
+        if (mIgnoredAppsController != null) {
+            mIgnoredAppsController.destroy();
+            mIgnoredAppsController = null;
+        }
+        unregisterDetailBackCallback();
+        stopActiveDetailPreview();
+        mNeonBorderPanel = null;
+        mLyricsPanel = null;
+        mOpenCategoryId = null;
+
+        mTheme = OneUiThemePalette.of(this);
+        mLayoutSpec = OneUiWindowLayoutSpec.fromContext(this);
+        buildUiShell();
+        setContentView(mRootFrame);
+        syncSystemBarAppearance();
+        mRootFrame.requestApplyInsets();
+
+        mMediaDetailTab = savedMediaTab;
+        if (mLayoutSpec.useCatalogListDetail) {
+            if (savedOpenCat != null) {
+                mSelectedCatalogCategoryId = savedOpenCat;
+            }
+            applyAdaptiveChromeAndScreens();
+            if (ignoredWasOpen && mIgnoredAppsController != null) {
+                mCurrentTab = TAB_INDIVIDUALS;
+                switchToTab(TAB_INDIVIDUALS, false);
+                mIgnoredAppsController.open();
+            }
+        } else {
+            applyAdaptiveChromeAndScreens();
+            if (savedOpenCat != null) {
+                ConfigManager.CategoryMeta meta = findCategoryMeta(savedOpenCat);
+                if (meta != null) {
+                    openCategoryDetailScreenImmediate(meta, savedMediaTab);
+                }
+            } else if (ignoredWasOpen) {
+                ConfigManager.CategoryMeta mediaMeta = findCategoryMeta(ConfigManager.CAT_MEDIA);
+                if (mediaMeta != null) {
+                    openCategoryDetailScreenImmediate(mediaMeta, 1);
+                    if (mIgnoredAppsController != null) {
+                        mIgnoredAppsController.open();
+                    }
+                }
+            }
+        }
         refreshEntireUi(false);
+    }
+
+    private ConfigManager.CategoryMeta findCategoryMeta(String categoryId) {
+        if (categoryId != null) {
+            for (int i = 0; i < ConfigManager.ALL_CATEGORIES.size(); i++) {
+                ConfigManager.CategoryMeta meta = ConfigManager.ALL_CATEGORIES.get(i);
+                if (categoryId.equals(meta.id)) {
+                    return meta;
+                }
+            }
+        }
+        return ConfigManager.ALL_CATEGORIES.isEmpty() ? null : ConfigManager.ALL_CATEGORIES.get(0);
+    }
+
+    private void checkAndApplyWindowLayoutChange() {
+        if (mWorkspaceRebuilding || mRootFrame == null) return;
+        OneUiThemePalette newTheme = OneUiThemePalette.of(this);
+        OneUiWindowLayoutSpec newSpec = OneUiWindowLayoutSpec.fromContext(this);
+        if (mTheme == null || newTheme.isDark != mTheme.isDark) {
+            recreateShellPreservingState();
+            return;
+        }
+        if (mLayoutSpec == null || newSpec.differsStructurallyFrom(mLayoutSpec)) {
+            mLayoutSpec = newSpec;
+            applyAdaptiveChromeAndScreens();
+            return;
+        }
+        if (!newSpec.sameLayoutProfile(mLayoutSpec)) {
+            mLayoutSpec = newSpec;
+            syncExpandedPaneWidthsAndConstraints();
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (mRootFrame != null) {
+            mRootFrame.removeCallbacks(mLayoutRecheckRunnable);
+            mRootFrame.post(mLayoutRecheckRunnable);
+        } else {
+            checkAndApplyWindowLayoutChange();
+        }
     }
 
     private static class CategoryRowHolder {
@@ -232,17 +413,19 @@ public class MainActivity extends Activity {
         ConfigManager.CategoryMeta meta;
         ConfigManager.CategoryConfig config;
         LinearLayout rootCard;
-        LinearLayout expandSection;
-        TextView arrowView;
+        FrameLayout iconWrap;
+        FrameLayout iconSlot;
+        int iconSizePx;
+        TextView titleView;
+        OneUISwitch toggleSwitch;
     }
     private final List<CategoryRowHolder> mCategoryRowHolders = new ArrayList<>();
-    private OneUIMediaCapsuleView mActiveInlinePreview;
-    private Runnable mPendingCategoryScroll;
+    private OneUIMediaCapsuleView mActiveDetailPreview;
 
-    private void stopActiveInlinePreview() {
-        if (mActiveInlinePreview != null) {
-            mActiveInlinePreview.stopWaveAnimation();
-            mActiveInlinePreview = null;
+    private void stopActiveDetailPreview() {
+        if (mActiveDetailPreview != null) {
+            mActiveDetailPreview.stopWaveAnimation();
+            mActiveDetailPreview = null;
         }
     }
 
@@ -260,10 +443,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setupDarkWindow();
+        mTheme = OneUiThemePalette.of(this);
+        mLayoutSpec = OneUiWindowLayoutSpec.fromContext(this);
+        setupThemedWindow();
 
+        String restoreOpenCat = null;
         if (savedInstanceState != null) {
             mCurrentTab = savedInstanceState.getInt(STATE_CURRENT_TAB, TAB_GLOBAL);
+            String savedSel = savedInstanceState.getString(STATE_SELECTED_CAT, ConfigManager.CAT_MEDIA);
+            if (savedSel != null && !savedSel.isEmpty()) {
+                mSelectedCatalogCategoryId = savedSel;
+            }
+            restoreOpenCat = savedInstanceState.getString(STATE_OPEN_CAT, null);
+            mMediaDetailTab = savedInstanceState.getInt(STATE_MEDIA_DETAIL_TAB, 0);
         }
 
         mConfig = ConfigManager.loadFromAppPrefs(this);
@@ -276,61 +468,132 @@ public class MainActivity extends Activity {
         mWallpaperPalette = WallpaperColorHelper.extractLockWallpaperPalette(this, true);
         updateCachedWallpaperInConfig();
 
-        final int padH = dp(18);
-        final int baseGlobalTop = dp(16);
-        final int baseIndividualsTop = dp(28);
+        buildUiShell();
+        setContentView(mRootFrame);
+        syncSystemBarAppearance();
+        mRootFrame.requestApplyInsets();
+        applyAdaptiveChromeAndScreens();
+        if (restoreOpenCat != null && !mLayoutSpec.useCatalogListDetail) {
+            ConfigManager.CategoryMeta meta = findCategoryMeta(restoreOpenCat);
+            if (meta != null) {
+                openCategoryDetailScreenImmediate(meta, mMediaDetailTab);
+            }
+        }
+        refreshEntireUi(true);
+        NowBarApp.addServiceStateListener(mServiceListener, true);
+        AppUpdateChecker.checkForUpdateAsync(this, new AppUpdateChecker.Callback() {
+            @Override
+            public void onResult(AppUpdateChecker.UpdateInfo info) {
+                if (isFinishing() || isDestroyed()) return;
+                mAvailableUpdate = info;
+                updateUpdateButtonVisibility();
+            }
+        });
+    }
+
+    private void buildUiShell() {
         final int baseBottomScrollPad = dp(104);
         final int baseBarBottomMargin = dp(18);
         final int baseBottomScrimH = dp(96);
 
         FrameLayout rootFrame = new FrameLayout(this);
-        rootFrame.setBackgroundColor(0xFF000000);
+        rootFrame.setBackgroundColor(mTheme.windowBackground);
+        mRootFrame = rootFrame;
 
-        mGlobalScroll = new ScrollView(this);
-        mGlobalScroll.setFillViewport(true);
-        mGlobalScroll.setBackgroundColor(0xFF000000);
-        mGlobalCol = new LinearLayout(this);
-        mGlobalCol.setOrientation(LinearLayout.VERTICAL);
-        mGlobalCol.setPadding(padH, baseGlobalTop, padH, baseBottomScrollPad);
-        mGlobalScroll.addView(mGlobalCol);
-        rootFrame.addView(mGlobalScroll, new FrameLayout.LayoutParams(
+        mWorkspaceRow = new LinearLayout(this);
+        mWorkspaceRow.setOrientation(LinearLayout.HORIZONTAL);
+        mWorkspaceRow.setBaselineAligned(false);
+        rootFrame.addView(mWorkspaceRow, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        mIndividualsScroll = new ScrollView(this);
-        mIndividualsScroll.setFillViewport(true);
-        mIndividualsScroll.setBackgroundColor(0xFF000000);
-        mIndividualsCol = new LinearLayout(this);
-        mIndividualsCol.setOrientation(LinearLayout.VERTICAL);
-        mIndividualsCol.setPadding(padH, baseIndividualsTop, padH, baseBottomScrollPad);
-        mIndividualsScroll.addView(mIndividualsCol);
-        rootFrame.addView(mIndividualsScroll, new FrameLayout.LayoutParams(
+        mNavRail = new OneUiNavigationRail(this);
+        mNavRail.updateLabels(
+                I18n.get(this, "nav_tab_global"),
+                I18n.get(this, "nav_tab_capsules"));
+        mNavRail.setOnTabSelectedListener(new OneUiNavigationRail.OnTabSelectedListener() {
+            @Override
+            public void onTabSelected(int tabIndex) {
+                switchToTab(tabIndex, true);
+            }
+        });
+        mWorkspaceRow.addView(mNavRail, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        mContentHostFrame = new FrameLayout(this);
+        mContentHostFrame.setClipChildren(true);
+        mContentHostFrame.setClipToPadding(true);
+        mWorkspaceRow.addView(mContentHostFrame, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        mGlobalScreen = new OneUiCollapsingScreen(this);
+        mGlobalScreen.setTitle(I18n.get(this, "app_title"));
+        mGlobalScreen.setTitleFirstLetterHat(
+                "ic_sombrero_navidad_1",
+                new OneUiCollapsingScreen.TitleHatSpec(
+                        1.52f,
+                        200f / 240f,
+                        -18f,
+                        0.34f,
+                        0.61f,
+                        0.45f,
+                        0.06f));
+        mGlobalScreen.setShowBackButton(false);
+        mGlobalScreen.setExtraBottomPaddingPx(baseBottomScrollPad);
+        mGlobalCol = mGlobalScreen.getContentContainer();
+        mContentHostFrame.addView(mGlobalScreen, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        populateGlobalTab();
-        populateIndividualsTab();
+        mIndividualsScreen = new OneUiCollapsingScreen(this);
+        mIndividualsScreen.setTitle(I18n.get(this, "sec_catalog_title"));
+        mIndividualsScreen.setTitleFirstLetterHat(
+                "ic_sombrero_navidad_2",
+                new OneUiCollapsingScreen.TitleHatSpec(
+                        1.62f,
+                        1.0f,
+                        -24f,
+                        0.42f,
+                        0.54f,
+                        0.50f,
+                        0.06f));
+        mIndividualsScreen.setShowBackButton(false);
+        mIndividualsScreen.setExtraBottomPaddingPx(baseBottomScrollPad);
+        mIndividualsCol = mIndividualsScreen.getContentContainer();
+        mContentHostFrame.addView(mIndividualsScreen, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        final View topScrim = new View(this);
-        topScrim.setClickable(false);
-        topScrim.setFocusable(false);
-        topScrim.setVisibility(View.GONE);
-        topScrim.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xD9000000, 0x00000000}));
-        FrameLayout.LayoutParams topScrimLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(40), Gravity.TOP);
-        rootFrame.addView(topScrim, topScrimLp);
+        buildExpandedGlobalContainer();
+        mContentHostFrame.addView(mExpandedGlobalView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        buildExpandedCatalogContainer();
+        mContentHostFrame.addView(mExpandedCatalogView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        buildCategoryDetailOverlay();
+        mCategoryDetailScreen.setTranslationZ(dp(2));
+        mContentHostFrame.addView(mCategoryDetailScreen, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        buildIgnoredAppsOverlay();
+        if (mIgnoredAppsController != null) {
+            mIgnoredAppsController.getRootView().setTranslationZ(dp(4));
+            mContentHostFrame.addView(mIgnoredAppsController.getRootView(), new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
 
         final View bottomScrim = new View(this);
         bottomScrim.setClickable(false);
         bottomScrim.setFocusable(false);
         bottomScrim.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x00000000, 0xCC000000}));
+                new int[]{shiftAlpha(mTheme.windowBackground, 0), shiftAlpha(mTheme.windowBackground, 0xCC)}));
         FrameLayout.LayoutParams scrimLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, baseBottomScrimH, Gravity.BOTTOM);
         rootFrame.addView(bottomScrim, scrimLp);
+        mBottomScrim = bottomScrim;
 
         mFloatingBar = new OneUIFloatingBar(this);
+        mFloatingBar.setTranslationZ(dp(10));
         mFloatingBar.updateContentDescriptions(
                 I18n.get(this, "tab_global_cd"),
                 I18n.get(this, "tab_individual_cd"));
@@ -347,66 +610,359 @@ public class MainActivity extends Activity {
         barLp.bottomMargin = baseBarBottomMargin;
         rootFrame.addView(mFloatingBar, barLp);
 
+        mRootSnowmenParade = WinterThemeManager.attachSnowmenParade(rootFrame, dp(6));
+
+        if (mMediaDetailFloatingBar != null) {
+            mMediaDetailFloatingBar.setTranslationZ(dp(12));
+            FrameLayout.LayoutParams mBarLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            mBarLp.bottomMargin = baseBarBottomMargin;
+            rootFrame.addView(mMediaDetailFloatingBar, mBarLp);
+        }
+
+        mSnowfallOverlay = WinterThemeManager.attachSnowfall(rootFrame);
+
         rootFrame.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
                 Insets sys = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                mGlobalCol.setPadding(
-                        padH + sys.left,
-                        baseGlobalTop + sys.top,
-                        padH + sys.right,
-                        baseBottomScrollPad + sys.bottom);
-                mIndividualsCol.setPadding(
-                        padH + sys.left,
-                        baseIndividualsTop + sys.top,
-                        padH + sys.right,
-                        baseBottomScrollPad + sys.bottom);
-
-                FrameLayout.LayoutParams tLp =
-                        (FrameLayout.LayoutParams) topScrim.getLayoutParams();
-                if (sys.top > 0) {
-                    topScrim.setVisibility(View.VISIBLE);
-                    tLp.height = sys.top + dp(10);
-                    topScrim.setLayoutParams(tLp);
-                } else {
-                    topScrim.setVisibility(View.GONE);
-                }
-
-                FrameLayout.LayoutParams bScrimLp =
-                        (FrameLayout.LayoutParams) bottomScrim.getLayoutParams();
-                bScrimLp.height = baseBottomScrimH + sys.bottom;
-                bottomScrim.setLayoutParams(bScrimLp);
-
-                FrameLayout.LayoutParams bLp =
-                        (FrameLayout.LayoutParams) mFloatingBar.getLayoutParams();
-                bLp.bottomMargin = baseBarBottomMargin + sys.bottom;
-                mFloatingBar.setLayoutParams(bLp);
-
+                mLastSystemInsets = sys;
+                applyAllWindowInsets();
                 return insets;
             }
         });
 
-        mFloatingBar.setSelectedTab(mCurrentTab, false);
-        switchToTab(mCurrentTab, false);
+        rootFrame.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(
+                    View v, int left, int top, int right, int bottom,
+                    int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                    rootFrame.removeCallbacks(mLayoutRecheckRunnable);
+                    rootFrame.post(mLayoutRecheckRunnable);
+                }
+            }
+        });
+    }
 
-        setContentView(rootFrame);
-        rootFrame.requestApplyInsets();
-        refreshEntireUi(true);
-        NowBarApp.addServiceStateListener(mServiceListener, true);
+    private void buildExpandedGlobalContainer() {
+        mExpandedGlobalView = new FrameLayout(this);
+        mExpandedGlobalView.setBackgroundColor(mTheme.windowBackground);
+        mExpandedGlobalView.setVisibility(View.GONE);
+
+        SantaSleighBackgroundView santaBg = WinterThemeManager.createSantaSleighBackground(this);
+        if (santaBg != null) {
+            mExpandedGlobalView.addView(santaBg, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+
+        LinearLayout cols = new LinearLayout(this);
+        cols.setOrientation(LinearLayout.HORIZONTAL);
+        cols.setBaselineAligned(false);
+        mExpandedGlobalView.addView(cols, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        mExpandedGlobalLeftScroll = new ScrollView(this);
+        mExpandedGlobalLeftScroll.setClipToPadding(false);
+        mExpandedGlobalLeftScroll.setVerticalScrollBarEnabled(false);
+        mExpandedGlobalLeftScroll.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+        mExpandedGlobalLeftCol = new LinearLayout(this);
+        mExpandedGlobalLeftCol.setOrientation(LinearLayout.VERTICAL);
+        mExpandedGlobalLeftScroll.addView(mExpandedGlobalLeftCol, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int leftW = mLayoutSpec != null && mLayoutSpec.globalLeftPaneWidthDp > 0
+                ? dp(mLayoutSpec.globalLeftPaneWidthDp)
+                : dp(360);
+        cols.addView(mExpandedGlobalLeftScroll, new LinearLayout.LayoutParams(
+                leftW, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        ScrollView rightScroll = new ScrollView(this);
+        rightScroll.setTag("expanded_global_right_scroll");
+        rightScroll.setClipToPadding(false);
+        rightScroll.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+        mExpandedGlobalRightCol = new LinearLayout(this);
+        mExpandedGlobalRightCol.setOrientation(LinearLayout.VERTICAL);
+        rightScroll.addView(mExpandedGlobalRightCol, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        cols.addView(rightScroll, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+    }
+
+    private void buildExpandedCatalogContainer() {
+        mExpandedCatalogView = new FrameLayout(this);
+        mExpandedCatalogView.setBackgroundColor(mTheme.windowBackground);
+        mExpandedCatalogView.setVisibility(View.GONE);
+
+        SantaSleighBackgroundView santaBg = WinterThemeManager.createSantaSleighBackground(this);
+        if (santaBg != null) {
+            mExpandedCatalogView.addView(santaBg, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+
+        LinearLayout cols = new LinearLayout(this);
+        cols.setOrientation(LinearLayout.HORIZONTAL);
+        cols.setBaselineAligned(false);
+        mExpandedCatalogView.addView(cols, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        mExpandedCatalogLeftScroll = new ScrollView(this);
+        mExpandedCatalogLeftScroll.setClipToPadding(false);
+        mExpandedCatalogLeftScroll.setVerticalScrollBarEnabled(true);
+        mExpandedCatalogLeftCol = new LinearLayout(this);
+        mExpandedCatalogLeftCol.setOrientation(LinearLayout.VERTICAL);
+        mExpandedCatalogLeftScroll.addView(mExpandedCatalogLeftCol, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int listW = mLayoutSpec != null && mLayoutSpec.catalogListPaneWidthDp > 0
+                ? dp(mLayoutSpec.catalogListPaneWidthDp)
+                : dp(320);
+        cols.addView(mExpandedCatalogLeftScroll, new LinearLayout.LayoutParams(
+                listW, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        mExpandedCatalogRightScroll = new ScrollView(this);
+        mExpandedCatalogRightScroll.setClipToPadding(false);
+        mExpandedCatalogRightScroll.setVerticalScrollBarEnabled(true);
+        mExpandedCatalogRightCol = new LinearLayout(this);
+        mExpandedCatalogRightCol.setOrientation(LinearLayout.VERTICAL);
+
+        mExpandedDetailTitleTv = new TextView(this);
+        mExpandedDetailTitleTv.setTextColor(mTheme.textPrimary);
+        mExpandedDetailTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        mExpandedDetailTitleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        mExpandedDetailTitleTv.setMaxLines(2);
+        mExpandedDetailTitleTv.setEllipsize(TextUtils.TruncateAt.END);
+        mExpandedDetailTitleTv.setPadding(dp(4), 0, dp(4), dp(12));
+        mExpandedCatalogRightCol.addView(mExpandedDetailTitleTv);
+
+        mExpandedDetailBody = new LinearLayout(this);
+        mExpandedDetailBody.setOrientation(LinearLayout.VERTICAL);
+        mExpandedCatalogRightCol.addView(mExpandedDetailBody, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        mExpandedCatalogRightScroll.addView(mExpandedCatalogRightCol, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        cols.addView(mExpandedCatalogRightScroll, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+    }
+
+    private void applyAllWindowInsets() {
+        Insets sys = mLastSystemInsets != null ? mLastSystemInsets : Insets.NONE;
+        boolean useRail = (mLayoutSpec != null && mLayoutSpec.useNavigationRail);
+        int contentLeftInset = useRail ? 0 : sys.left;
+
+        if (mNavRail != null) {
+            mNavRail.applySystemInsets(sys.left, sys.top, sys.bottom);
+        }
+        if (mGlobalScreen != null) {
+            mGlobalScreen.applySystemInsets(contentLeftInset, sys.top, sys.right, sys.bottom);
+        }
+        if (mIndividualsScreen != null) {
+            mIndividualsScreen.applySystemInsets(contentLeftInset, sys.top, sys.right, sys.bottom);
+        }
+        applyCategoryDetailInsets();
+        if (mIgnoredAppsController != null) {
+            mIgnoredAppsController.applySystemInsets(contentLeftInset, sys.top, sys.right, sys.bottom);
+        }
+
+        if (mExpandedGlobalLeftScroll != null) {
+            mExpandedGlobalLeftScroll.setPadding(dp(18), sys.top + dp(12), dp(10), sys.bottom + dp(24));
+        }
+        View rightGlobalScroll = mExpandedGlobalView != null
+                ? mExpandedGlobalView.findViewWithTag("expanded_global_right_scroll")
+                : null;
+        if (rightGlobalScroll != null) {
+            rightGlobalScroll.setPadding(dp(10), sys.top + dp(12), dp(18) + sys.right, sys.bottom + dp(24));
+        }
+        if (mExpandedCatalogLeftScroll != null) {
+            mExpandedCatalogLeftScroll.setPadding(dp(18), sys.top + dp(12), dp(10), sys.bottom + dp(24));
+        }
+        if (mExpandedCatalogRightScroll != null) {
+            mExpandedCatalogRightScroll.setPadding(dp(10), sys.top + dp(12), dp(18) + sys.right, sys.bottom + dp(24));
+        }
+
+        if (mBottomScrim != null) {
+            FrameLayout.LayoutParams bScrimLp = (FrameLayout.LayoutParams) mBottomScrim.getLayoutParams();
+            if (bScrimLp != null) {
+                bScrimLp.height = dp(96) + sys.bottom;
+                mBottomScrim.setLayoutParams(bScrimLp);
+            }
+        }
+        if (mFloatingBar != null) {
+            FrameLayout.LayoutParams bLp = (FrameLayout.LayoutParams) mFloatingBar.getLayoutParams();
+            if (bLp != null) {
+                bLp.bottomMargin = dp(18) + sys.bottom;
+                mFloatingBar.setLayoutParams(bLp);
+            }
+        }
+        if (mRootSnowmenParade != null) {
+            mRootSnowmenParade.setBottomInsetPx(sys.bottom);
+        }
+    }
+
+    private void syncExpandedPaneWidthsAndConstraints() {
+        if (mLayoutSpec == null) return;
+        int singleMaxPx = mLayoutSpec.singleColumnMaxWidthDp > 0 ? dp(mLayoutSpec.singleColumnMaxWidthDp) : 0;
+        if (mGlobalScreen != null) {
+            mGlobalScreen.setContentMaxWidthPx(singleMaxPx);
+            mGlobalScreen.setExtraBottomPaddingPx(mLayoutSpec.showBottomFloatingBar ? dp(104) : dp(28));
+        }
+        if (mIndividualsScreen != null) {
+            mIndividualsScreen.setContentMaxWidthPx(singleMaxPx);
+            mIndividualsScreen.setExtraBottomPaddingPx(mLayoutSpec.showBottomFloatingBar ? dp(104) : dp(28));
+        }
+        if (mCategoryDetailScreen != null) {
+            mCategoryDetailScreen.setContentMaxWidthPx(singleMaxPx);
+            boolean isMedia = ConfigManager.CAT_MEDIA.equals(mOpenCategoryId);
+            mCategoryDetailScreen.setExtraBottomPaddingPx(
+                    (isMedia && mLayoutSpec.showBottomFloatingBar) ? dp(104) : dp(28));
+        }
+        if (mIgnoredAppsController != null) {
+            mIgnoredAppsController.setContentMaxWidthPx(singleMaxPx);
+        }
+        if (mExpandedGlobalLeftScroll != null && mLayoutSpec.globalLeftPaneWidthDp > 0) {
+            ViewGroup.LayoutParams lp = mExpandedGlobalLeftScroll.getLayoutParams();
+            int targetW = dp(mLayoutSpec.globalLeftPaneWidthDp);
+            if (lp != null && lp.width != targetW) {
+                lp.width = targetW;
+                mExpandedGlobalLeftScroll.setLayoutParams(lp);
+            }
+        }
+        if (mExpandedCatalogLeftScroll != null && mLayoutSpec.catalogListPaneWidthDp > 0) {
+            ViewGroup.LayoutParams lp = mExpandedCatalogLeftScroll.getLayoutParams();
+            int targetW = dp(mLayoutSpec.catalogListPaneWidthDp);
+            if (lp != null && lp.width != targetW) {
+                lp.width = targetW;
+                mExpandedCatalogLeftScroll.setLayoutParams(lp);
+            }
+        }
+        int capCapsulePx = mLayoutSpec.capsulePreviewMaxWidthDp > 0 ? dp(mLayoutSpec.capsulePreviewMaxWidthDp) : 0;
+        if (mLockscreenStage != null) {
+            mLockscreenStage.setMaxCapsuleWidthPx(capCapsulePx);
+        }
+    }
+
+    private void applyAdaptiveChromeAndScreens() {
+        if (mLayoutSpec == null) {
+            mLayoutSpec = OneUiWindowLayoutSpec.fromContext(this);
+        }
+        mWorkspaceRebuilding = true;
+        try {
+            if (mNavRail != null) {
+                mNavRail.updateLabels(
+                        I18n.get(this, "nav_tab_global"),
+                        I18n.get(this, "nav_tab_capsules"));
+                mNavRail.setVisibility(mLayoutSpec.useNavigationRail ? View.VISIBLE : View.GONE);
+                if (mLayoutSpec.useNavigationRail) {
+                    mNavRail.setSelectedTab(mCurrentTab, false);
+                }
+            }
+
+            if (mFloatingBar != null) {
+                mFloatingBar.updateContentDescriptions(
+                        I18n.get(this, "tab_global_cd"),
+                        I18n.get(this, "tab_individual_cd"));
+                mFloatingBar.setSelectedTab(mCurrentTab, false);
+            }
+            if (mMediaDetailFloatingBar != null) {
+                mMediaDetailFloatingBar.updateContentDescriptions(
+                        I18n.get(this, "tab_media_style_cd"),
+                        I18n.get(this, "tab_media_lyrics_cd"));
+            }
+            if (mCategoryDetailScreen != null) {
+                mCategoryDetailScreen.setBackContentDescription(I18n.get(this, "nav_back_cd"));
+            }
+            mLyricsPanel = null;
+            if (mIgnoredAppsController != null) {
+                mIgnoredAppsController.refreshLanguage();
+            }
+
+            boolean ignoredOpen = (mIgnoredAppsController != null && mIgnoredAppsController.isOpen());
+            if (mLayoutSpec.useCatalogListDetail && mOpenCategoryId != null) {
+                mSelectedCatalogCategoryId = mOpenCategoryId;
+                closeCategoryDetailScreen(false, false);
+            }
+
+            syncExpandedPaneWidthsAndConstraints();
+            populateGlobalTab();
+            populateIndividualsTab();
+
+            if (!mLayoutSpec.useCatalogListDetail) {
+                if (mOpenCategoryId != null) {
+                    ConfigManager.CategoryMeta meta = findCategoryMeta(mOpenCategoryId);
+                    if (meta != null) {
+                        openCategoryDetailScreenImmediate(meta, mMediaDetailTab);
+                    }
+                } else if (ignoredOpen) {
+                    ConfigManager.CategoryMeta mediaMeta = findCategoryMeta(ConfigManager.CAT_MEDIA);
+                    if (mediaMeta != null) {
+                        openCategoryDetailScreenImmediate(mediaMeta, 1);
+                    }
+                }
+            }
+
+            applyAllWindowInsets();
+            switchToTab(mCurrentTab, false);
+            setFloatingChromeVisible(mOpenCategoryId == null && !ignoredOpen, false);
+            if (!mLayoutSpec.showBottomFloatingBar) {
+                setMediaDetailFloatingChromeVisible(false, false);
+            } else if (mOpenCategoryId != null && ConfigManager.CAT_MEDIA.equals(mOpenCategoryId) && !ignoredOpen) {
+                setMediaDetailFloatingChromeVisible(true, false);
+            }
+            refreshEntireUi(false);
+        } finally {
+            mWorkspaceRebuilding = false;
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && mTheme != null) {
+            OneUiThemePalette.applySystemBarAppearance(getWindow(), mTheme);
+        }
     }
 
     @Override
     protected void onDestroy() {
-        stopActiveInlinePreview();
+        if (mIgnoredAppsController != null) {
+            mIgnoredAppsController.destroy();
+        }
+        unregisterDetailBackCallback();
+        stopActiveDetailPreview();
+        if (mRebootCooldownResetRunnable != null) {
+            mUiHandler.removeCallbacks(mRebootCooldownResetRunnable);
+            mRebootCooldownResetRunnable = null;
+        }
         NowBarApp.removeServiceStateListener(mServiceListener);
         super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (mIgnoredAppsController != null && mIgnoredAppsController.isOpen()) {
+            mIgnoredAppsController.close(true);
+            return;
+        }
+        if (mOpenCategoryId != null) {
+            closeCategoryDetailScreen(true);
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putInt(STATE_CURRENT_TAB, mCurrentTab);
+        if (mSelectedCatalogCategoryId != null) {
+            outState.putString(STATE_SELECTED_CAT, mSelectedCatalogCategoryId);
+        }
+        if (mOpenCategoryId != null) {
+            outState.putString(STATE_OPEN_CAT, mOpenCategoryId);
+        }
+        outState.putInt(STATE_MEDIA_DETAIL_TAB, mMediaDetailTab);
     }
 
     private void launchImagePicker(String slot, CapsuleImagePanelHelper.HostCallbacks cb) {
@@ -619,14 +1175,110 @@ public class MainActivity extends Activity {
     }
 
     private void populateGlobalTab() {
-        mGlobalCol.removeAllViews();
-        mGlobalCol.addView(buildHeaderSection());
-        mGlobalCol.addView(buildMasterSwitchCard());
-        mGlobalCol.addView(buildCompatibilityCard());
-        mGlobalCol.addView(buildLivePreviewCard());
-        mGlobalCol.addView(buildColorSelectionCard());
-        mGlobalCol.addView(buildStyleAndOpacityCard());
+        boolean twoCol = (mLayoutSpec != null && mLayoutSpec.useTwoColumnGlobal);
+        if (mGlobalCol != null) mGlobalCol.removeAllViews();
+        if (mExpandedGlobalLeftCol != null) mExpandedGlobalLeftCol.removeAllViews();
+        if (mExpandedGlobalRightCol != null) mExpandedGlobalRightCol.removeAllViews();
+        ensureNeonBorderPanel();
+
+        if (!twoCol) {
+            if (mGlobalScreen != null) {
+                mGlobalScreen.setTitle(I18n.get(this, "app_title"));
+                populateGlobalToolbarActions(mGlobalScreen.getToolbarEndContainer());
+            }
+            if (mGlobalCol != null) {
+                View masterCard = buildMasterSwitchCard();
+                WinterThemeManager.applyFrostToFirstIsland(masterCard, dp(26));
+                mGlobalCol.addView(masterCard);
+                mGlobalCol.addView(buildCompatibilityCard());
+                mGlobalCol.addView(buildLivePreviewCard());
+                mGlobalCol.addView(buildColorSelectionCard());
+                mGlobalCol.addView(buildStyleAndOpacityCard());
+                mGlobalCol.addView(mNeonBorderPanel.buildCard());
+            }
+        } else {
+            if (mGlobalScreen != null && mGlobalScreen.getToolbarEndContainer() != null) {
+                mGlobalScreen.getToolbarEndContainer().removeAllViews();
+            }
+            if (mExpandedGlobalLeftCol != null && mExpandedGlobalRightCol != null) {
+                mExpandedGlobalLeftCol.addView(buildExpandedGlobalHeader());
+                View masterCard = buildMasterSwitchCard();
+                WinterThemeManager.applyFrostToFirstIsland(masterCard, dp(26));
+                mExpandedGlobalLeftCol.addView(masterCard);
+                mExpandedGlobalLeftCol.addView(buildCompatibilityCard());
+                mExpandedGlobalLeftCol.addView(buildLivePreviewCard());
+
+                View colorCard = buildColorSelectionCard();
+                WinterThemeManager.applyFrostToFirstIsland(colorCard, dp(26));
+                mExpandedGlobalRightCol.addView(colorCard);
+                mExpandedGlobalRightCol.addView(buildStyleAndOpacityCard());
+                mExpandedGlobalRightCol.addView(mNeonBorderPanel.buildCard());
+            }
+        }
         updateCompatibilityUi();
+        syncMasterLockUiState();
+    }
+
+    private void ensureNeonBorderPanel() {
+        if (mNeonBorderPanel != null) return;
+        mNeonBorderPanel = new NeonBorderPanelHelper(this, new NeonBorderPanelHelper.HostCallbacks() {
+            @Override
+            public ConfigManager.Config getConfig() {
+                return mConfig;
+            }
+
+            @Override
+            public void onLivePreviewChanged() {
+                refreshPreviewOnly();
+            }
+
+            @Override
+            public void onCommitChanged() {
+                refreshEntireUi(true);
+            }
+
+            @Override
+            public void pickColor(String title, int initialColor, final NeonBorderPanelHelper.ColorPickedCallback callback) {
+                showCustomColorPickerDialog(title, initialColor, 100, false, new OnColorAndOpacityPickedListener() {
+                    @Override
+                    public void onColorAndOpacityPicked(int color, int opacity) {
+                        if (callback != null) {
+                            callback.onColorPicked(color);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private View buildExpandedGlobalHeader() {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(4), 0, dp(4), dp(14));
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(I18n.get(this, "app_title"));
+        titleTv.setTextColor(mTheme.textPrimary);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        titleTv.setMaxLines(2);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(titleTv);
+
+        HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
+        actionsScroll.setHorizontalScrollBarEnabled(false);
+        actionsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scrollLp.topMargin = dp(8);
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+        populateGlobalToolbarActions(actionsRow);
+        actionsScroll.addView(actionsRow);
+        header.addView(actionsScroll, scrollLp);
+        return header;
     }
 
     private View buildCompatibilityCard() {
@@ -643,12 +1295,12 @@ public class MainActivity extends Activity {
         mCompatTitleText = new TextView(this);
         mCompatTitleText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         mCompatTitleText.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        mCompatTitleText.setTextColor(0xFFFFFFFF);
+        mCompatTitleText.setTextColor(mTheme.textPrimary);
         textCol.addView(mCompatTitleText);
 
         mCompatDetailText = new TextView(this);
         mCompatDetailText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        mCompatDetailText.setTextColor(0xFF9AA0B4);
+        mCompatDetailText.setTextColor(mTheme.textSecondary);
         mCompatDetailText.setPadding(0, dp(2), 0, 0);
         textCol.addView(mCompatDetailText);
 
@@ -656,11 +1308,12 @@ public class MainActivity extends Activity {
 
         TextView diagBtn = new TextView(this);
         diagBtn.setText(I18n.get(this, "export_diag_btn"));
-        diagBtn.setTextColor(0xFF82B1FF);
+        diagBtn.setTextColor(mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue);
         diagBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         diagBtn.setTypeface(Typeface.DEFAULT_BOLD);
         diagBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
-        diagBtn.setBackground(roundRect(0x22448AFF, dp(16), 1, 0x55448AFF));
+        diagBtn.setBackground(roundRect(mTheme.accentBlueSoftBg, dp(16), 1,
+                mTheme.isDark ? 0x55448AFF : 0x330381FE));
         diagBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -678,10 +1331,11 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 try {
-                    PackageInfo pi = getPackageManager().getPackageInfo(AodScanner.AOD_PKG, 0);
+                    PackageInfo pi = AodScanner.resolveTargetPackageInfo(MainActivity.this);
                     HookMap cached = HookMap.loadFromApp(MainActivity.this);
-                    if (!forceRescan && cached != null
-                            && cached.matchesTarget(pi.getLongVersionCode(), pi.lastUpdateTime)) {
+                    if (!forceRescan && cached != null && pi != null
+                            && cached.matchesTarget(
+                                    pi.packageName, pi.getLongVersionCode(), pi.lastUpdateTime)) {
                         mCachedHookMap = cached;
                         mLastScanError = null;
                         mScanningAod = false;
@@ -725,20 +1379,20 @@ public class MainActivity extends Activity {
         if (mCompatTitleText == null || mCompatDetailText == null) return;
         if (mScanningAod) {
             mCompatTitleText.setText(I18n.get(this, "aod_compat_scanning"));
-            mCompatTitleText.setTextColor(0xFF82B1FF);
+            mCompatTitleText.setTextColor(mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue);
             mCompatDetailText.setText("DexKit");
             return;
         }
         if (mLastScanError != null) {
             mCompatTitleText.setText(I18n.get(this, "aod_compat_error"));
-            mCompatTitleText.setTextColor(0xFFFF8A80);
+            mCompatTitleText.setTextColor(mTheme.dangerPillText);
             mCompatDetailText.setText(mLastScanError);
             return;
         }
         HookMap map = mCachedHookMap != null ? mCachedHookMap : HookMap.loadFromApp(this);
         if (map == null) {
             mCompatTitleText.setText(I18n.get(this, "aod_compat_scanning"));
-            mCompatTitleText.setTextColor(0xFF9AA0B4);
+            mCompatTitleText.setTextColor(mTheme.textSecondary);
             mCompatDetailText.setText("-");
             return;
         }
@@ -746,44 +1400,64 @@ public class MainActivity extends Activity {
         int total = map.totalSlotCount();
         if (map.hasCoreHooks()) {
             mCompatTitleText.setText(I18n.get(this, "aod_compat_ok"));
-            mCompatTitleText.setTextColor(0xFF69F0AE);
+            mCompatTitleText.setTextColor(mTheme.successPillText);
         } else {
             mCompatTitleText.setText(I18n.get(this, "aod_compat_partial"));
-            mCompatTitleText.setTextColor(0xFFFFD54F);
+            mCompatTitleText.setTextColor(mTheme.warningPillText);
         }
-        mCompatDetailText.setText(map.aodVersionName + " (" + map.aodVersionCode + ") · " + resolved + "/" + total);
+        String targetPrefix = AodScanner.CLOCKPACK_PKG.equals(map.targetPkg) ? "ClockPack " : "";
+        mCompatDetailText.setText(targetPrefix + map.aodVersionName + " (" + map.aodVersionCode + ") · " + resolved + "/" + total);
     }
 
     private void showDiagnosticsDialog() {
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundRect(mTheme.elevatedSurface, dp(28), 1, mTheme.elevatedStroke));
+        card.setPadding(dp(20), dp(20), dp(20), dp(14));
+
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams hdrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hdrLp.bottomMargin = dp(12);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(I18n.get(this, "diag_dialog_title"));
+        titleView.setTextColor(mTheme.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        titleView.setMaxLines(2);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        headerRow.addView(titleView, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         final String report = buildDiagnosticReport();
         final TextView body = new TextView(this);
         body.setText(report);
-        body.setTextColor(0xFFE0E0E0);
-        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        body.setTextColor(mTheme.codeViewerText);
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         body.setTypeface(Typeface.MONOSPACE);
-        body.setPadding(dp(18), dp(12), dp(18), dp(12));
+        body.setPadding(dp(12), dp(10), dp(12), dp(10));
         body.setTextIsSelectable(true);
 
-        ScrollView sc = new ScrollView(this);
-        sc.addView(body);
-
-        View dialogView = sc;
         if (NowBarApp.canHotReload()) {
-            LinearLayout container = new LinearLayout(this);
-            container.setOrientation(LinearLayout.VERTICAL);
-
-            LinearLayout bar = new LinearLayout(this);
-            bar.setOrientation(LinearLayout.HORIZONTAL);
-            bar.setGravity(Gravity.END);
-            bar.setPadding(dp(18), dp(10), dp(18), dp(4));
-
             final TextView hotReloadBtn = new TextView(this);
             hotReloadBtn.setText(I18n.get(this, "hot_reload_btn"));
-            hotReloadBtn.setTextColor(0xFF69F0AE);
-            hotReloadBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            hotReloadBtn.setTextColor(mTheme.successPillText);
+            hotReloadBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             hotReloadBtn.setTypeface(Typeface.DEFAULT_BOLD);
-            hotReloadBtn.setPadding(dp(14), dp(7), dp(14), dp(7));
-            hotReloadBtn.setBackground(roundRect(0x2200E676, dp(16), 1, 0x5500E676));
+            hotReloadBtn.setMaxLines(1);
+            hotReloadBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+            hotReloadBtn.setBackground(roundRect(mTheme.successPillBg, dp(16), 1,
+                    mTheme.isDark ? 0x5500E676 : 0x33137333));
             hotReloadBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -816,34 +1490,370 @@ public class MainActivity extends Activity {
                     });
                 }
             });
-            bar.addView(hotReloadBtn);
-            container.addView(bar);
-            container.addView(sc, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-            dialogView = container;
+            LinearLayout.LayoutParams hrLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hrLp.leftMargin = dp(8);
+            headerRow.addView(hotReloadBtn, hrLp);
+        }
+        card.addView(headerRow, hdrLp);
+
+        OneUiWindowLayoutSpec diagWinSpec = OneUiWindowLayoutSpec.fromContext(this);
+        int diagWinHeightPx = dp(diagWinSpec.windowHeightDp);
+        final int maxBodyHeightPx = Math.max(
+                dp(150),
+                Math.min(dp(380), Math.round(diagWinHeightPx * 0.48f)));
+        ScrollView sc = new ScrollView(this) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxBodyHeightPx, MeasureSpec.AT_MOST));
+            }
+        };
+        sc.setBackground(roundRect(mTheme.codeViewerBg, dp(16), 1, mTheme.cardStroke));
+        sc.setClipToOutline(true);
+        sc.addView(body);
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scLp.bottomMargin = dp(14);
+        card.addView(sc, scLp);
+
+        HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
+        actionsScroll.setHorizontalScrollBarEnabled(false);
+        actionsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        actionsScroll.setFillViewport(true);
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        int diagSecText = mTheme.isDark ? 0xFFC6CAD6 : mTheme.textPrimary;
+        int diagSecBg = mTheme.isDark ? 0xFF26262C : mTheme.secondarySurface;
+        int diagSecStroke = mTheme.isDark ? 0xFF34343B : mTheme.secondaryStroke;
+        TextView rescanBtn = buildDiagRowButton(
+                I18n.get(this, "rescan_btn"), diagSecText, diagSecBg, diagSecStroke, mTheme.rippleColor);
+        rescanBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                ensureAodHooksCached(true);
+            }
+        });
+        actionsRow.addView(rescanBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
+
+        TextView copyBtn = buildDiagRowButton(
+                I18n.get(this, "copy_btn"), diagSecText, diagSecBg, diagSecStroke, mTheme.rippleColor);
+        copyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("NowBarColor Diagnostics", body.getText()));
+                    Toast.makeText(MainActivity.this, I18n.get(MainActivity.this, "diag_copied_toast"),
+                            Toast.LENGTH_SHORT).show();
+                }
+                dialog.dismiss();
+            }
+        });
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        copyLp.leftMargin = dp(6);
+        actionsRow.addView(copyBtn, copyLp);
+
+        TextView cancelBtn = buildDiagRowButton(
+                I18n.get(this, "cancel"), diagSecText, diagSecBg, diagSecStroke, mTheme.rippleColor);
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        cancelLp.leftMargin = dp(6);
+        actionsRow.addView(cancelBtn, cancelLp);
+
+        TextView sendBtn = buildDiagRowButton(
+                I18n.get(this, "diag_send_btn"), 0xFFFFFFFF, 0xFF1477FF, 0xFF3E91FF, 0x33FFFFFF);
+        sendBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                CharSequence cs = body.getText();
+                String currentReport = cs != null ? cs.toString() : "";
+                if (!DiagnosticsReportSanitizer.isValidDiagnosticsReport(currentReport)) {
+                    Toast.makeText(MainActivity.this, I18n.get(MainActivity.this, "diag_send_invalid"),
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (activeSendConsentDialog != null && activeSendConsentDialog.isShowing()) {
+                    return;
+                }
+                if (DiagnosticsUploader.isInFlight()) {
+                    Toast.makeText(MainActivity.this, I18n.get(MainActivity.this, "diag_send_sending"),
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                int cooldownSec = DiagnosticsUploader.getCooldownRemainingSeconds(MainActivity.this);
+                if (cooldownSec > 0) {
+                    Toast.makeText(
+                            MainActivity.this,
+                            String.format(java.util.Locale.getDefault(),
+                                    I18n.get(MainActivity.this, "diag_send_cooldown"),
+                                    DiagnosticsUploader.formatCooldownRemaining(cooldownSec)),
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                showSendDiagnosticsConsentDialog(currentReport);
+            }
+        });
+        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(
+                0, dp(40), 1f);
+        sendLp.leftMargin = dp(6);
+        actionsRow.addView(sendBtn, sendLp);
+
+        actionsScroll.addView(actionsRow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(actionsScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout wrapper = new FrameLayout(this);
+        wrapper.setPadding(dp(12), dp(12), dp(12), dp(12));
+        wrapper.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog.setContentView(wrapper);
+        dialog.show();
+        if (win != null) {
+            win.setLayout(
+                    OneUiWindowLayoutSpec.resolveDialogWidthPx(this, 0),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            OneUiThemePalette.applyDialogSystemBarAppearance(win, mTheme);
+        }
+    }
+
+    private TextView buildDiagRowButton(
+            String text, int textColor, int fillColor, int strokeColor, int rippleColor) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(textColor);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tv.setGravity(Gravity.CENTER);
+        tv.setMaxLines(1);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setPadding(dp(10), 0, dp(10), 0);
+        GradientDrawable bg = roundRect(fillColor, dp(20), 1, strokeColor);
+        tv.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(rippleColor),
+                bg,
+                roundRect(0xFFFFFFFF, dp(20), 0, 0)));
+        return tv;
+    }
+
+    private void showSendDiagnosticsConsentDialog(final String rawReport) {
+        final Dialog consentDialog = new Dialog(this);
+        consentDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        Window win = consentDialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
 
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle(I18n.get(this, "diag_dialog_title"))
-                .setView(dialogView)
-                .setPositiveButton(I18n.get(this, "copy_btn"), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                        if (cm != null) {
-                            cm.setPrimaryClip(ClipData.newPlainText("NowBarColor Diagnostics", body.getText()));
-                            Toast.makeText(MainActivity.this, I18n.get(MainActivity.this, "diag_copied_toast"), Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                })
-                .setNeutralButton(I18n.get(this, "rescan_btn"), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        ensureAodHooksCached(true);
-                    }
-                })
-                .setNegativeButton(I18n.get(this, "cancel"), null)
-                .show();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundRect(mTheme.elevatedSurface, dp(28), 1, mTheme.elevatedStroke));
+        card.setPadding(dp(22), dp(22), dp(22), dp(14));
+
+        ScrollView bodyScroll = new ScrollView(this);
+        bodyScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout bodyCol = new LinearLayout(this);
+        bodyCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(I18n.get(this, "diag_send_dialog_title"));
+        titleView.setTextColor(mTheme.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.bottomMargin = dp(10);
+        bodyCol.addView(titleView, titleLp);
+
+        TextView privacyTv = new TextView(this);
+        privacyTv.setText(I18n.get(this, "diag_send_privacy_body"));
+        privacyTv.setTextColor(mTheme.isDark ? 0xFFC6CAD6 : mTheme.textSecondary);
+        privacyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        privacyTv.setLineSpacing(dp(2), 1.0f);
+        LinearLayout.LayoutParams privLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        privLp.bottomMargin = dp(12);
+        bodyCol.addView(privacyTv, privLp);
+
+        final EditText noteInput = new EditText(this);
+        noteInput.setHint(I18n.get(this, "diag_send_note_hint"));
+        noteInput.setHintTextColor(mTheme.textTertiary);
+        noteInput.setTextColor(mTheme.textPrimary);
+        noteInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        noteInput.setMinLines(2);
+        noteInput.setMaxLines(4);
+        noteInput.setGravity(Gravity.TOP | Gravity.START);
+        noteInput.setFilters(new InputFilter[]{
+                new InputFilter.LengthFilter(DiagnosticsReportSanitizer.MAX_NOTE_CHARS)
+        });
+        noteInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        noteInput.setBackground(roundRect(mTheme.inputBg, dp(14), 1, mTheme.inputStroke));
+        bodyCol.addView(noteInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final TextView counterTv = new TextView(this);
+        counterTv.setText("0 / " + DiagnosticsReportSanitizer.MAX_NOTE_CHARS);
+        counterTv.setTextColor(mTheme.textTertiary);
+        counterTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        counterTv.setGravity(Gravity.END);
+        counterTv.setPadding(0, dp(4), dp(4), dp(10));
+        noteInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void afterTextChanged(Editable s) {
+                int len = (s != null) ? s.length() : 0;
+                counterTv.setText(len + " / " + DiagnosticsReportSanitizer.MAX_NOTE_CHARS);
+            }
+        });
+        bodyCol.addView(counterTv);
+
+        bodyScroll.addView(bodyCol);
+        card.addView(bodyScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final TextView cancelBtn = new TextView(this);
+        cancelBtn.setText(I18n.get(this, "cancel"));
+        cancelBtn.setTextColor(mTheme.isDark ? 0xFFC6CAD6 : mTheme.textSecondary);
+        cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        cancelBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        cancelBtn.setGravity(Gravity.CENTER);
+        cancelBtn.setMinimumHeight(dp(42));
+        cancelBtn.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(mTheme.rippleColor),
+                null,
+                roundRect(0xFFFFFFFF, dp(21), 0, 0)));
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                consentDialog.dismiss();
+            }
+        });
+        actionsRow.addView(cancelBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        final TextView confirmBtn = buildDiagRowButton(
+                I18n.get(this, "diag_send_confirm"),
+                0xFFFFFFFF,
+                0xFF1477FF,
+                0xFF3E91FF,
+                0x33FFFFFF);
+        confirmBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        LinearLayout.LayoutParams confLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        confLp.leftMargin = dp(8);
+
+        confirmBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!confirmBtn.isEnabled() || DiagnosticsUploader.isInFlight()) {
+                    return;
+                }
+                confirmBtn.setEnabled(false);
+                cancelBtn.setEnabled(false);
+                noteInput.setEnabled(false);
+                confirmBtn.setAlpha(0.65f);
+                confirmBtn.setText(I18n.get(MainActivity.this, "diag_send_sending"));
+                consentDialog.setCancelable(false);
+
+                String rawNote = noteInput.getText() != null ? noteInput.getText().toString() : "";
+                DiagnosticsUploader.upload(
+                        MainActivity.this,
+                        rawReport,
+                        rawNote,
+                        new DiagnosticsUploader.Callback() {
+                            @Override
+                            public void onComplete(DiagnosticsUploader.UploadResult result) {
+                                if (isFinishing() || isDestroyed()) {
+                                    return;
+                                }
+                                if (result != null && result.status == DiagnosticsUploader.Status.SUCCESS) {
+                                    Toast.makeText(
+                                            MainActivity.this,
+                                            I18n.get(MainActivity.this, "diag_send_success"),
+                                            Toast.LENGTH_SHORT).show();
+                                    consentDialog.dismiss();
+                                    return;
+                                }
+
+                                consentDialog.setCancelable(true);
+                                confirmBtn.setEnabled(true);
+                                cancelBtn.setEnabled(true);
+                                noteInput.setEnabled(true);
+                                confirmBtn.setAlpha(1f);
+                                confirmBtn.setText(I18n.get(MainActivity.this, "diag_send_confirm"));
+
+                                DiagnosticsUploader.Status st = (result != null)
+                                        ? result.status
+                                        : DiagnosticsUploader.Status.NETWORK_ERROR;
+                                String msg;
+                                switch (st) {
+                                    case COOLDOWN:
+                                        msg = String.format(
+                                                java.util.Locale.getDefault(),
+                                                I18n.get(MainActivity.this, "diag_send_cooldown"),
+                                                DiagnosticsUploader.formatCooldownRemaining(
+                                                        Math.max(1L, result.remainingCooldownSeconds)));
+                                        break;
+                                    case RATE_LIMITED:
+                                        msg = I18n.get(MainActivity.this, "diag_send_rate_limited");
+                                        break;
+                                    case INVALID_REPORT:
+                                        msg = I18n.get(MainActivity.this, "diag_send_invalid");
+                                        break;
+                                    case NOT_CONFIGURED:
+                                        msg = I18n.get(MainActivity.this, "diag_send_not_configured");
+                                        break;
+                                    case NETWORK_ERROR:
+                                    default:
+                                        msg = I18n.get(MainActivity.this, "diag_send_network_error");
+                                        break;
+                                }
+                                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                            }
+                        });
+            }
+        });
+        actionsRow.addView(confirmBtn, confLp);
+
+        card.addView(actionsRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout wrapper = new FrameLayout(this);
+        wrapper.setPadding(dp(16), dp(16), dp(16), dp(16));
+        wrapper.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        consentDialog.setContentView(wrapper);
+        activeSendConsentDialog = consentDialog;
+        consentDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                if (activeSendConsentDialog == consentDialog) {
+                    activeSendConsentDialog = null;
+                }
+            }
+        });
+        consentDialog.show();
+        if (win != null) {
+            win.setLayout(
+                    OneUiWindowLayoutSpec.resolveDialogWidthPx(this, 0),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            OneUiThemePalette.applyDialogSystemBarAppearance(win, mTheme);
+        }
     }
 
     private String buildDiagnosticReport() {
@@ -851,6 +1861,7 @@ public class MainActivity extends Activity {
         sb.append("=== NowBarColor Diagnostics ===\n");
         sb.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
         sb.append("Android: ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
+        sb.append("One UI: ").append(resolveOneUiVersionSummary()).append('\n');
         sb.append("Module Active (API 102): ").append(isModuleActiveInLsposed()).append('\n');
 
         XposedService service = NowBarApp.getService();
@@ -888,7 +1899,18 @@ public class MainActivity extends Activity {
             sb.append("XposedService: <not bound>\n");
         }
 
-        sb.append(describePkg("AOD_Service", AodScanner.AOD_PKG));
+        PackageInfo primaryTarget = AodScanner.resolveTargetPackageInfo(this);
+        if (primaryTarget != null) {
+            sb.append("AOD_Service: ")
+                    .append(primaryTarget.versionName)
+                    .append(" (").append(primaryTarget.getLongVersionCode()).append(')');
+            if (AodScanner.CLOCKPACK_PKG.equals(primaryTarget.packageName)) {
+                sb.append(" [ClockPack]");
+            }
+            sb.append('\n');
+        } else {
+            sb.append(describePkg("AOD_Service", AodScanner.AOD_PKG));
+        }
         sb.append(describePkg("SystemUI", "com.android.systemui"));
         sb.append('\n');
 
@@ -907,6 +1929,56 @@ public class MainActivity extends Activity {
             sb.append("\n=== Live NowBar View Tree ===\n<No lockscreen card captured yet>");
         }
         return sb.toString();
+    }
+
+    private String resolveOneUiVersionSummary() {
+        String cached = mCachedOneUiVersion;
+        if (cached != null) {
+            return cached;
+        }
+        String rawProp = readSystemProperty("ro.build.version.oneui");
+        if (rawProp.isEmpty()) {
+            rawProp = readGetProp("ro.build.version.oneui");
+        }
+        int semInt = 0;
+        try {
+            java.lang.reflect.Field f = Build.VERSION.class.getDeclaredField("SEM_PLATFORM_INT");
+            semInt = f.getInt(null);
+        } catch (Throwable ignored) {}
+
+        String summary = DiagnosticsReportSanitizer.formatOneUiVersionSummary(rawProp, semInt);
+        mCachedOneUiVersion = summary;
+        return summary;
+    }
+
+    private static String readSystemProperty(String key) {
+        try {
+            Class<?> spClass = Class.forName("android.os.SystemProperties");
+            java.lang.reflect.Method getMethod = spClass.getMethod("get", String.class, String.class);
+            Object val = getMethod.invoke(null, key, "");
+            return (val instanceof String) ? ((String) val).trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String readGetProp(String key) {
+        Process proc = null;
+        try {
+            proc = new ProcessBuilder("getprop", key).redirectErrorStream(true).start();
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(proc.getInputStream()))) {
+                String line = br.readLine();
+                proc.waitFor(250, java.util.concurrent.TimeUnit.MILLISECONDS);
+                return line != null ? line.trim() : "";
+            }
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (proc != null) {
+                proc.destroyForcibly();
+            }
+        }
     }
 
     private String describePkg(String label, String pkg) {
@@ -929,33 +2001,110 @@ public class MainActivity extends Activity {
     }
 
     private void populateIndividualsTab() {
-        mIndividualsCol.removeAllViews();
-        mIndividualsCol.addView(buildIndividualsHeaderSection());
-        mIndividualsCol.addView(buildCategoriesCatalogCard());
+        boolean listDetail = (mLayoutSpec != null && mLayoutSpec.useCatalogListDetail);
+        if (mIndividualsCol != null) mIndividualsCol.removeAllViews();
+        if (mExpandedCatalogLeftCol != null) mExpandedCatalogLeftCol.removeAllViews();
+
+        if (!listDetail) {
+            if (mIndividualsScreen != null) {
+                mIndividualsScreen.setTitle(I18n.get(this, "sec_catalog_title"));
+            }
+            if (mIndividualsCol != null) {
+                View catalogCard = buildCategoriesCatalogCard();
+                WinterThemeManager.applyFrostToFirstIsland(catalogCard, dp(26));
+                mIndividualsCol.addView(catalogCard);
+            }
+        } else if (mExpandedCatalogLeftCol != null) {
+            TextView catTitle = new TextView(this);
+            catTitle.setText(I18n.get(this, "sec_catalog_title"));
+            catTitle.setTextColor(mTheme.textPrimary);
+            catTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+            catTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            catTitle.setMaxLines(2);
+            catTitle.setEllipsize(TextUtils.TruncateAt.END);
+            catTitle.setPadding(dp(4), 0, dp(4), dp(12));
+            mExpandedCatalogLeftCol.addView(catTitle);
+
+            View catalogCard = buildCategoriesCatalogCard();
+            WinterThemeManager.applyFrostToFirstIsland(catalogCard, dp(26));
+            mExpandedCatalogLeftCol.addView(catalogCard);
+
+            selectCatalogCategoryInPane(mSelectedCatalogCategoryId);
+        }
+        syncMasterLockUiState();
     }
 
-    private View buildIndividualsHeaderSection() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(4), dp(4), dp(4), dp(14));
+    private void selectCatalogCategoryInPane(String categoryId) {
+        ConfigManager.CategoryMeta meta = findCategoryMeta(categoryId);
+        if (meta == null) return;
+        mSelectedCatalogCategoryId = meta.id;
+        updateCatalogSelectionVisuals();
+        if (mExpandedDetailTitleTv != null) {
+            mExpandedDetailTitleTv.setText(meta.getTitle(this));
+        }
+        stopActiveDetailPreview();
+        mLyricsPanel = null;
+        if (!ConfigManager.CAT_MEDIA.equals(meta.id)) {
+            mMediaDetailTab = 0;
+        }
+        if (mExpandedDetailBody != null) {
+            populateCategoryDetailEditor(
+                    mExpandedDetailBody, meta, mConfig.getCategory(meta.id), false);
+            if (mExpandedCatalogRightScroll != null) {
+                mExpandedCatalogRightScroll.scrollTo(0, 0);
+            }
+            if (ConfigManager.CAT_MEDIA.equals(meta.id) && mMediaDetailTab == 1) {
+                switchMediaDetailSection(1, false);
+            }
+            updatePreviewAnimationState();
+        }
+    }
 
-        TextView title = new TextView(this);
-        title.setText(I18n.get(this, "sec_catalog_title"));
-        title.setTextColor(0xFFFFFFFF);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        title.setLineSpacing(dp(2), 1.08f);
-        box.addView(title);
-
-        return box;
+    private View getActiveTabView(int tabIndex) {
+        boolean isIndividuals = (tabIndex == TAB_INDIVIDUALS);
+        if (isIndividuals) {
+            return (mLayoutSpec != null && mLayoutSpec.useCatalogListDetail)
+                    ? mExpandedCatalogView
+                    : mIndividualsScreen;
+        }
+        return (mLayoutSpec != null && mLayoutSpec.useTwoColumnGlobal)
+                ? mExpandedGlobalView
+                : mGlobalScreen;
     }
 
     private void switchToTab(int tabIndex, boolean animate) {
+        if (mIgnoredAppsController != null && mIgnoredAppsController.isOpen()) {
+            mIgnoredAppsController.close(false);
+        }
+        if (mOpenCategoryId != null) {
+            closeCategoryDetailScreen(false);
+        }
         final int nextTab = (tabIndex == TAB_INDIVIDUALS) ? TAB_INDIVIDUALS : TAB_GLOBAL;
-        final View incoming = (nextTab == TAB_INDIVIDUALS) ? mIndividualsScroll : mGlobalScroll;
-        final View outgoing = (nextTab == TAB_INDIVIDUALS) ? mGlobalScroll : mIndividualsScroll;
         boolean changed = (mCurrentTab != nextTab);
         mCurrentTab = nextTab;
+
+        final View incoming = getActiveTabView(nextTab);
+        final View outgoing = getActiveTabView(nextTab == TAB_INDIVIDUALS ? TAB_GLOBAL : TAB_INDIVIDUALS);
+
+        if (mNavRail != null && mLayoutSpec != null && mLayoutSpec.useNavigationRail) {
+            mNavRail.setSelectedTab(nextTab, animate && changed);
+        }
+        if (mFloatingBar != null && (mLayoutSpec == null || mLayoutSpec.showBottomFloatingBar)) {
+            mFloatingBar.setSelectedTab(nextTab, animate && changed);
+        }
+
+        View[] allTabScreens = new View[]{
+                mGlobalScreen, mIndividualsScreen, mExpandedGlobalView, mExpandedCatalogView
+        };
+        for (int i = 0; i < allTabScreens.length; i++) {
+            View v = allTabScreens[i];
+            if (v != null && v != incoming && v != outgoing) {
+                v.animate().cancel();
+                v.setVisibility(View.GONE);
+                v.setAlpha(1f);
+                v.setTranslationX(0f);
+            }
+        }
 
         updatePreviewAnimationState();
 
@@ -1009,11 +2158,24 @@ public class MainActivity extends Activity {
     }
 
     private void updatePreviewAnimationState() {
-        if (mPreviewMediaCapsule == null) return;
         if (mCurrentTab == TAB_GLOBAL) {
-            mPreviewMediaCapsule.startWaveAnimation();
+            if (mPreviewMediaCapsule != null) {
+                mPreviewMediaCapsule.startWaveAnimation();
+            }
+            if (mActiveDetailPreview != null) {
+                mActiveDetailPreview.stopWaveAnimation();
+            }
         } else {
-            mPreviewMediaCapsule.stopWaveAnimation();
+            if (mPreviewMediaCapsule != null) {
+                mPreviewMediaCapsule.stopWaveAnimation();
+            }
+            boolean detailActive = (mOpenCategoryId != null)
+                    || (mLayoutSpec != null && mLayoutSpec.useCatalogListDetail);
+            if (mActiveDetailPreview != null && detailActive) {
+                mActiveDetailPreview.startWaveAnimation();
+            } else if (mActiveDetailPreview != null) {
+                mActiveDetailPreview.stopWaveAnimation();
+            }
         }
     }
 
@@ -1045,6 +2207,9 @@ public class MainActivity extends Activity {
         if (mPreviewMediaCapsule != null) {
             mPreviewMediaCapsule.stopWaveAnimation();
         }
+        if (mActiveDetailPreview != null) {
+            mActiveDetailPreview.stopWaveAnimation();
+        }
     }
 
     private void updateCachedWallpaperInConfig() {
@@ -1065,32 +2230,30 @@ public class MainActivity extends Activity {
         return 0xFF1565C0;
     }
 
-    private void setupDarkWindow() {
+    private void setupThemedWindow() {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        Window w = getWindow();
-        if (w != null) {
-            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            w.setStatusBarColor(0xFF000000);
-            w.setNavigationBarColor(0xFF000000);
+    }
+
+    private void syncSystemBarAppearance() {
+        final Window win = getWindow();
+        if (win == null || mTheme == null) return;
+        OneUiThemePalette.applySystemBarAppearance(win, mTheme);
+        View decor = win.getDecorView();
+        if (decor != null) {
+            decor.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (mTheme != null) {
+                        OneUiThemePalette.applySystemBarAppearance(win, mTheme);
+                    }
+                }
+            });
         }
     }
 
-    private View buildHeaderSection() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(4), dp(6), dp(4), dp(14));
-
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView title = new TextView(this);
-        title.setText(I18n.get(this, "app_title"));
-        title.setTextColor(0xFFFFFFFF);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        topRow.addView(title, titleLp);
+    private void populateGlobalToolbarActions(LinearLayout container) {
+        if (container == null) return;
+        container.removeAllViews();
 
         TextView langBtn = new TextView(this);
         String curPref = I18n.getLanguage(this);
@@ -1101,39 +2264,461 @@ public class MainActivity extends Activity {
             langDisplay = curPref.toUpperCase(Locale.ROOT);
         }
         langBtn.setText(langDisplay);
-        langBtn.setTextColor(0xFFFFFFFF);
+        langBtn.setTextColor(mTheme.textPrimary);
         langBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         langBtn.setTypeface(Typeface.DEFAULT_BOLD);
         langBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
-        langBtn.setBackground(roundRect(0x22FFFFFF, dp(18), 1, 0x44FFFFFF));
+        langBtn.setBackground(roundRect(mTheme.toolbarPillBg, dp(18), 1, mTheme.toolbarPillStroke));
         LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        langLp.rightMargin = dp(8);
+        langLp.rightMargin = dp(6);
         langBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 showLanguageSelectionDialog();
             }
         });
-        topRow.addView(langBtn, langLp);
+        container.addView(langBtn, langLp);
 
         mStatusBadge = new TextView(this);
         mStatusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         mStatusBadge.setTypeface(Typeface.DEFAULT_BOLD);
         mStatusBadge.setPadding(dp(12), dp(6), dp(12), dp(6));
+        container.addView(mStatusBadge);
+
+        int rebootSize = dp(32);
+        mRebootBtn = new FrameLayout(this);
+        mRebootBtn.setBackground(roundRect(mTheme.toolbarPillBg, dp(16), 1, mTheme.toolbarPillStroke));
+        GradientDrawable rebootMask = new GradientDrawable();
+        rebootMask.setShape(GradientDrawable.OVAL);
+        rebootMask.setColor(0xFFFFFFFF);
+        mRebootBtn.setForeground(new RippleDrawable(
+                ColorStateList.valueOf(mTheme.rippleColor), null, rebootMask));
+        mRebootBtn.setClipToOutline(true);
+        mRebootBtn.setFocusable(true);
+        mRebootBtn.setContentDescription(I18n.get(this, "reboot_sysui_cd"));
+
+        mRebootBtnIcon = new ImageView(this);
+        int rebootIconId = getResources().getIdentifier(
+                "ic_action_reboot", "drawable", getPackageName());
+        if (rebootIconId == 0) {
+            rebootIconId = getResources().getIdentifier(
+                    "ic_action_reboot", "drawable", ProcessRestartGuard.MODULE_PACKAGE);
+        }
+        if (rebootIconId != 0) {
+            mRebootBtnIcon.setImageResource(rebootIconId);
+        }
+        mRebootBtnIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        mRebootBtnIcon.setColorFilter(new PorterDuffColorFilter(mTheme.iconTint, PorterDuff.Mode.SRC_IN));
+        FrameLayout.LayoutParams rIconLp = new FrameLayout.LayoutParams(
+                dp(17), dp(17), Gravity.CENTER);
+        mRebootBtn.addView(mRebootBtnIcon, rIconLp);
+
+        mRebootBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onRebootButtonClicked();
+            }
+        });
+        LinearLayout.LayoutParams rebootLp = new LinearLayout.LayoutParams(rebootSize, rebootSize);
+        rebootLp.leftMargin = dp(6);
+        container.addView(mRebootBtn, rebootLp);
+
+        mUpdateBtn = new FrameLayout(this);
+        mUpdateBtn.setBackground(roundRect(mTheme.accentBlueSoftBg, dp(16), 1, mTheme.accentBlue));
+        GradientDrawable updateMask = new GradientDrawable();
+        updateMask.setShape(GradientDrawable.OVAL);
+        updateMask.setColor(0xFFFFFFFF);
+        mUpdateBtn.setForeground(new RippleDrawable(
+                ColorStateList.valueOf(mTheme.rippleColor), null, updateMask));
+        mUpdateBtn.setClipToOutline(true);
+        mUpdateBtn.setFocusable(true);
+        mUpdateBtn.setContentDescription(I18n.get(this, "update_btn_cd"));
+
+        mUpdateBtnIcon = new ImageView(this);
+        int updateIconId = getResources().getIdentifier(
+                "ic_action_update", "drawable", getPackageName());
+        if (updateIconId == 0) {
+            updateIconId = getResources().getIdentifier(
+                    "ic_action_update", "drawable", ProcessRestartGuard.MODULE_PACKAGE);
+        }
+        if (updateIconId != 0) {
+            mUpdateBtnIcon.setImageResource(updateIconId);
+        }
+        mUpdateBtnIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        mUpdateBtnIcon.setColorFilter(new PorterDuffColorFilter(
+                mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue, PorterDuff.Mode.SRC_IN));
+        FrameLayout.LayoutParams uIconLp = new FrameLayout.LayoutParams(
+                dp(17), dp(17), Gravity.CENTER);
+        mUpdateBtn.addView(mUpdateBtnIcon, uIconLp);
+        mUpdateBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (mAvailableUpdate != null) {
+                    showUpdateAvailableDialog(mAvailableUpdate);
+                }
+            }
+        });
+        LinearLayout.LayoutParams updateLp = new LinearLayout.LayoutParams(rebootSize, rebootSize);
+        updateLp.leftMargin = dp(6);
+        container.addView(mUpdateBtn, updateLp);
+        updateUpdateButtonVisibility();
+
         updateStatusBadge();
-        topRow.addView(mStatusBadge);
+    }
 
-        box.addView(topRow);
+    private void updateUpdateButtonVisibility() {
+        if (mUpdateBtn == null) return;
+        mUpdateBtn.setVisibility(mAvailableUpdate != null ? View.VISIBLE : View.GONE);
+    }
 
-        TextView sub = new TextView(this);
-        sub.setText(I18n.get(this, "app_subtitle"));
-        sub.setTextColor(0xFF9AA0B4);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        sub.setPadding(0, dp(6), 0, 0);
-        box.addView(sub);
+    private void showUpdateAvailableDialog(final AppUpdateChecker.UpdateInfo info) {
+        if (info == null || isFinishing() || isDestroyed()) return;
+        String currentVer = "3.2.0";
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (pi != null && pi.versionName != null && !pi.versionName.trim().isEmpty()) {
+                currentVer = pi.versionName.trim();
+            }
+        } catch (Throwable ignored) {}
 
-        return box;
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundRect(mTheme.elevatedSurface, dp(28), 1, mTheme.elevatedStroke));
+        card.setPadding(dp(24), dp(22), dp(24), dp(14));
+
+        TextView titleView = new TextView(this);
+        titleView.setText(I18n.get(this, "update_dialog_title"));
+        titleView.setTextColor(mTheme.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.bottomMargin = dp(10);
+        card.addView(titleView, titleLp);
+
+        TextView msgView = new TextView(this);
+        msgView.setText(String.format(
+                Locale.US,
+                I18n.get(this, "update_dialog_msg"),
+                "v" + info.versionName,
+                "v" + currentVer));
+        msgView.setTextColor(mTheme.isDark ? 0xFFC6CAD6 : mTheme.textSecondary);
+        msgView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        msgView.setLineSpacing(dp(2), 1.0f);
+        LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        msgLp.bottomMargin = dp(18);
+        card.addView(msgView, msgLp);
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView cancelBtn = new TextView(this);
+        cancelBtn.setText(I18n.get(this, "cancel"));
+        cancelBtn.setTextColor(mTheme.isDark ? 0xFFC6CAD6 : mTheme.textSecondary);
+        cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        cancelBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        cancelBtn.setGravity(Gravity.CENTER);
+        cancelBtn.setMinimumHeight(dp(44));
+        cancelBtn.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(mTheme.rippleColor),
+                null,
+                roundRect(0xFFFFFFFF, dp(22), 0, 0)));
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        actionsRow.addView(cancelBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        View divider = new View(this);
+        divider.setBackgroundColor(mTheme.divider);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(dp(1), dp(20));
+        divLp.leftMargin = dp(6);
+        divLp.rightMargin = dp(6);
+        actionsRow.addView(divider, divLp);
+
+        TextView confirmBtn = new TextView(this);
+        confirmBtn.setText(I18n.get(this, "update_dialog_confirm"));
+        confirmBtn.setTextColor(0xFF3E91FF);
+        confirmBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        confirmBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        confirmBtn.setGravity(Gravity.CENTER);
+        confirmBtn.setMinimumHeight(dp(44));
+        confirmBtn.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(0x333E91FF),
+                null,
+                roundRect(0xFFFFFFFF, dp(22), 0, 0)));
+        confirmBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                try {
+                    Intent browserIntent = new Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse(info.htmlUrl));
+                    startActivity(browserIntent);
+                } catch (Throwable ignored) {}
+            }
+        });
+        actionsRow.addView(confirmBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        card.addView(actionsRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout wrapper = new FrameLayout(this);
+        wrapper.setPadding(dp(16), dp(16), dp(16), dp(16));
+        wrapper.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog.setContentView(wrapper);
+
+        if (win != null) {
+            win.setLayout(
+                    OneUiWindowLayoutSpec.resolveDialogWidthPx(this, 420),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.show();
+        if (win != null) {
+            OneUiThemePalette.applyDialogSystemBarAppearance(win, mTheme);
+        }
+    }
+
+    private void updateRebootButtonState() {
+        if (mRebootBtn == null) return;
+        boolean ready = isModuleActiveInLsposed() && !mRebootCooldownActive;
+        mRebootBtn.setAlpha(ready ? 1f : 0.45f);
+        mRebootBtn.setEnabled(!mRebootCooldownActive);
+        mRebootBtn.setClickable(true);
+    }
+
+    private int getRemainingSystemUiCooldownSeconds() {
+        long hookInitMs = 0L;
+        try {
+            hookInitMs = android.provider.Settings.System.getLong(
+                    getContentResolver(),
+                    ProcessRestartGuard.SETTING_SYSUI_HOOK_INIT_MS,
+                    0L);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+        return ProcessRestartGuard.computeRemainingCooldownSeconds(
+                hookInitMs, android.os.SystemClock.elapsedRealtime());
+    }
+
+    private void showSystemUiCooldownToast(int remainingSeconds) {
+        Toast.makeText(
+                this,
+                String.format(
+                        java.util.Locale.US,
+                        I18n.get(this, "reboot_sysui_cooldown_toast"),
+                        Math.max(1, remainingSeconds)),
+                Toast.LENGTH_LONG).show();
+    }
+
+    private void onRebootButtonClicked() {
+        if (!isModuleActiveInLsposed()) {
+            Toast.makeText(
+                    this,
+                    I18n.get(this, "reboot_sysui_inactive_toast"),
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        int remainingCooldown = getRemainingSystemUiCooldownSeconds();
+        if (remainingCooldown > 0) {
+            showSystemUiCooldownToast(remainingCooldown);
+            return;
+        }
+        if (mRebootCooldownActive) {
+            return;
+        }
+        showRestartSystemUiDialog();
+    }
+
+    private void showRestartSystemUiDialog() {
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundRect(mTheme.elevatedSurface, dp(28), 1, mTheme.elevatedStroke));
+        card.setPadding(dp(24), dp(22), dp(24), dp(14));
+
+        TextView titleView = new TextView(this);
+        titleView.setText(I18n.get(this, "reboot_sysui_dialog_title"));
+        titleView.setTextColor(mTheme.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.bottomMargin = dp(10);
+        card.addView(titleView, titleLp);
+
+        TextView msgView = new TextView(this);
+        msgView.setText(I18n.get(this, "reboot_sysui_dialog_msg"));
+        msgView.setTextColor(mTheme.isDark ? 0xFFC6CAD6 : mTheme.textSecondary);
+        msgView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        msgView.setLineSpacing(dp(2), 1.0f);
+        LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        msgLp.bottomMargin = dp(18);
+        card.addView(msgView, msgLp);
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView cancelBtn = new TextView(this);
+        cancelBtn.setText(I18n.get(this, "cancel"));
+        cancelBtn.setTextColor(mTheme.isDark ? 0xFFC6CAD6 : mTheme.textSecondary);
+        cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        cancelBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        cancelBtn.setGravity(Gravity.CENTER);
+        cancelBtn.setMinimumHeight(dp(44));
+        cancelBtn.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(mTheme.rippleColor),
+                null,
+                roundRect(0xFFFFFFFF, dp(22), 0, 0)));
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        actionsRow.addView(cancelBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        View divider = new View(this);
+        divider.setBackgroundColor(mTheme.divider);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(dp(1), dp(20));
+        divLp.leftMargin = dp(6);
+        divLp.rightMargin = dp(6);
+        actionsRow.addView(divider, divLp);
+
+        TextView confirmBtn = new TextView(this);
+        confirmBtn.setText(I18n.get(this, "reboot_sysui_confirm"));
+        confirmBtn.setTextColor(0xFF3E91FF);
+        confirmBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        confirmBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        confirmBtn.setGravity(Gravity.CENTER);
+        confirmBtn.setMinimumHeight(dp(44));
+        confirmBtn.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(0x333E91FF),
+                null,
+                roundRect(0xFFFFFFFF, dp(22), 0, 0)));
+        confirmBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                if (!isModuleActiveInLsposed()) {
+                    Toast.makeText(
+                            MainActivity.this,
+                            I18n.get(MainActivity.this, "reboot_sysui_inactive_toast"),
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                int remainingCooldown = getRemainingSystemUiCooldownSeconds();
+                if (remainingCooldown > 0) {
+                    showSystemUiCooldownToast(remainingCooldown);
+                    return;
+                }
+                dispatchAuthenticatedProcessRestarts();
+            }
+        });
+        actionsRow.addView(confirmBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        card.addView(actionsRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout wrapper = new FrameLayout(this);
+        wrapper.setPadding(dp(16), dp(16), dp(16), dp(16));
+        wrapper.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog.setContentView(wrapper);
+
+        if (win != null) {
+            win.setLayout(
+                    OneUiWindowLayoutSpec.resolveDialogWidthPx(this, 420),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.show();
+        if (win != null) {
+            OneUiThemePalette.applyDialogSystemBarAppearance(win, mTheme);
+        }
+    }
+
+    private void dispatchAuthenticatedProcessRestarts() {
+        mRebootCooldownActive = true;
+        updateRebootButtonState();
+        if (mRebootCooldownResetRunnable != null) {
+            mUiHandler.removeCallbacks(mRebootCooldownResetRunnable);
+        }
+        mRebootCooldownResetRunnable = new Runnable() {
+            @Override
+            public void run() {
+                mRebootCooldownActive = false;
+                updateRebootButtonState();
+            }
+        };
+        mUiHandler.postDelayed(mRebootCooldownResetRunnable, ProcessRestartGuard.BUTTON_COOLDOWN_MS);
+
+        final Context appCtx = getApplicationContext();
+        final String modulePkg = appCtx.getPackageName();
+        Intent tokenIntent = new Intent(ProcessRestartGuard.ACTION_AUTH_TOKEN);
+        tokenIntent.setPackage(modulePkg);
+        final PendingIntent callerToken = PendingIntent.getBroadcast(
+                appCtx,
+                0,
+                tokenIntent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+        PackageInfo aodTarget = AodScanner.resolveTargetPackageInfo(appCtx);
+        String targetAodPkg = (aodTarget != null
+                && ProcessRestartGuard.isAodOrClockPackPackage(aodTarget.packageName))
+                ? aodTarget.packageName
+                : ProcessRestartGuard.PKG_AOD_SERVICE;
+        sendAuthenticatedRestartBroadcast(appCtx, targetAodPkg, callerToken);
+
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                sendAuthenticatedRestartBroadcast(appCtx, ProcessRestartGuard.PKG_SYSTEMUI, callerToken);
+            }
+        }, ProcessRestartGuard.SYSTEMUI_DELAY_MS);
+
+        Toast.makeText(
+                this,
+                I18n.get(this, "reboot_sysui_sent_toast"),
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private static void sendAuthenticatedRestartBroadcast(
+            Context appCtx, String targetPackage, PendingIntent callerToken) {
+        if (appCtx == null || targetPackage == null || callerToken == null) return;
+        try {
+            Intent intent = new Intent(ProcessRestartGuard.ACTION_RESTART_PROCESS);
+            intent.setPackage(targetPackage);
+            intent.putExtra(ProcessRestartGuard.EXTRA_TARGET_PACKAGE, targetPackage);
+            intent.putExtra(ProcessRestartGuard.EXTRA_CALLER_TOKEN, callerToken);
+            intent.putExtra(ProcessRestartGuard.EXTRA_SENT_ELAPSED_MS, SystemClock.elapsedRealtime());
+            appCtx.sendBroadcast(intent);
+        } catch (Throwable ignored) {}
     }
 
     private void updateStatusBadge() {
@@ -1153,61 +2738,47 @@ public class MainActivity extends Activity {
             if (NowBarApp.hasRequiredScopes()) {
                 badgeText = "es".equals(effLang) ? "● " + fw + " Activo"
                         : ("pt".equals(effLang) ? "● " + fw + " Ativo" : "● " + fw + " Active");
-                textColor = 0xFF69F0AE;
-                bgColor = 0x2200E676;
-                strokeColor = 0x5500E676;
+                textColor = mTheme.successPillText;
+                bgColor = mTheme.successPillBg;
+                strokeColor = mTheme.isDark ? 0x5500E676 : 0x33137333;
             } else {
                 badgeText = "es".equals(effLang) ? "● " + fw + " (Sin alcance)"
                         : ("pt".equals(effLang) ? "● " + fw + " (Sem escopo)" : "● " + fw + " (No Scope)");
-                textColor = 0xFFFFD54F;
-                bgColor = 0x22FFD54F;
-                strokeColor = 0x55FFD54F;
+                textColor = mTheme.warningPillText;
+                bgColor = mTheme.warningPillBg;
+                strokeColor = mTheme.isDark ? 0x55FFD54F : 0x3392400E;
             }
         } else if (isModuleActiveInLsposed()) {
             badgeText = "es".equals(effLang) ? "● Hook Activo"
                     : ("pt".equals(effLang) ? "● Hook Ativo" : "● Hook Active");
-            textColor = 0xFF69F0AE;
-            bgColor = 0x2200E676;
-            strokeColor = 0x5500E676;
+            textColor = mTheme.successPillText;
+            bgColor = mTheme.successPillBg;
+            strokeColor = mTheme.isDark ? 0x5500E676 : 0x33137333;
         } else {
             badgeText = "es".equals(effLang) ? "● Sincronización Root Activa"
                     : ("pt".equals(effLang) ? "● Sincronização Root Ativa" : "● Root Sync Active");
-            textColor = 0xFF82B1FF;
-            bgColor = 0x22448AFF;
-            strokeColor = 0x55448AFF;
+            textColor = mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue;
+            bgColor = mTheme.accentBlueSoftBg;
+            strokeColor = mTheme.isDark ? 0x55448AFF : 0x330381FE;
         }
         mStatusBadge.setText(badgeText);
         mStatusBadge.setTextColor(textColor);
         mStatusBadge.setBackground(roundRect(bgColor, dp(20), 1, strokeColor));
+        updateRebootButtonState();
     }
 
     private View buildLivePreviewCard() {
         LinearLayout card = createSectionCard();
-        card.setPadding(dp(16), dp(14), dp(16), dp(16));
-
-        LinearLayout headerRow = new LinearLayout(this);
-        headerRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView lbl = new TextView(this);
-        lbl.setText(I18n.get(this, "preview_title"));
-        lbl.setTextColor(0xFF82B1FF);
-        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        lbl.setTypeface(Typeface.DEFAULT_BOLD);
-        headerRow.addView(lbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        mPreviewModeTag = new TextView(this);
-        mPreviewModeTag.setTextColor(0xFFB0BEC5);
-        mPreviewModeTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        headerRow.addView(mPreviewModeTag);
-        card.addView(headerRow);
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
 
         // Simulated Lockscreen Wallpaper Backdrop
         mLockscreenStage = new CapsulePreviewStage(this, resolveWallpaperBottomColor());
         mLockscreenStage.setWillNotDraw(false);
+        mLockscreenStage.setMaxCapsuleWidthPx(
+                (mLayoutSpec != null && mLayoutSpec.capsulePreviewMaxWidthDp > 0)
+                        ? dp(mLayoutSpec.capsulePreviewMaxWidthDp) : 0);
         LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stageLp.topMargin = dp(10);
         mLockscreenStage.setMinimumHeight(dp(120));
         mLockscreenStage.setPadding(dp(14), dp(18), dp(14), dp(18));
 
@@ -1227,29 +2798,17 @@ public class MainActivity extends Activity {
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setPadding(dp(18), dp(14), dp(18), dp(14));
 
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-
         TextView t = new TextView(this);
         t.setText(I18n.get(this, "enable_title"));
-        t.setTextColor(0xFFFFFFFF);
+        t.setTextColor(mTheme.textPrimary);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         t.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         t.setMaxLines(2);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(t);
+        t.setPadding(0, 0, dp(12), 0);
+        card.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView s = new TextView(this);
-        s.setText(I18n.get(this, "enable_sub"));
-        s.setTextColor(0xFF9AA0B4);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        s.setMaxLines(3);
-        s.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(s);
-
-        card.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        OneUISwitch masterSwitch = new OneUISwitch(this);
+        final OneUISwitch masterSwitch = new OneUISwitch(this);
         masterSwitch.setChecked(mConfig.masterEnabled);
         masterSwitch.setOnCheckedChangeListener(new OneUISwitch.OnCheckedChangeListener() {
             @Override
@@ -1259,16 +2818,23 @@ public class MainActivity extends Activity {
             }
         });
         card.addView(masterSwitch);
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                masterSwitch.toggleFromUser();
+            }
+        });
 
         return card;
     }
 
     private View buildColorSelectionCard() {
-        LinearLayout card = createSectionCard();
+        LockableCardLayout card = createLockableSectionCard();
+        mGlobalColorCard = card;
 
         TextView secTitle = new TextView(this);
         secTitle.setText(I18n.get(this, "sec_color_mode"));
-        secTitle.setTextColor(0xFF82B1FF);
+        secTitle.setTextColor(mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue);
         secTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         secTitle.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(secTitle);
@@ -1372,7 +2938,7 @@ public class MainActivity extends Activity {
 
         TextView palLabel = new TextView(this);
         palLabel.setText(I18n.get(this, "palette_label"));
-        palLabel.setTextColor(0xFFB0B8C8);
+        palLabel.setTextColor(mTheme.textSecondary);
         palLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         palLabel.setPadding(0, 0, 0, dp(10));
         mFixedPaletteContainer.addView(palLabel);
@@ -1412,9 +2978,9 @@ public class MainActivity extends Activity {
         Button btnCustomHex = new Button(this);
         btnCustomHex.setAllCaps(false);
         btnCustomHex.setText(I18n.get(this, "picker_advanced"));
-        btnCustomHex.setTextColor(0xFFFFFFFF);
+        btnCustomHex.setTextColor(mTheme.textPrimary);
         btnCustomHex.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        btnCustomHex.setBackground(roundRect(0xFF232325, dp(14), 1, 0xFF38383B));
+        btnCustomHex.setBackground(roundRect(mTheme.secondarySurface, dp(14), 1, mTheme.secondaryStroke));
         LinearLayout.LayoutParams customLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         customLp.topMargin = dp(12);
@@ -1444,7 +3010,7 @@ public class MainActivity extends Activity {
 
         TextView wallInfo = new TextView(this);
         wallInfo.setText(I18n.get(this, "wall_info"));
-        wallInfo.setTextColor(0xFFB0B8C8);
+        wallInfo.setTextColor(mTheme.textSecondary);
         wallInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         wallInfo.setPadding(0, 0, 0, dp(10));
         mWallpaperModeContainer.addView(wallInfo);
@@ -1484,14 +3050,14 @@ public class MainActivity extends Activity {
 
             TextView vt = new TextView(this);
             vt.setText(variantTitles[i]);
-            vt.setTextColor(0xFFFFFFFF);
+            vt.setTextColor(mTheme.textPrimary);
             vt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             vt.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             col.addView(vt);
 
             TextView vs = new TextView(this);
             vs.setText(variantSubs[i]);
-            vs.setTextColor(0xFF9AA0B4);
+            vs.setTextColor(mTheme.textSecondary);
             vs.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             col.addView(vs);
 
@@ -1513,9 +3079,9 @@ public class MainActivity extends Activity {
         Button btnRefreshWall = new Button(this);
         btnRefreshWall.setAllCaps(false);
         btnRefreshWall.setText(I18n.get(this, "wall_refresh_btn"));
-        btnRefreshWall.setTextColor(0xFFFFFFFF);
+        btnRefreshWall.setTextColor(mTheme.textPrimary);
         btnRefreshWall.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        btnRefreshWall.setBackground(roundRect(0xFF232325, dp(14), 1, 0xFF38383B));
+        btnRefreshWall.setBackground(roundRect(mTheme.secondarySurface, dp(14), 1, mTheme.secondaryStroke));
         btnRefreshWall.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1534,75 +3100,42 @@ public class MainActivity extends Activity {
         mGradientModeContainer = new LinearLayout(this);
         mGradientModeContainer.setOrientation(LinearLayout.VERTICAL);
 
-        TextView gradInfo = new TextView(this);
-        gradInfo.setText(I18n.get(this, "grad_info"));
-        gradInfo.setTextColor(0xFFB0B8C8);
-        gradInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        gradInfo.setPadding(0, 0, 0, dp(10));
-        mGradientModeContainer.addView(gradInfo);
+        mGlobalGradInfoText = new TextView(this);
+        mGlobalGradInfoText.setText(I18n.get(this, mConfig.gradientVertical ? "grad_info_vertical" : "grad_info"));
+        mGlobalGradInfoText.setTextColor(mTheme.textSecondary);
+        mGlobalGradInfoText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        mGlobalGradInfoText.setPadding(0, 0, 0, dp(10));
+        mGradientModeContainer.addView(mGlobalGradInfoText);
 
-        // Sub-tabs: [● Primer color]  [● Color final]
-        LinearLayout subtabsRow = new LinearLayout(this);
-        subtabsRow.setOrientation(LinearLayout.HORIZONTAL);
-        subtabsRow.setBaselineAligned(false);
         LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         stlp.bottomMargin = dp(12);
-
-        mBtnGlobalGradStart = new LinearLayout(this);
-        mBtnGlobalGradStart.setOrientation(LinearLayout.HORIZONTAL);
-        mBtnGlobalGradStart.setGravity(Gravity.CENTER);
-        mBtnGlobalGradStart.setMinimumHeight(dp(40));
-        mBtnGlobalGradStart.setPadding(dp(8), dp(6), dp(8), dp(6));
-        mDotGlobalGradStart = new View(this);
-        mBtnGlobalGradStart.addView(mDotGlobalGradStart, new LinearLayout.LayoutParams(dp(14), dp(14)));
-        TextView txtGradStart = new TextView(this);
-        txtGradStart.setText(" " + I18n.get(this, "grad_color_start"));
-        txtGradStart.setTextColor(0xFFFFFFFF);
-        txtGradStart.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 11.5f : 12.5f);
-        txtGradStart.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        txtGradStart.setSingleLine(true);
-        txtGradStart.setEllipsize(TextUtils.TruncateAt.END);
-        mBtnGlobalGradStart.addView(txtGradStart);
-
-        View subGap = new View(this);
-
-        mBtnGlobalGradEnd = new LinearLayout(this);
-        mBtnGlobalGradEnd.setOrientation(LinearLayout.HORIZONTAL);
-        mBtnGlobalGradEnd.setGravity(Gravity.CENTER);
-        mBtnGlobalGradEnd.setMinimumHeight(dp(40));
-        mBtnGlobalGradEnd.setPadding(dp(8), dp(6), dp(8), dp(6));
-        mDotGlobalGradEnd = new View(this);
-        mBtnGlobalGradEnd.addView(mDotGlobalGradEnd, new LinearLayout.LayoutParams(dp(14), dp(14)));
-        TextView txtGradEnd = new TextView(this);
-        txtGradEnd.setText(" " + I18n.get(this, "grad_color_end"));
-        txtGradEnd.setTextColor(0xFFFFFFFF);
-        txtGradEnd.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 11.5f : 12.5f);
-        txtGradEnd.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        txtGradEnd.setSingleLine(true);
-        txtGradEnd.setEllipsize(TextUtils.TruncateAt.END);
-        mBtnGlobalGradEnd.addView(txtGradEnd);
-
-        mBtnGlobalGradStart.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mGlobalGradEditingEnd = false;
-                refreshEntireUi(false);
-            }
-        });
-
-        mBtnGlobalGradEnd.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mGlobalGradEditingEnd = true;
-                refreshEntireUi(false);
-            }
-        });
-
-        subtabsRow.addView(mBtnGlobalGradStart, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        subtabsRow.addView(subGap, new LinearLayout.LayoutParams(dp(8), ViewGroup.LayoutParams.MATCH_PARENT));
-        subtabsRow.addView(mBtnGlobalGradEnd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        mGradientModeContainer.addView(subtabsRow, stlp);
+        mGlobalGradRow = buildGradientSubtabsRow(
+                isCompact ? 11.5f : 12.5f,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        mGlobalGradEditingEnd = false;
+                        refreshEntireUi(false);
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        mConfig.colorMode = ConfigManager.MODE_GRADIENT;
+                        mConfig.gradientVertical = !mConfig.gradientVertical;
+                        mGlobalGradAnimatePending = true;
+                        refreshEntireUi(true);
+                    }
+                },
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        mGlobalGradEditingEnd = true;
+                        refreshEntireUi(false);
+                    }
+                });
+        mGradientModeContainer.addView(mGlobalGradRow.row, stlp);
 
         // Gradient preset palette grid
         GridLayout gradGrid = new GridLayout(this);
@@ -1644,9 +3177,9 @@ public class MainActivity extends Activity {
         Button btnGradCustomHex = new Button(this);
         btnGradCustomHex.setAllCaps(false);
         btnGradCustomHex.setText(I18n.get(this, "picker_advanced"));
-        btnGradCustomHex.setTextColor(0xFFFFFFFF);
+        btnGradCustomHex.setTextColor(mTheme.textPrimary);
         btnGradCustomHex.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        btnGradCustomHex.setBackground(roundRect(0xFF232325, dp(14), 1, 0xFF38383B));
+        btnGradCustomHex.setBackground(roundRect(mTheme.secondarySurface, dp(14), 1, mTheme.secondaryStroke));
         LinearLayout.LayoutParams gradCustomLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         gradCustomLp.topMargin = dp(12);
@@ -1687,12 +3220,13 @@ public class MainActivity extends Activity {
     }
 
     private View buildStyleAndOpacityCard() {
-        LinearLayout card = createSectionCard();
+        LockableCardLayout card = createLockableSectionCard();
+        mGlobalStyleCard = card;
 
         TextView secTitle = new TextView(this);
         mFinishCardTitle = secTitle;
         secTitle.setText(I18n.get(this, "sec_finish_opacity"));
-        secTitle.setTextColor(0xFF82B1FF);
+        secTitle.setTextColor(mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue);
         secTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         secTitle.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(secTitle);
@@ -1758,13 +3292,13 @@ public class MainActivity extends Activity {
         TextView opTitle = new TextView(this);
         mOpacityTitle = opTitle;
         opTitle.setText(I18n.get(this, initialBlur ? "tint_strength_title" : "opacity_title"));
-        opTitle.setTextColor(0xFFFFFFFF);
+        opTitle.setTextColor(mTheme.textPrimary);
         opTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         opHeader.addView(opTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         mOpacityValueText = new TextView(this);
         mOpacityValueText.setText(formatPrimarySliderValue(initialBlur));
-        mOpacityValueText.setTextColor(0xFF82B1FF);
+        mOpacityValueText.setTextColor(mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue);
         mOpacityValueText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         mOpacityValueText.setTypeface(Typeface.DEFAULT_BOLD);
         opHeader.addView(mOpacityValueText);
@@ -1817,14 +3351,14 @@ public class MainActivity extends Activity {
 
         TextView tintTitle = new TextView(this);
         tintTitle.setText(I18n.get(this, "blur_tint_opacity_title"));
-        tintTitle.setTextColor(0xFFE2E6F0);
+        tintTitle.setTextColor(mTheme.textPrimary);
         tintTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         tintHeader.addView(tintTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         mBlurTintValueText = new TextView(this);
         int clampedTint = OneUiBlurSpec.clampTintOpacity(mConfig.blurTintOpacity);
         mBlurTintValueText.setText(clampedTint + "%");
-        mBlurTintValueText.setTextColor(0xFF82B1FF);
+        mBlurTintValueText.setTextColor(mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue);
         mBlurTintValueText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         mBlurTintValueText.setTypeface(Typeface.DEFAULT_BOLD);
         tintHeader.addView(mBlurTintValueText);
@@ -1863,7 +3397,7 @@ public class MainActivity extends Activity {
         mColorFinishControlsContainer.addView(mBlurTintContainer);
 
         mFinishDescription = new TextView(this);
-        mFinishDescription.setTextColor(0xFFB0B8C8);
+        mFinishDescription.setTextColor(mTheme.textSecondary);
         mFinishDescription.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         mFinishDescription.setText(I18n.get(this, initialBlur ? "finish_blur_desc" : "finish_solid_desc"));
         mColorFinishControlsContainer.addView(mFinishDescription);
@@ -1876,7 +3410,7 @@ public class MainActivity extends Activity {
         card.addView(mImageFinishControlsContainer);
 
         View divider = new View(this);
-        divider.setBackgroundColor(0xFF38383B);
+        divider.setBackgroundColor(mTheme.divider);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
         divLp.topMargin = dp(14);
@@ -1893,14 +3427,14 @@ public class MainActivity extends Activity {
 
         TextView aodTitle = new TextView(this);
         aodTitle.setText(I18n.get(this, "hide_bg_aod_title"));
-        aodTitle.setTextColor(0xFFFFFFFF);
+        aodTitle.setTextColor(mTheme.textPrimary);
         aodTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 13.5f : 14f);
         aodTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         aodTextCol.addView(aodTitle);
 
         TextView aodDesc = new TextView(this);
         aodDesc.setText(I18n.get(this, "hide_bg_aod_desc"));
-        aodDesc.setTextColor(0xFF9AA0B4);
+        aodDesc.setTextColor(mTheme.textSecondary);
         aodDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         aodDesc.setPadding(0, dp(3), 0, 0);
         aodTextCol.addView(aodDesc);
@@ -1932,15 +3466,128 @@ public class MainActivity extends Activity {
 
         card.addView(aodRow);
 
+        View timeoutDivider = new View(this);
+        timeoutDivider.setBackgroundColor(mTheme.divider);
+        LinearLayout.LayoutParams timeoutDivLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        timeoutDivLp.topMargin = dp(14);
+        timeoutDivLp.bottomMargin = dp(12);
+        card.addView(timeoutDivider, timeoutDivLp);
+
+        LinearLayout timeoutRow = new LinearLayout(this);
+        timeoutRow.setOrientation(LinearLayout.HORIZONTAL);
+        timeoutRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout timeoutTextCol = new LinearLayout(this);
+        timeoutTextCol.setOrientation(LinearLayout.VERTICAL);
+        timeoutTextCol.setPadding(0, 0, dp(12), 0);
+
+        TextView timeoutTitle = new TextView(this);
+        timeoutTitle.setText(I18n.get(this, "extend_lockscreen_timeout_title"));
+        timeoutTitle.setTextColor(mTheme.textPrimary);
+        timeoutTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 13.5f : 14f);
+        timeoutTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        timeoutTextCol.addView(timeoutTitle);
+
+        TextView timeoutDesc = new TextView(this);
+        timeoutDesc.setText(I18n.get(this, "extend_lockscreen_timeout_desc"));
+        timeoutDesc.setTextColor(mTheme.textSecondary);
+        timeoutDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        timeoutDesc.setPadding(0, dp(3), 0, 0);
+        timeoutTextCol.addView(timeoutDesc);
+
+        timeoutRow.addView(timeoutTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        mExtendTimeoutSwitch = new OneUISwitch(this);
+        mExtendTimeoutSwitch.setChecked(mConfig.extendLockscreenTimeout);
+        mExtendTimeoutSwitch.setOnCheckedChangeListener(new OneUISwitch.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(OneUISwitch view, boolean isChecked) {
+                mConfig.extendLockscreenTimeout = isChecked;
+                refreshEntireUi(true);
+            }
+        });
+        timeoutRow.addView(mExtendTimeoutSwitch);
+
+        timeoutRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !mConfig.extendLockscreenTimeout;
+                mConfig.extendLockscreenTimeout = next;
+                if (mExtendTimeoutSwitch != null) {
+                    mExtendTimeoutSwitch.setChecked(next, true);
+                }
+                refreshEntireUi(true);
+            }
+        });
+
+        card.addView(timeoutRow);
+
+        mExtendTimeoutSubContainer = new LinearLayout(this);
+        mExtendTimeoutSubContainer.setOrientation(LinearLayout.VERTICAL);
+        mExtendTimeoutSubContainer.setPadding(dp(14), dp(10), 0, 0);
+        mExtendTimeoutSubContainer.setVisibility(mConfig.extendLockscreenTimeout ? View.VISIBLE : View.GONE);
+
+        LinearLayout mediaOnlyRow = new LinearLayout(this);
+        mediaOnlyRow.setOrientation(LinearLayout.HORIZONTAL);
+        mediaOnlyRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout mediaOnlyTextCol = new LinearLayout(this);
+        mediaOnlyTextCol.setOrientation(LinearLayout.VERTICAL);
+        mediaOnlyTextCol.setPadding(0, 0, dp(12), 0);
+
+        TextView mediaOnlyTitle = new TextView(this);
+        mediaOnlyTitle.setText(I18n.get(this, "extend_lockscreen_timeout_media_title"));
+        mediaOnlyTitle.setTextColor(mTheme.textPrimary);
+        mediaOnlyTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 13f : 13.5f);
+        mediaOnlyTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        mediaOnlyTextCol.addView(mediaOnlyTitle);
+
+        TextView mediaOnlyDesc = new TextView(this);
+        mediaOnlyDesc.setText(I18n.get(this, "extend_lockscreen_timeout_media_desc"));
+        mediaOnlyDesc.setTextColor(mTheme.textSecondary);
+        mediaOnlyDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        mediaOnlyDesc.setPadding(0, dp(3), 0, 0);
+        mediaOnlyTextCol.addView(mediaOnlyDesc);
+
+        mediaOnlyRow.addView(mediaOnlyTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        mExtendTimeoutMediaOnlySwitch = new OneUISwitch(this);
+        mExtendTimeoutMediaOnlySwitch.setChecked(mConfig.extendLockscreenTimeoutOnlyWithMedia);
+        mExtendTimeoutMediaOnlySwitch.setOnCheckedChangeListener(new OneUISwitch.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(OneUISwitch view, boolean isChecked) {
+                mConfig.extendLockscreenTimeoutOnlyWithMedia = isChecked;
+                refreshEntireUi(true);
+            }
+        });
+        mediaOnlyRow.addView(mExtendTimeoutMediaOnlySwitch);
+
+        mediaOnlyRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !mConfig.extendLockscreenTimeoutOnlyWithMedia;
+                mConfig.extendLockscreenTimeoutOnlyWithMedia = next;
+                if (mExtendTimeoutMediaOnlySwitch != null) {
+                    mExtendTimeoutMediaOnlySwitch.setChecked(next, true);
+                }
+                refreshEntireUi(true);
+            }
+        });
+
+        mExtendTimeoutSubContainer.addView(mediaOnlyRow);
+        card.addView(mExtendTimeoutSubContainer);
+
         return card;
     }
 
     private View buildCategoriesCatalogCard() {
-        LinearLayout card = createSectionCard();
+        LockableCardLayout card = createLockableSectionCard();
+        mCatalogCard = card;
 
         TextView secSub = new TextView(this);
         secSub.setText(I18n.get(this, "sec_catalog_desc"));
-        secSub.setTextColor(0xFF9AA0B4);
+        secSub.setTextColor(mTheme.textSecondary);
         secSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         secSub.setPadding(0, 0, 0, dp(12));
         card.addView(secSub);
@@ -1953,121 +3600,649 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    private void applyCategoryExpansionWithTransition() {
-        stopActiveInlinePreview();
-        if (mIndividualsScroll != null && mPendingCategoryScroll != null) {
-            mIndividualsScroll.removeCallbacks(mPendingCategoryScroll);
-            mPendingCategoryScroll = null;
+    private void registerDetailBackCallback() {
+        if (Build.VERSION.SDK_INT >= 33 && !mBackCallbackRegistered) {
+            try {
+                if (mBackInvokedCallback == null) {
+                    mBackInvokedCallback = new android.window.OnBackInvokedCallback() {
+                        @Override
+                        public void onBackInvoked() {
+                            if (mIgnoredAppsController != null && mIgnoredAppsController.isOpen()) {
+                                mIgnoredAppsController.close(true);
+                                return;
+                            }
+                            if (mOpenCategoryId != null) {
+                                closeCategoryDetailScreen(true);
+                            } else {
+                                unregisterDetailBackCallback();
+                            }
+                        }
+                    };
+                }
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                        (android.window.OnBackInvokedCallback) mBackInvokedCallback);
+                mBackCallbackRegistered = true;
+            } catch (Throwable ignored) {}
         }
+    }
 
-        final String targetId = mExpandedCategoryId;
-        final LinearLayout[] targetCardRef = new LinearLayout[1];
-        final boolean[] scrollRan = new boolean[1];
-        final Runnable scrollToExpanded = new Runnable() {
+    private void unregisterDetailBackCallback() {
+        if (Build.VERSION.SDK_INT >= 33 && mBackCallbackRegistered && mBackInvokedCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                        (android.window.OnBackInvokedCallback) mBackInvokedCallback);
+            } catch (Throwable ignored) {}
+            mBackCallbackRegistered = false;
+        }
+    }
+
+    private void applyCategoryDetailInsets() {
+        int contentLeftInset = (mLayoutSpec != null && mLayoutSpec.useNavigationRail)
+                ? 0
+                : mLastSystemInsets.left;
+        if (mCategoryDetailScreen != null) {
+            mCategoryDetailScreen.applySystemInsets(
+                    contentLeftInset,
+                    mLastSystemInsets.top,
+                    mLastSystemInsets.right,
+                    mLastSystemInsets.bottom);
+        }
+        if (mMediaDetailBottomScrim != null) {
+            FrameLayout.LayoutParams sLp =
+                    (FrameLayout.LayoutParams) mMediaDetailBottomScrim.getLayoutParams();
+            if (sLp != null) {
+                sLp.height = dp(96) + mLastSystemInsets.bottom;
+                mMediaDetailBottomScrim.setLayoutParams(sLp);
+            }
+        }
+        if (mMediaDetailFloatingBar != null) {
+            FrameLayout.LayoutParams bLp =
+                    (FrameLayout.LayoutParams) mMediaDetailFloatingBar.getLayoutParams();
+            if (bLp != null) {
+                bLp.bottomMargin = dp(18) + mLastSystemInsets.bottom;
+                mMediaDetailFloatingBar.setLayoutParams(bLp);
+            }
+        }
+    }
+
+    private void buildIgnoredAppsOverlay() {
+        mIgnoredAppsController = new IgnoredAppsScreenController(this, new IgnoredAppsScreenController.Host() {
+            @Override
+            public ConfigManager.Config getConfig() {
+                return mConfig;
+            }
+
+            @Override
+            public void onIgnoredPackagesChanged() {
+                ConfigManager.saveAndSync(MainActivity.this, mConfig);
+                if (mLyricsPanel != null) {
+                    mLyricsPanel.syncFromConfig();
+                }
+            }
+
+            @Override
+            public void onScreenVisibilityWillChange(boolean opening, boolean animate) {
+                if (opening) {
+                    registerDetailBackCallback();
+                } else if (mOpenCategoryId == null) {
+                    unregisterDetailBackCallback();
+                }
+                boolean showMediaBar = !opening
+                        && (mLayoutSpec == null || mLayoutSpec.showBottomFloatingBar)
+                        && ConfigManager.CAT_MEDIA.equals(mOpenCategoryId);
+                setMediaDetailFloatingChromeVisible(showMediaBar, animate);
+            }
+
+            @Override
+            public View getUnderlayScreenView() {
+                if (mLayoutSpec != null && mLayoutSpec.useCatalogListDetail && mExpandedCatalogView != null) {
+                    return mExpandedCatalogView;
+                }
+                return mCategoryDetailScreen;
+            }
+
+            @Override
+            public int getRootWidthPx() {
+                int w = (mContentHostFrame != null && mContentHostFrame.getWidth() > 0)
+                        ? mContentHostFrame.getWidth()
+                        : ((mRootFrame != null && mRootFrame.getWidth() > 0)
+                            ? mRootFrame.getWidth()
+                            : getResources().getDisplayMetrics().widthPixels);
+                return w > 0 ? w : 1080;
+            }
+        });
+        int contentLeftInset = (mLayoutSpec != null && mLayoutSpec.useNavigationRail)
+                ? 0
+                : mLastSystemInsets.left;
+        mIgnoredAppsController.applySystemInsets(
+                contentLeftInset, mLastSystemInsets.top, mLastSystemInsets.right, mLastSystemInsets.bottom);
+    }
+
+    private void setMediaDetailFloatingChromeVisible(final boolean show, boolean animate) {
+        final boolean effectiveShow = show && (mLayoutSpec == null || mLayoutSpec.showBottomFloatingBar);
+        if (mMediaDetailFloatingBar != null) {
+            mMediaDetailFloatingBar.animate().setListener(null);
+            mMediaDetailFloatingBar.animate().cancel();
+            if (!animate) {
+                mMediaDetailFloatingBar.setVisibility(effectiveShow ? View.VISIBLE : View.GONE);
+                mMediaDetailFloatingBar.setAlpha(effectiveShow ? 1f : 0f);
+                mMediaDetailFloatingBar.setTranslationY(0f);
+                mMediaDetailFloatingBar.setClickable(effectiveShow);
+            } else {
+                if (effectiveShow) {
+                    mMediaDetailFloatingBar.setVisibility(View.VISIBLE);
+                    mMediaDetailFloatingBar.setAlpha(0f);
+                    mMediaDetailFloatingBar.setTranslationY(dp(20));
+                    mMediaDetailFloatingBar.setClickable(true);
+                } else {
+                    mMediaDetailFloatingBar.setClickable(false);
+                }
+                mMediaDetailFloatingBar.animate()
+                        .alpha(effectiveShow ? 1f : 0f)
+                        .translationY(effectiveShow ? 0f : dp(24))
+                        .setDuration(effectiveShow ? 220L : 160L)
+                        .setInterpolator(ONE_UI_PAGE_EASING)
+                        .setListener(new AnimatorListenerAdapter() {
+                            @Override
+                            public void onAnimationEnd(Animator animation) {
+                                if (!effectiveShow && mMediaDetailFloatingBar != null) {
+                                    mMediaDetailFloatingBar.setVisibility(View.GONE);
+                                    mMediaDetailFloatingBar.setTranslationY(0f);
+                                }
+                            }
+                        })
+                        .start();
+            }
+        }
+        if (mMediaDetailBottomScrim != null) {
+            mMediaDetailBottomScrim.animate().setListener(null);
+            mMediaDetailBottomScrim.animate().cancel();
+            if (!animate) {
+                mMediaDetailBottomScrim.setVisibility(effectiveShow ? View.VISIBLE : View.GONE);
+                mMediaDetailBottomScrim.setAlpha(effectiveShow ? 1f : 0f);
+            } else {
+                if (effectiveShow) {
+                    mMediaDetailBottomScrim.setVisibility(View.VISIBLE);
+                    mMediaDetailBottomScrim.setAlpha(0f);
+                }
+                mMediaDetailBottomScrim.animate()
+                        .alpha(effectiveShow ? 1f : 0f)
+                        .setDuration(effectiveShow ? 220L : 160L)
+                        .setInterpolator(ONE_UI_PAGE_EASING)
+                        .setListener(new AnimatorListenerAdapter() {
+                            @Override
+                            public void onAnimationEnd(Animator animation) {
+                                if (!effectiveShow && mMediaDetailBottomScrim != null) {
+                                    mMediaDetailBottomScrim.setVisibility(View.GONE);
+                                }
+                            }
+                        })
+                        .start();
+            }
+        }
+    }
+
+    private void buildCategoryDetailOverlay() {
+        mCategoryDetailScreen = new OneUiCollapsingScreen(this);
+        mCategoryDetailScreen.setBackContentDescription(I18n.get(this, "nav_back_cd"));
+        mCategoryDetailScreen.setOnBackClickListener(new Runnable() {
             @Override
             public void run() {
-                if (scrollRan[0]) return;
-                scrollRan[0] = true;
-                mPendingCategoryScroll = null;
-                LinearLayout targetCard = targetCardRef[0];
-                if (mIndividualsScroll == null || targetCard == null || !targetCard.isAttachedToWindow()) {
-                    return;
-                }
-                if (targetId == null || !targetId.equals(mExpandedCategoryId)) {
-                    return;
-                }
-                int relTop = 0;
-                View cur = targetCard;
-                View scrollChild = mIndividualsScroll.getChildCount() > 0 ? mIndividualsScroll.getChildAt(0) : null;
-                while (cur != null && cur != scrollChild) {
-                    relTop += cur.getTop();
-                    if (!(cur.getParent() instanceof View)) break;
-                    cur = (View) cur.getParent();
-                }
-                int topSafe = (mIndividualsCol != null && mIndividualsCol.getPaddingTop() > 0)
-                        ? mIndividualsCol.getPaddingTop()
-                        : dp(28);
-                mIndividualsScroll.smoothScrollTo(0, Math.max(0, relTop - topSafe));
+                closeCategoryDetailScreen(true);
             }
-        };
+        });
+        mCategoryDetailScreen.setVisibility(View.GONE);
+        mCategoryDetailContent = mCategoryDetailScreen.getContentContainer();
 
-        boolean transitionStarted = false;
-        try {
-            AutoTransition transition = new AutoTransition();
-            transition.setDuration(220);
-            transition.setInterpolator(new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f));
-            transition.addListener(new android.transition.Transition.TransitionListener() {
-                @Override public void onTransitionStart(android.transition.Transition t) {}
-                @Override public void onTransitionPause(android.transition.Transition t) {}
-                @Override public void onTransitionResume(android.transition.Transition t) {}
-                @Override public void onTransitionEnd(android.transition.Transition t) {
-                    if (mIndividualsScroll != null) {
-                        mIndividualsScroll.post(scrollToExpanded);
-                    }
-                }
-                @Override public void onTransitionCancel(android.transition.Transition t) {
-                    if (mIndividualsScroll != null) {
-                        mIndividualsScroll.post(scrollToExpanded);
-                    }
-                }
-            });
-            TransitionManager.beginDelayedTransition(mCategoriesListContainer, transition);
-            transitionStarted = true;
-        } catch (Throwable ignored) {}
+        mMediaDetailBottomScrim = new View(this);
+        mMediaDetailBottomScrim.setClickable(false);
+        mMediaDetailBottomScrim.setFocusable(false);
+        mMediaDetailBottomScrim.setVisibility(View.GONE);
+        mMediaDetailBottomScrim.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{shiftAlpha(mTheme.windowBackground, 0), shiftAlpha(mTheme.windowBackground, 0xCC)}));
+        mCategoryDetailScreen.addView(mMediaDetailBottomScrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(96), Gravity.BOTTOM));
 
-        for (CategoryRowHolder holder : mCategoryRowHolders) {
-            boolean isExpanded = holder.categoryId.equals(mExpandedCategoryId);
-            if (isExpanded) {
-                populateInlineCategoryEditor(holder);
-                holder.expandSection.setVisibility(View.VISIBLE);
-                targetCardRef[0] = holder.rootCard;
+        mMediaDetailFloatingBar = new OneUIFloatingBar(
+                this, "ic_tab_individual_brush", "ic_tab_media_lyrics");
+        mMediaDetailFloatingBar.setVisibility(View.GONE);
+        mMediaDetailFloatingBar.updateContentDescriptions(
+                I18n.get(this, "tab_media_style_cd"),
+                I18n.get(this, "tab_media_lyrics_cd"));
+        mMediaDetailFloatingBar.setOnTabSelectedListener(new OneUIFloatingBar.OnTabSelectedListener() {
+            @Override
+            public void onTabSelected(int tabIndex) {
+                switchMediaDetailSection(tabIndex, true);
+            }
+        });
+
+        applyCategoryDetailInsets();
+    }
+
+    private void switchMediaDetailSection(int tabIndex, boolean animate) {
+        final int nextTab = (tabIndex == 1) ? 1 : 0;
+        final View incoming = (nextTab == 1) ? mMediaSectionLyricsView : mMediaSectionStyleView;
+        final View outgoing = (nextTab == 1) ? mMediaSectionStyleView : mMediaSectionLyricsView;
+        boolean changed = (mMediaDetailTab != nextTab);
+        mMediaDetailTab = nextTab;
+        if (mMediaSegmentedSyncRunnable != null) {
+            mMediaSegmentedSyncRunnable.run();
+        }
+        if (mMediaDetailFloatingBar != null && mMediaDetailFloatingBar.getVisibility() == View.VISIBLE) {
+            mMediaDetailFloatingBar.setSelectedTab(nextTab, animate && changed);
+        }
+
+        if (incoming == null || outgoing == null) return;
+
+        incoming.animate().setListener(null);
+        outgoing.animate().setListener(null);
+        incoming.animate().cancel();
+        outgoing.animate().cancel();
+
+        if (!animate || !changed) {
+            incoming.setVisibility(View.VISIBLE);
+            incoming.setAlpha(1f);
+            incoming.setTranslationX(0f);
+            outgoing.setVisibility(View.GONE);
+            outgoing.setAlpha(1f);
+            outgoing.setTranslationX(0f);
+            return;
+        }
+
+        final float shift = dp(14) * (nextTab == 1 ? 1f : -1f);
+
+        outgoing.setVisibility(View.VISIBLE);
+        outgoing.animate()
+                .alpha(0f)
+                .translationX(-shift * 0.5f)
+                .setDuration(150L)
+                .setInterpolator(TAB_SWITCH_EASING)
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        if (mMediaDetailTab == nextTab) {
+                            outgoing.setVisibility(View.GONE);
+                            outgoing.setAlpha(1f);
+                            outgoing.setTranslationX(0f);
+                        }
+                    }
+                })
+                .start();
+
+        incoming.setVisibility(View.VISIBLE);
+        incoming.setAlpha(0f);
+        incoming.setTranslationX(shift);
+        incoming.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(220L)
+                .setInterpolator(TAB_SWITCH_EASING)
+                .setListener(null)
+                .start();
+    }
+
+    private void setFloatingChromeVisible(final boolean show, boolean animate) {
+        final boolean effectiveShow = show && (mLayoutSpec == null || mLayoutSpec.showBottomFloatingBar);
+        if (mFloatingBar == null && mBottomScrim == null) return;
+        final float targetAlpha = effectiveShow ? 1f : 0f;
+        final float targetTransY = effectiveShow ? 0f : dp(24);
+        if (mFloatingBar != null) {
+            mFloatingBar.animate().setListener(null);
+            mFloatingBar.animate().cancel();
+            if (!animate || !effectiveShow && (mLayoutSpec != null && !mLayoutSpec.showBottomFloatingBar)) {
+                mFloatingBar.setVisibility(effectiveShow ? View.VISIBLE : View.GONE);
+                mFloatingBar.setAlpha(targetAlpha);
+                mFloatingBar.setTranslationY(0f);
+                mFloatingBar.setClickable(effectiveShow);
             } else {
-                holder.expandSection.setVisibility(View.GONE);
-                holder.expandSection.removeAllViews();
+                if (effectiveShow) {
+                    mFloatingBar.setVisibility(View.VISIBLE);
+                    mFloatingBar.setAlpha(0f);
+                    mFloatingBar.setTranslationY(dp(20));
+                    mFloatingBar.setClickable(true);
+                } else {
+                    mFloatingBar.setClickable(false);
+                }
+                mFloatingBar.animate()
+                        .alpha(targetAlpha)
+                        .translationY(targetTransY)
+                        .setDuration(effectiveShow ? 220L : 160L)
+                        .setInterpolator(ONE_UI_PAGE_EASING)
+                        .setListener(new AnimatorListenerAdapter() {
+                            @Override
+                            public void onAnimationEnd(Animator animation) {
+                                if (!effectiveShow && mFloatingBar != null) {
+                                    mFloatingBar.setVisibility(View.GONE);
+                                    mFloatingBar.setTranslationY(0f);
+                                }
+                            }
+                        })
+                        .start();
             }
-            if (holder.arrowView != null) {
-                holder.arrowView.setText(isExpanded ? "▲" : "▼");
-                holder.arrowView.setTextColor(isExpanded ? 0xFF82B1FF : 0xFF7D8597);
+        }
+        if (mBottomScrim != null) {
+            mBottomScrim.animate().setListener(null);
+            mBottomScrim.animate().cancel();
+            if (!animate || (!effectiveShow && mLayoutSpec != null && !mLayoutSpec.showBottomFloatingBar)) {
+                mBottomScrim.setVisibility(effectiveShow ? View.VISIBLE : View.GONE);
+                mBottomScrim.setAlpha(targetAlpha);
+            } else {
+                if (effectiveShow) {
+                    mBottomScrim.setVisibility(View.VISIBLE);
+                    mBottomScrim.setAlpha(0f);
+                }
+                mBottomScrim.animate()
+                        .alpha(targetAlpha)
+                        .setDuration(effectiveShow ? 220L : 160L)
+                        .setInterpolator(ONE_UI_PAGE_EASING)
+                        .setListener(new AnimatorListenerAdapter() {
+                            @Override
+                            public void onAnimationEnd(Animator animation) {
+                                if (!effectiveShow && mBottomScrim != null) {
+                                    mBottomScrim.setVisibility(View.GONE);
+                                }
+                            }
+                        })
+                        .start();
             }
-            holder.rootCard.setBackground(roundRect(
-                    isExpanded ? 0xFF2A2A2E : 0xFF232325,
-                    dp(24),
-                    1,
-                    isExpanded ? 0xFF1477FF : 0xFF38383B
-            ));
         }
-        if (targetCardRef[0] != null && mIndividualsScroll != null) {
-            mPendingCategoryScroll = scrollToExpanded;
-            mIndividualsScroll.postDelayed(scrollToExpanded, transitionStarted ? 240L : 16L);
+    }
+
+    private void prepareDetailOverlayForCategory(
+            ConfigManager.CategoryMeta meta,
+            ConfigManager.CategoryConfig cc,
+            boolean showMediaBottomBar) {
+        mCategoryDetailScreen.setTitle(meta.getTitle(this));
+        mCategoryDetailScreen.setTitleRandomFestivePair(
+                meta.id,
+                "ic_mono_navidad",
+                new OneUiCollapsingScreen.TitleHatSpec(
+                        1.15f,
+                        160f / 200f,
+                        -14f,
+                        0.49f,
+                        0.62f,
+                        0.72f,
+                        0.08f),
+                "barba_navidad",
+                new OneUiCollapsingScreen.TitleHatSpec(
+                        1.24f,
+                        1.0f,
+                        0f,
+                        0.49f,
+                        0.21f,
+                        0.50f,
+                        0.90f));
+        mCategoryDetailScreen.setExtraBottomPaddingPx(showMediaBottomBar ? dp(104) : dp(28));
+        if (mMediaDetailBottomScrim != null) {
+            mMediaDetailBottomScrim.animate().cancel();
+            mMediaDetailBottomScrim.setAlpha(1f);
+            mMediaDetailBottomScrim.setVisibility(showMediaBottomBar ? View.VISIBLE : View.GONE);
         }
-        refreshPreviewOnly();
+        applyCategoryDetailInsets();
+        mLyricsPanel = null;
+        populateCategoryDetailEditor(mCategoryDetailContent, meta, cc, showMediaBottomBar);
+        mCategoryDetailScreen.resetScrollToTop();
+        registerDetailBackCallback();
+    }
+
+    private void openCategoryDetailScreenImmediate(final ConfigManager.CategoryMeta meta, int targetMediaTab) {
+        if (meta == null || mCategoryDetailScreen == null) return;
+        final ConfigManager.CategoryConfig cc = mConfig.getCategory(meta.id);
+        final boolean isMedia = ConfigManager.CAT_MEDIA.equals(meta.id);
+        final boolean showMediaBottomBar = isMedia && (mLayoutSpec == null || mLayoutSpec.showBottomFloatingBar);
+        mOpenCategoryId = meta.id;
+        mCategoryTransitionRunning = false;
+        mMediaDetailTab = (isMedia && targetMediaTab == 1) ? 1 : 0;
+
+        stopActiveDetailPreview();
+        prepareDetailOverlayForCategory(meta, cc, showMediaBottomBar);
+        if (isMedia && mMediaDetailTab == 1) {
+            switchMediaDetailSection(1, false);
+        }
+
+        if (mMediaDetailFloatingBar != null) {
+            mMediaDetailFloatingBar.animate().setListener(null);
+            mMediaDetailFloatingBar.animate().cancel();
+            boolean ignoredOpen = (mIgnoredAppsController != null && mIgnoredAppsController.isOpen());
+            if (showMediaBottomBar && !ignoredOpen) {
+                mMediaDetailFloatingBar.setVisibility(View.VISIBLE);
+                mMediaDetailFloatingBar.setSelectedTab(mMediaDetailTab, false);
+                mMediaDetailFloatingBar.setTranslationX(0f);
+                mMediaDetailFloatingBar.setTranslationY(0f);
+                mMediaDetailFloatingBar.setAlpha(1f);
+                mMediaDetailFloatingBar.setClickable(true);
+            } else {
+                mMediaDetailFloatingBar.setVisibility(View.GONE);
+            }
+        }
+
+        setFloatingChromeVisible(false, false);
+        mCategoryDetailScreen.animate().setListener(null);
+        mCategoryDetailScreen.animate().cancel();
+        mCategoryDetailScreen.setVisibility(View.VISIBLE);
+        mCategoryDetailScreen.setTranslationX(0f);
+        mCategoryDetailScreen.setAlpha(1f);
+        updatePreviewAnimationState();
+    }
+
+    private void openCategoryDetailScreen(final ConfigManager.CategoryMeta meta) {
+        if (meta == null || mConfig == null || !mConfig.masterEnabled) return;
+        if (mLayoutSpec != null && mLayoutSpec.useCatalogListDetail) {
+            selectCatalogCategoryInPane(meta.id);
+            return;
+        }
+        if (mCategoryDetailScreen == null || mCategoryTransitionRunning) return;
+        if (meta.id.equals(mOpenCategoryId)) return;
+
+        final ConfigManager.CategoryConfig cc = mConfig.getCategory(meta.id);
+        final boolean isMedia = ConfigManager.CAT_MEDIA.equals(meta.id);
+        final boolean showMediaBottomBar = isMedia && (mLayoutSpec == null || mLayoutSpec.showBottomFloatingBar);
+        mOpenCategoryId = meta.id;
+        mCategoryTransitionRunning = true;
+        mMediaDetailTab = 0;
+
+        stopActiveDetailPreview();
+        prepareDetailOverlayForCategory(meta, cc, showMediaBottomBar);
+
+        int w = (mContentHostFrame != null && mContentHostFrame.getWidth() > 0)
+                ? mContentHostFrame.getWidth()
+                : ((mRootFrame != null && mRootFrame.getWidth() > 0)
+                    ? mRootFrame.getWidth()
+                    : getResources().getDisplayMetrics().widthPixels);
+        if (w <= 0) w = 1080;
+
+        if (mMediaDetailFloatingBar != null) {
+            mMediaDetailFloatingBar.animate().setListener(null);
+            mMediaDetailFloatingBar.animate().cancel();
+            if (showMediaBottomBar) {
+                mMediaDetailFloatingBar.setVisibility(View.VISIBLE);
+                mMediaDetailFloatingBar.setSelectedTab(0, false);
+                mMediaDetailFloatingBar.setTranslationY(0f);
+                mMediaDetailFloatingBar.setTranslationX(w);
+                mMediaDetailFloatingBar.setAlpha(0.88f);
+                mMediaDetailFloatingBar.setClickable(true);
+                mMediaDetailFloatingBar.animate()
+                        .translationX(0f)
+                        .alpha(1f)
+                        .setDuration(280L)
+                        .setInterpolator(ONE_UI_PAGE_EASING)
+                        .start();
+            } else {
+                mMediaDetailFloatingBar.setVisibility(View.GONE);
+                mMediaDetailFloatingBar.setTranslationX(0f);
+                mMediaDetailFloatingBar.setAlpha(1f);
+            }
+        }
+
+        mCategoryDetailScreen.animate().setListener(null);
+        mCategoryDetailScreen.animate().cancel();
+        if (mIndividualsScreen != null) {
+            mIndividualsScreen.animate().setListener(null);
+            mIndividualsScreen.animate().cancel();
+        }
+
+        setFloatingChromeVisible(false, true);
+        updatePreviewAnimationState();
+
+        mCategoryDetailScreen.setVisibility(View.VISIBLE);
+        mCategoryDetailScreen.setTranslationX(w);
+        mCategoryDetailScreen.setAlpha(0.88f);
+        mCategoryDetailScreen.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(280L)
+                .setInterpolator(ONE_UI_PAGE_EASING)
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        mCategoryTransitionRunning = false;
+                        if (mIndividualsScreen != null && mOpenCategoryId != null) {
+                            mIndividualsScreen.setTranslationX(0f);
+                        }
+                    }
+                })
+                .start();
+
+        if (mIndividualsScreen != null) {
+            mIndividualsScreen.animate()
+                    .translationX(-w * 0.16f)
+                    .setDuration(280L)
+                    .setInterpolator(ONE_UI_PAGE_EASING)
+                    .start();
+        }
+    }
+
+    private void closeCategoryDetailScreen(boolean animate) {
+        closeCategoryDetailScreen(animate, true);
+    }
+
+    private void closeCategoryDetailScreen(boolean animate, boolean closeIgnoredOverlay) {
+        if (mOpenCategoryId == null || mCategoryDetailScreen == null) return;
+        if (animate && mCategoryTransitionRunning) return;
+        if (closeIgnoredOverlay && mIgnoredAppsController != null && mIgnoredAppsController.isOpen()) {
+            mIgnoredAppsController.close(false);
+        }
+
+        stopActiveDetailPreview();
+        unregisterDetailBackCallback();
+        mActiveDetailPreviewSync = null;
+        mMediaSegmentedSyncRunnable = null;
+        mMediaSectionStyleView = null;
+        mMediaSectionLyricsView = null;
+
+        if (!animate) {
+            mCategoryDetailScreen.animate().setListener(null);
+            mCategoryDetailScreen.animate().cancel();
+            mCategoryDetailScreen.setVisibility(View.GONE);
+            mCategoryDetailScreen.setTranslationX(0f);
+            mCategoryDetailScreen.setAlpha(1f);
+            if (mMediaDetailFloatingBar != null) {
+                mMediaDetailFloatingBar.animate().setListener(null);
+                mMediaDetailFloatingBar.animate().cancel();
+                mMediaDetailFloatingBar.setVisibility(View.GONE);
+                mMediaDetailFloatingBar.setTranslationX(0f);
+                mMediaDetailFloatingBar.setAlpha(1f);
+            }
+            if (mCategoryDetailContent != null) {
+                mCategoryDetailContent.removeAllViews();
+            }
+            if (mIndividualsScreen != null) {
+                mIndividualsScreen.animate().cancel();
+                mIndividualsScreen.setTranslationX(0f);
+            }
+            setFloatingChromeVisible(true, false);
+            mOpenCategoryId = null;
+            mCategoryTransitionRunning = false;
+            return;
+        }
+
+        mCategoryTransitionRunning = true;
+        int w = (mContentHostFrame != null && mContentHostFrame.getWidth() > 0)
+                ? mContentHostFrame.getWidth()
+                : ((mRootFrame != null && mRootFrame.getWidth() > 0)
+                    ? mRootFrame.getWidth()
+                    : getResources().getDisplayMetrics().widthPixels);
+        if (w <= 0) w = 1080;
+
+        setFloatingChromeVisible(true, true);
+
+        if (mIndividualsScreen != null) {
+            mIndividualsScreen.animate().setListener(null);
+            mIndividualsScreen.animate().cancel();
+            mIndividualsScreen.setTranslationX(-w * 0.16f);
+            mIndividualsScreen.animate()
+                    .translationX(0f)
+                    .setDuration(260L)
+                    .setInterpolator(ONE_UI_PAGE_EASING)
+                    .start();
+        }
+
+        mCategoryDetailScreen.animate().setListener(null);
+        mCategoryDetailScreen.animate().cancel();
+        if (mMediaDetailFloatingBar != null && mMediaDetailFloatingBar.getVisibility() == View.VISIBLE) {
+            mMediaDetailFloatingBar.animate().setListener(null);
+            mMediaDetailFloatingBar.animate().cancel();
+            mMediaDetailFloatingBar.animate()
+                    .translationX(w)
+                    .alpha(0.88f)
+                    .setDuration(260L)
+                    .setInterpolator(ONE_UI_PAGE_EASING)
+                    .start();
+        }
+        mCategoryDetailScreen.animate()
+                .translationX(w)
+                .alpha(0.88f)
+                .setDuration(260L)
+                .setInterpolator(ONE_UI_PAGE_EASING)
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        mCategoryDetailScreen.setVisibility(View.GONE);
+                        mCategoryDetailScreen.setTranslationX(0f);
+                        mCategoryDetailScreen.setAlpha(1f);
+                        if (mMediaDetailFloatingBar != null) {
+                            mMediaDetailFloatingBar.setVisibility(View.GONE);
+                            mMediaDetailFloatingBar.setTranslationX(0f);
+                            mMediaDetailFloatingBar.setAlpha(1f);
+                        }
+                        if (mCategoryDetailContent != null) {
+                            mCategoryDetailContent.removeAllViews();
+                        }
+                        if (mIndividualsScreen != null) {
+                            mIndividualsScreen.setTranslationX(0f);
+                        }
+                        mOpenCategoryId = null;
+                        mCategoryTransitionRunning = false;
+                    }
+                })
+                .start();
     }
 
     private void rebuildCategoriesList() {
         if (mCategoriesListContainer == null) return;
-        stopActiveInlinePreview();
+        final int savedScrollY = (mIndividualsScreen != null) ? mIndividualsScreen.getContentScrollY() : 0;
+        final int savedListScrollY = (mExpandedCatalogLeftScroll != null)
+                ? mExpandedCatalogLeftScroll.getScrollY() : 0;
         mCategoriesListContainer.removeAllViews();
         mCategoryRowHolders.clear();
 
         Integer liveWall = WallpaperColorHelper.resolveForVariant(
                 mWallpaperPalette, mConfig.wallpaperVariant);
 
-        boolean isCompact = isCompactScreen();
+        boolean listDetail = (mLayoutSpec != null && mLayoutSpec.useCatalogListDetail);
+        boolean isCompact = isCompactScreen() || listDetail;
 
         for (int i = 0; i < ConfigManager.ALL_CATEGORIES.size(); i++) {
             final ConfigManager.CategoryMeta meta = ConfigManager.ALL_CATEGORIES.get(i);
             final ConfigManager.CategoryConfig cc = mConfig.getCategory(meta.id);
-            final boolean isExpanded = meta.id.equals(mExpandedCategoryId);
 
-            // 1. Root Island Container (Vertical container with pill rounded corners)
+            // 1. Root Island Container (One UI SwitchPreferenceScreen pill)
             LinearLayout rootIsland = new LinearLayout(this);
             rootIsland.setOrientation(LinearLayout.VERTICAL);
-            rootIsland.setBackground(roundRect(
-                    isExpanded ? 0xFF2A2A2E : 0xFF232325,
-                    dp(24),
-                    1,
-                    isExpanded ? 0xFF1477FF : 0xFF38383B
-            ));
+            rootIsland.setClipToOutline(true);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             if (i < ConfigManager.ALL_CATEGORIES.size() - 1) {
@@ -2075,114 +4250,266 @@ public class MainActivity extends Activity {
             }
             rootIsland.setLayoutParams(rlp);
 
-            // 2. Main Row (Icon, Center Column [Title row + Chip row], Switch)
+            // 2. Main Row: [ Left Zone (Icon + Title) | Vertical Divider | Right Zone (Switch) ]
             LinearLayout mainRow = new LinearLayout(this);
             mainRow.setOrientation(LinearLayout.HORIZONTAL);
             mainRow.setGravity(Gravity.CENTER_VERTICAL);
-            int padH = isCompact ? dp(10) : dp(14);
-            int padV = isCompact ? dp(8) : dp(10);
-            mainRow.setPadding(padH, padV, padH, padV);
 
-            // Resolved category color for background and chip
+            int padH = isCompact ? dp(12) : dp(14);
+            int padV = isCompact ? dp(10) : dp(12);
+
+            // Left Zone (opens sub-screen on tap, never toggles switch)
+            LinearLayout leftZone = new LinearLayout(this);
+            leftZone.setOrientation(LinearLayout.HORIZONTAL);
+            leftZone.setGravity(Gravity.CENTER_VERTICAL);
+            leftZone.setPadding(padH, padV, dp(12), padV);
+            leftZone.setClickable(true);
+            leftZone.setFocusable(true);
+            GradientDrawable leftMask = new GradientDrawable();
+            leftMask.setShape(GradientDrawable.RECTANGLE);
+            leftMask.setCornerRadius(dp(24));
+            leftMask.setColor(0xFFFFFFFF);
+            leftZone.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(mTheme.rippleColor), null, leftMask));
+
             int resolvedRgb = mConfig.resolveBaseRgbForCategory(meta.id, liveWall);
-
-            // Category Icon Badge (Scales adaptively: 42dp on compact, 48dp on normal)
-            int iconSize = isCompact ? dp(42) : dp(48);
+            int iconSize = isCompact ? dp(42) : dp(46);
+            FrameLayout iconSlot = new FrameLayout(this);
             FrameLayout iconWrap = createCategoryIconBadge(meta, cc, resolvedRgb, iconSize);
-            mainRow.addView(iconWrap, new LinearLayout.LayoutParams(iconSize, iconSize));
+            iconSlot.addView(iconWrap, new FrameLayout.LayoutParams(iconSize, iconSize));
+            leftZone.addView(iconSlot, new LinearLayout.LayoutParams(iconSize, iconSize));
 
-            // Center Column (Vertical layout: Title centered)
-            LinearLayout centerCol = new LinearLayout(this);
-            centerCol.setOrientation(LinearLayout.VERTICAL);
-            centerCol.setGravity(Gravity.CENTER_VERTICAL);
-            centerCol.setPadding(dp(12), 0, dp(8), 0);
-
-            // Row 1: Title + Chevron
-            LinearLayout titleRow = new LinearLayout(this);
-            titleRow.setOrientation(LinearLayout.HORIZONTAL);
-            titleRow.setGravity(Gravity.CENTER_VERTICAL);
-
-            TextView title = new TextView(this);
+            final TextView title = new TextView(this);
             title.setText(meta.getTitle(this));
-            title.setTextColor(cc.enabled ? 0xFFFFFFFF : 0xFF7D8597);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 13f : 14f);
+            title.setTextColor(cc.enabled ? mTheme.textPrimary : mTheme.textTertiary);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 13.5f : 14.5f);
             title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
-            titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            title.setPadding(dp(12), 0, 0, 0);
+            leftZone.addView(title, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            TextView arrowView = new TextView(this);
-            arrowView.setText(isExpanded ? "▲" : "▼");
-            arrowView.setTextColor(isExpanded ? 0xFF82B1FF : 0xFF7D8597);
-            arrowView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-            arrowView.setPadding(dp(4), 0, dp(4), 0);
-            titleRow.addView(arrowView);
+            leftZone.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (mLayoutSpec != null && mLayoutSpec.useCatalogListDetail) {
+                        selectCatalogCategoryInPane(meta.id);
+                    } else {
+                        openCategoryDetailScreen(meta);
+                    }
+                }
+            });
+            mainRow.addView(leftZone, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            centerCol.addView(titleRow);
+            // One UI vertical divider (1dp x 22dp)
+            View vDiv = new View(this);
+            vDiv.setBackgroundColor(mTheme.divider);
+            mainRow.addView(vDiv, new LinearLayout.LayoutParams(dp(1), dp(22)));
 
-            mainRow.addView(centerCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            // Right Zone (Switch only, generous touch target, never opens sub-screen)
+            FrameLayout rightZone = new FrameLayout(this);
+            rightZone.setPadding(dp(14), padV, padH, padV);
+            rightZone.setClickable(true);
+            rightZone.setFocusable(true);
 
-            // Individual ON/OFF One UI Switch
-            OneUISwitch sw = new OneUISwitch(this);
+            final OneUISwitch sw = new OneUISwitch(this);
             sw.setChecked(cc.enabled);
             sw.setOnCheckedChangeListener(new OneUISwitch.OnCheckedChangeListener() {
                 @Override
                 public void onCheckedChanged(OneUISwitch view, boolean isChecked) {
                     cc.enabled = isChecked;
-                    refreshEntireUi(true);
+                    title.setTextColor(isChecked ? mTheme.textPrimary : mTheme.textTertiary);
+                    ConfigManager.saveAndSync(MainActivity.this, mConfig);
+                    refreshPreviewOnly();
                 }
             });
-            mainRow.addView(sw);
-
-            rootIsland.addView(mainRow);
-
-            // 3. Expandable Section (Inline color customization + affected services below)
-            LinearLayout expandSection = new LinearLayout(this);
-            expandSection.setOrientation(LinearLayout.VERTICAL);
-            int expPadH = isCompact ? dp(12) : dp(16);
-            expandSection.setPadding(expPadH, 0, expPadH, dp(14));
-            expandSection.setVisibility(isExpanded ? View.VISIBLE : View.GONE);
-            rootIsland.addView(expandSection);
-
-            // Tapping the island header expands/collapses this category
-            View.OnClickListener islandClick = new View.OnClickListener() {
+            rightZone.addView(sw, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER));
+            rightZone.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (meta.id.equals(mExpandedCategoryId)) {
-                        mExpandedCategoryId = null; // collapse
-                    } else {
-                        mExpandedCategoryId = meta.id; // expand this, collapse others
-                    }
-                    applyCategoryExpansionWithTransition();
+                    sw.toggleFromUser();
                 }
-            };
-            mainRow.setOnClickListener(islandClick);
+            });
+            mainRow.addView(rightZone, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+
+            rootIsland.addView(mainRow);
 
             CategoryRowHolder holder = new CategoryRowHolder();
             holder.categoryId = meta.id;
             holder.meta = meta;
             holder.config = cc;
             holder.rootCard = rootIsland;
-            holder.expandSection = expandSection;
-            holder.arrowView = arrowView;
+            holder.iconSlot = iconSlot;
+            holder.iconWrap = iconWrap;
+            holder.iconSizePx = iconSize;
+            holder.titleView = title;
+            holder.toggleSwitch = sw;
             mCategoryRowHolders.add(holder);
-
-            if (isExpanded) {
-                populateInlineCategoryEditor(holder);
-            }
 
             mCategoriesListContainer.addView(rootIsland);
         }
+
+        updateCatalogSelectionVisuals();
+
+        if (!listDetail && mIndividualsScreen != null && savedScrollY > 0) {
+            mIndividualsScreen.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (mIndividualsScreen != null) {
+                        mIndividualsScreen.scrollContentTo(savedScrollY);
+                    }
+                }
+            });
+        } else if (listDetail && mExpandedCatalogLeftScroll != null && savedListScrollY > 0) {
+            mExpandedCatalogLeftScroll.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (mExpandedCatalogLeftScroll != null) {
+                        mExpandedCatalogLeftScroll.scrollTo(0, savedListScrollY);
+                    }
+                }
+            });
+        }
     }
 
-    private void populateInlineCategoryEditor(final CategoryRowHolder holder) {
-        if (holder == null || holder.expandSection == null || holder.meta == null || holder.config == null) {
+    private void updateCatalogSelectionVisuals() {
+        boolean listDetail = (mLayoutSpec != null && mLayoutSpec.useCatalogListDetail);
+        for (int i = 0; i < mCategoryRowHolders.size(); i++) {
+            CategoryRowHolder holder = mCategoryRowHolders.get(i);
+            boolean selected = listDetail && holder.categoryId.equals(mSelectedCatalogCategoryId);
+            if (holder.rootCard != null) {
+                holder.rootCard.setBackground(roundRect(
+                        selected ? mTheme.accentBlueSoftBg : mTheme.cardSurface,
+                        dp(24),
+                        selected ? dp(2) : 1,
+                        selected ? mTheme.accentBlue : mTheme.cardStroke));
+            }
+        }
+    }
+
+    private void refreshCategoryRowBadge(String categoryId) {
+        if (categoryId == null) return;
+        Integer liveWall = WallpaperColorHelper.resolveForVariant(
+                mWallpaperPalette, mConfig.wallpaperVariant);
+        for (int i = 0; i < mCategoryRowHolders.size(); i++) {
+            CategoryRowHolder holder = mCategoryRowHolders.get(i);
+            if (categoryId.equals(holder.categoryId) && holder.iconSlot != null && holder.meta != null) {
+                holder.config = mConfig.getCategory(holder.categoryId);
+                int resolvedRgb = mConfig.resolveBaseRgbForCategory(holder.categoryId, liveWall);
+                FrameLayout freshBadge = createCategoryIconBadge(
+                        holder.meta, holder.config, resolvedRgb, holder.iconSizePx);
+                holder.iconSlot.removeAllViews();
+                holder.iconSlot.addView(freshBadge, new FrameLayout.LayoutParams(
+                        holder.iconSizePx, holder.iconSizePx));
+                holder.iconWrap = freshBadge;
+                break;
+            }
+        }
+    }
+
+    private LockableCardLayout buildMediaSectionSegmentedPill() {
+        LockableCardLayout pillTrack = new LockableCardLayout(this);
+        pillTrack.setOrientation(LinearLayout.HORIZONTAL);
+        pillTrack.setGravity(Gravity.CENTER_VERTICAL);
+        pillTrack.setPadding(dp(4), dp(4), dp(4), dp(4));
+        pillTrack.setLocked(false, mTheme, dp(22), mTheme.secondarySurface, mTheme.secondaryStroke);
+        LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        trackLp.bottomMargin = isCompactScreen() ? dp(10) : dp(14);
+        pillTrack.setLayoutParams(trackLp);
+
+        final TextView tabStyle = new TextView(this);
+        tabStyle.setText(I18n.get(this, "tab_media_style"));
+        tabStyle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        tabStyle.setGravity(Gravity.CENTER);
+        tabStyle.setSingleLine(true);
+        tabStyle.setEllipsize(TextUtils.TruncateAt.END);
+        tabStyle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                switchMediaDetailSection(0, true);
+            }
+        });
+
+        final TextView tabLyrics = new TextView(this);
+        tabLyrics.setText(I18n.get(this, "tab_media_lyrics"));
+        tabLyrics.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        tabLyrics.setGravity(Gravity.CENTER);
+        tabLyrics.setSingleLine(true);
+        tabLyrics.setEllipsize(TextUtils.TruncateAt.END);
+        tabLyrics.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                switchMediaDetailSection(1, true);
+            }
+        });
+
+        pillTrack.addView(tabStyle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        View gap = new View(this);
+        pillTrack.addView(gap, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
+        pillTrack.addView(tabLyrics, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        mMediaSegmentedSyncRunnable = new Runnable() {
+            @Override
+            public void run() {
+                boolean isLyrics = (mMediaDetailTab == 1);
+                tabStyle.setTextColor(!isLyrics ? 0xFFFFFFFF : mTheme.textSecondary);
+                tabStyle.setTypeface(Typeface.create("sans-serif-medium", !isLyrics ? Typeface.BOLD : Typeface.NORMAL));
+                tabStyle.setBackground(!isLyrics ? roundRect(0xFF1477FF, dp(18), 0, 0) : null);
+
+                tabLyrics.setTextColor(isLyrics ? 0xFFFFFFFF : mTheme.textSecondary);
+                tabLyrics.setTypeface(Typeface.create("sans-serif-medium", isLyrics ? Typeface.BOLD : Typeface.NORMAL));
+                tabLyrics.setBackground(isLyrics ? roundRect(0xFF1477FF, dp(18), 0, 0) : null);
+            }
+        };
+        mMediaSegmentedSyncRunnable.run();
+        return pillTrack;
+    }
+
+    private void populateCategoryDetailEditor(
+            final ViewGroup targetContainer,
+            final ConfigManager.CategoryMeta meta,
+            final ConfigManager.CategoryConfig cc,
+            final boolean showBottomMediaBar) {
+        if (targetContainer == null || meta == null || cc == null) {
             return;
         }
-        final ConfigManager.CategoryMeta meta = holder.meta;
-        final ConfigManager.CategoryConfig cc = holder.config;
-        final LinearLayout card = holder.expandSection;
-        card.removeAllViews();
+        targetContainer.removeAllViews();
+        mMediaSegmentedSyncRunnable = null;
+
+        boolean isCompact = isCompactScreen();
+        int rowH = dp(40);
+
+        // Dedicated Fixed Preview Island (stays rigid across Media section switches)
+        LinearLayout previewCard = createSectionCard();
+        WinterThemeManager.applyFrostToFirstIsland(previewCard, dp(26));
+        targetContainer.addView(previewCard);
+
+        CapsulePreviewStage dialogStage = new CapsulePreviewStage(this, resolveWallpaperBottomColor());
+        dialogStage.setWillNotDraw(false);
+        dialogStage.setMaxCapsuleWidthPx(
+                (mLayoutSpec != null && mLayoutSpec.capsulePreviewMaxWidthDp > 0)
+                        ? dp(mLayoutSpec.capsulePreviewMaxWidthDp) : 0);
+        dialogStage.setPadding(dp(12), dp(16), dp(12), dp(16));
+        LinearLayout.LayoutParams dStageLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+
+        final OneUIMediaCapsuleView dialogCapsule = new OneUIMediaCapsuleView(this);
+        FrameLayout.LayoutParams dclp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        dialogStage.addView(dialogCapsule, dclp);
+        previewCard.addView(dialogStage, dStageLp);
+        mActiveDetailPreview = dialogCapsule;
+        dialogCapsule.startWaveAnimation();
 
         final Integer liveWall = WallpaperColorHelper.resolveForVariant(mWallpaperPalette, mConfig.wallpaperVariant);
         final int initialGlobalRgb = mConfig.resolveBaseRgbForCategory(meta.id, liveWall);
@@ -2191,7 +4518,9 @@ public class MainActivity extends Activity {
         final int[] selectedColor = new int[]{ cc.useCustomColor ? cc.customColor : initialGlobalRgb };
         final int[] gradStart = new int[]{ cc.useCustomColor ? cc.customGradientStart : mConfig.gradientStartColor };
         final int[] gradEnd = new int[]{ cc.useCustomColor ? cc.customGradientEnd : mConfig.gradientEndColor };
+        final boolean[] gradVertical = new boolean[]{ cc.useCustomColor ? cc.customGradientVertical : mConfig.gradientVertical };
         final boolean[] gradEditingEnd = new boolean[]{ false };
+        final boolean[] gradRotateAnimatePending = new boolean[]{ false };
         final boolean[] hasCustomOpacity = new boolean[]{ cc.useCustomOpacity };
         final boolean isBlurDialog = (mConfig.styleMode == ConfigManager.STYLE_BLUR);
         final int defaultDialogOpacity = isBlurDialog
@@ -2205,6 +4534,178 @@ public class MainActivity extends Activity {
                 : (mConfig.colorMode == ConfigManager.MODE_IMAGE ? 3
                     : (mConfig.colorMode == ConfigManager.MODE_GRADIENT ? 2
                         : (mConfig.colorMode == ConfigManager.MODE_LOCK_WALLPAPER ? 1 : 0))) };
+
+        // Battery-only independent compact island ("Keep charging capsule visible")
+        final LockableCardLayout batteryKeepCard;
+        if (ConfigManager.CAT_BATTERY.equals(meta.id)) {
+            batteryKeepCard = createLockableSectionCard();
+            int bPadH = isCompact ? dp(14) : dp(18);
+            batteryKeepCard.setPadding(bPadH, dp(14), bPadH, dp(14));
+
+            LinearLayout keepRow = new LinearLayout(this);
+            keepRow.setOrientation(LinearLayout.HORIZONTAL);
+            keepRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            LinearLayout keepTextCol = new LinearLayout(this);
+            keepTextCol.setOrientation(LinearLayout.VERTICAL);
+            keepTextCol.setPadding(0, 0, dp(12), 0);
+
+            TextView keepTitle = new TextView(this);
+            keepTitle.setText(I18n.get(this, "keep_charging_capsule_title"));
+            keepTitle.setTextColor(mTheme.textPrimary);
+            keepTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 13f : 13.5f);
+            keepTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            keepTextCol.addView(keepTitle);
+
+            TextView keepDesc = new TextView(this);
+            keepDesc.setText(I18n.get(this, "keep_charging_capsule_desc"));
+            keepDesc.setTextColor(mTheme.textSecondary);
+            keepDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            keepDesc.setPadding(0, dp(2), 0, 0);
+            keepTextCol.addView(keepDesc);
+
+            keepRow.addView(keepTextCol, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final OneUISwitch keepSwitch = new OneUISwitch(this);
+            keepSwitch.setChecked(cc.keepChargingCapsuleVisible, false);
+            keepSwitch.setOnCheckedChangeListener(new OneUISwitch.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(OneUISwitch view, boolean isChecked) {
+                    cc.keepChargingCapsuleVisible = isChecked;
+                    ConfigManager.saveAndSync(MainActivity.this, mConfig);
+                }
+            });
+            keepRow.addView(keepSwitch);
+
+            keepRow.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    keepSwitch.toggleFromUser();
+                }
+            });
+
+            batteryKeepCard.addView(keepRow);
+            targetContainer.addView(batteryKeepCard);
+        } else {
+            batteryKeepCard = null;
+        }
+
+        // Compact "Usar configuración global" Island (replaces old btnResetGlobal)
+        final LockableCardLayout globalToggleCard = new LockableCardLayout(this);
+        globalToggleCard.setOrientation(LinearLayout.HORIZONTAL);
+        globalToggleCard.setGravity(Gravity.CENTER_VERTICAL);
+        int gtPadH = isCompact ? dp(14) : dp(18);
+        globalToggleCard.setPadding(gtPadH, dp(12), gtPadH, dp(12));
+        globalToggleCard.setLocked(false, mTheme, dp(26));
+        LinearLayout.LayoutParams gtLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gtLp.bottomMargin = isCompact ? dp(10) : dp(14);
+        globalToggleCard.setLayoutParams(gtLp);
+
+        ImageView globalIcon = new ImageView(this);
+        int globalIconResId = getResources().getIdentifier("ic_global_individual", "drawable", getPackageName());
+        if (globalIconResId != 0) {
+            globalIcon.setImageResource(globalIconResId);
+        }
+        globalIcon.setColorFilter(mTheme.iconTint);
+        LinearLayout.LayoutParams giLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        globalToggleCard.addView(globalIcon, giLp);
+
+        TextView globalTitle = new TextView(this);
+        globalTitle.setText(I18n.get(this, "use_global_config"));
+        globalTitle.setTextColor(mTheme.textPrimary);
+        globalTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        globalTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        globalTitle.setGravity(Gravity.CENTER);
+        globalTitle.setPadding(dp(10), 0, dp(10), 0);
+        globalToggleCard.addView(globalTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final OneUISwitch globalSwitch = new OneUISwitch(this);
+        globalSwitch.setChecked(isUsingGlobal[0], false);
+        globalToggleCard.addView(globalSwitch);
+        globalToggleCard.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                globalSwitch.toggleFromUser();
+            }
+        });
+
+        // Main Customization Island (dimmed and touch-blocked when masterEnabled is false or isUsingGlobal[0] is true)
+        final LockableCardLayout card = new LockableCardLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        int cardPad = isCompact ? dp(14) : dp(18);
+        card.setPadding(cardPad, cardPad, cardPad, cardPad);
+        card.setLocked(false, mTheme, dp(26));
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.bottomMargin = isCompact ? dp(10) : dp(14);
+        card.setLayoutParams(cardLp);
+
+        final LockableCardLayout mediaSegmentedPill;
+        final boolean isMediaCategory = ConfigManager.CAT_MEDIA.equals(meta.id);
+        if (!isMediaCategory) {
+            mediaSegmentedPill = null;
+            targetContainer.addView(globalToggleCard);
+            targetContainer.addView(card);
+        } else {
+            if (!showBottomMediaBar) {
+                mediaSegmentedPill = buildMediaSectionSegmentedPill();
+                targetContainer.addView(mediaSegmentedPill);
+            } else {
+                mediaSegmentedPill = null;
+            }
+            FrameLayout sectionHost = new FrameLayout(this);
+            targetContainer.addView(sectionHost, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout mediaStyleGroup = new LinearLayout(this);
+            mediaStyleGroup.setOrientation(LinearLayout.VERTICAL);
+            mediaStyleGroup.addView(globalToggleCard);
+            mediaStyleGroup.addView(card);
+            mMediaSectionStyleView = mediaStyleGroup;
+            sectionHost.addView(mediaStyleGroup, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            if (mLyricsPanel == null) {
+                mLyricsPanel = new LyricsPanelHelper(this, new LyricsPanelHelper.HostCallbacks() {
+                    @Override
+                    public ConfigManager.Config getConfig() {
+                        return mConfig;
+                    }
+
+                    @Override
+                    public void onLivePreviewChanged() {
+                        if (mActiveDetailPreviewSync != null) {
+                            mActiveDetailPreviewSync.run();
+                        }
+                        refreshPreviewOnly();
+                    }
+
+                    @Override
+                    public void onCommitChanged() {
+                        ConfigManager.saveAndSync(MainActivity.this, mConfig);
+                        if (mActiveDetailPreviewSync != null) {
+                            mActiveDetailPreviewSync.run();
+                        }
+                        refreshPreviewOnly();
+                    }
+
+                    @Override
+                    public void onOpenIgnoredApps() {
+                        if (mIgnoredAppsController != null) {
+                            mIgnoredAppsController.open();
+                        }
+                    }
+                });
+            }
+            View lyricsCard = mLyricsPanel.buildCard();
+            lyricsCard.setVisibility(View.GONE);
+            mMediaSectionLyricsView = lyricsCard;
+            sectionHost.addView(lyricsCard, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            mLyricsPanel.syncFromConfig();
+        }
 
         final String catSlot = CapsuleImageProcessor.slotForCategory(meta.id);
         final long[] catImgRev = new long[]{ cc.customImageRev };
@@ -2221,107 +4722,45 @@ public class MainActivity extends Activity {
         final float[] catImgPanX = new float[]{ cc.customImageCropPanX };
         final float[] catImgPanY = new float[]{ cc.customImageCropPanY };
 
-        boolean isCompact = isCompactScreen();
-        int rowH = dp(40);
-
-        // 1. Subtle Top Divider
-        View topDivider = new View(this);
-        topDivider.setBackgroundColor(0x22FFFFFF);
-        LinearLayout.LayoutParams topDivLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        topDivLp.topMargin = dp(2);
-        topDivLp.bottomMargin = dp(10);
-        card.addView(topDivider, topDivLp);
-
-        if (ConfigManager.CAT_BATTERY.equals(meta.id)) {
-            LinearLayout keepRow = new LinearLayout(this);
-            keepRow.setOrientation(LinearLayout.HORIZONTAL);
-            keepRow.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams keepRowLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            keepRowLp.bottomMargin = dp(12);
-
-            LinearLayout keepTextCol = new LinearLayout(this);
-            keepTextCol.setOrientation(LinearLayout.VERTICAL);
-            keepTextCol.setPadding(0, 0, dp(12), 0);
-
-            TextView keepTitle = new TextView(this);
-            keepTitle.setText(I18n.get(this, "keep_charging_capsule_title"));
-            keepTitle.setTextColor(0xFFFFFFFF);
-            keepTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCompact ? 13f : 13.5f);
-            keepTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            keepTextCol.addView(keepTitle);
-
-            TextView keepDesc = new TextView(this);
-            keepDesc.setText(I18n.get(this, "keep_charging_capsule_desc"));
-            keepDesc.setTextColor(0xFF9AA0B4);
-            keepDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            keepDesc.setPadding(0, dp(2), 0, 0);
-            keepTextCol.addView(keepDesc);
-
-            keepRow.addView(keepTextCol, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            final OneUISwitch keepSwitch = new OneUISwitch(this);
-            keepSwitch.setChecked(cc.keepChargingCapsuleVisible);
-            keepSwitch.setOnCheckedChangeListener(new OneUISwitch.OnCheckedChangeListener() {
-                @Override
-                public void onCheckedChanged(OneUISwitch view, boolean isChecked) {
-                    cc.keepChargingCapsuleVisible = isChecked;
-                    ConfigManager.saveAndSync(MainActivity.this, mConfig);
+        final Runnable[] commitCategoryStateRef = new Runnable[1];
+        commitCategoryStateRef[0] = new Runnable() {
+            @Override
+            public void run() {
+                if (isUsingGlobal[0]) {
+                    cc.useCustomColor = false;
+                    cc.useCustomOpacity = false;
+                    cc.customColorMode = ConfigManager.MODE_FIXED_COLOR;
+                } else {
+                    cc.useCustomColor = true;
+                    int finalMode = (currentTab[0] == 3) ? ConfigManager.MODE_IMAGE
+                            : ((currentTab[0] == 2) ? ConfigManager.MODE_GRADIENT
+                                : ((currentTab[0] == 1) ? ConfigManager.MODE_LOCK_WALLPAPER : ConfigManager.MODE_FIXED_COLOR));
+                    cc.customColorMode = finalMode;
+                    cc.customColor = selectedColor[0];
+                    cc.customGradientStart = gradStart[0];
+                    cc.customGradientEnd = gradEnd[0];
+                    cc.customGradientVertical = gradVertical[0];
+                    cc.customImageRev = catImgRev[0];
+                    cc.customImageStyle = catImgStyle[0];
+                    cc.customImageBlurPercent = catImgBlurPct[0];
+                    cc.customImageScrimPercent = catImgScrimPct[0];
+                    cc.customImageScrimMode = catImgScrimMode[0];
+                    cc.customImageDuotonePreset = catImgDuotone[0];
+                    cc.customImageDomColor = catImgDomColor[0];
+                    cc.customImageLuma = catImgLuma[0];
+                    cc.customImageAnimated = catImgAnimated[0];
+                    cc.customImageAnimPrebaked = catImgAnimPrebaked[0];
+                    cc.customImageCropZoom = catImgZoom[0];
+                    cc.customImageCropPanX = catImgPanX[0];
+                    cc.customImageCropPanY = catImgPanY[0];
+                    cc.useCustomOpacity = hasCustomOpacity[0];
+                    cc.customOpacity = selectedOpacity[0];
                 }
-            });
-            keepRow.addView(keepSwitch);
-
-            keepRow.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    boolean next = !cc.keepChargingCapsuleVisible;
-                    cc.keepChargingCapsuleVisible = next;
-                    keepSwitch.setChecked(next, true);
-                    ConfigManager.saveAndSync(MainActivity.this, mConfig);
-                }
-            });
-
-            card.addView(keepRow, keepRowLp);
-        }
-
-        // 2. "Restablecer a Color Global" Button
-        final Button btnResetGlobal = new Button(this);
-        btnResetGlobal.setAllCaps(false);
-        btnResetGlobal.setText(I18n.get(this, "reset_global_btn"));
-        btnResetGlobal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        btnResetGlobal.setGravity(Gravity.CENTER);
-        btnResetGlobal.setMinHeight(0);
-        btnResetGlobal.setMinimumHeight(0);
-        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        resetLp.bottomMargin = dp(12);
-        card.addView(btnResetGlobal, resetLp);
-
-        // 3. Own Live Preview Capsule
-        TextView previewHeader = new TextView(this);
-        previewHeader.setText(I18n.get(this, "individual_preview_title"));
-        previewHeader.setTextColor(0xFF82B1FF);
-        previewHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        previewHeader.setTypeface(Typeface.DEFAULT_BOLD);
-        previewHeader.setPadding(0, 0, 0, dp(6));
-        card.addView(previewHeader);
-
-        CapsulePreviewStage dialogStage = new CapsulePreviewStage(this, resolveWallpaperBottomColor());
-        dialogStage.setWillNotDraw(false);
-        dialogStage.setPadding(dp(12), dp(16), dp(12), dp(16));
-        LinearLayout.LayoutParams dStageLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dStageLp.bottomMargin = dp(14);
-
-        final OneUIMediaCapsuleView dialogCapsule = new OneUIMediaCapsuleView(this);
-        FrameLayout.LayoutParams dclp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        dialogStage.addView(dialogCapsule, dclp);
-        card.addView(dialogStage, dStageLp);
-        mActiveInlinePreview = dialogCapsule;
-        dialogCapsule.startWaveAnimation();
+                ConfigManager.saveAndSync(MainActivity.this, mConfig);
+                refreshCategoryRowBadge(meta.id);
+                refreshPreviewOnly();
+            }
+        };
 
         // 4. Mode Row Buttons [ Color ] | [ Wallpaper ] | [ Degradado ] | [ Imagen ]
         LinearLayout modeRow = new LinearLayout(this);
@@ -2397,7 +4836,7 @@ public class MainActivity extends Activity {
 
         TextView palLabel = new TextView(this);
         palLabel.setText(I18n.get(this, "palette_label"));
-        palLabel.setTextColor(0xFFB0B8C8);
+        palLabel.setTextColor(mTheme.textSecondary);
         palLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         palLabel.setPadding(0, 0, 0, dp(8));
         palContainer.addView(palLabel);
@@ -2434,7 +4873,7 @@ public class MainActivity extends Activity {
 
         TextView wallInfo = new TextView(this);
         wallInfo.setText(I18n.get(this, "wall_info"));
-        wallInfo.setTextColor(0xFFB0B8C8);
+        wallInfo.setTextColor(mTheme.textSecondary);
         wallInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         wallInfo.setPadding(0, 0, 0, dp(8));
         wallContainer.addView(wallInfo);
@@ -2476,7 +4915,7 @@ public class MainActivity extends Activity {
 
             TextView title = new TextView(this);
             title.setText(variantTitles[i]);
-            title.setTextColor(0xFFFFFFFF);
+            title.setTextColor(mTheme.textPrimary);
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             textCol.addView(title);
@@ -2492,59 +4931,22 @@ public class MainActivity extends Activity {
         gradContainer.setOrientation(LinearLayout.VERTICAL);
         gradContainer.setVisibility(View.GONE);
 
-        TextView gradInfo = new TextView(this);
-        gradInfo.setText(I18n.get(this, "grad_info"));
-        gradInfo.setTextColor(0xFFB0B8C8);
+        final TextView gradInfo = new TextView(this);
+        gradInfo.setText(I18n.get(this, gradVertical[0] ? "grad_info_vertical" : "grad_info"));
+        gradInfo.setTextColor(mTheme.textSecondary);
         gradInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         gradInfo.setPadding(0, 0, 0, dp(8));
         gradContainer.addView(gradInfo);
 
-        // Subtabs: [● Primer color]  [● Color final]
-        LinearLayout subtabsRow = new LinearLayout(this);
-        subtabsRow.setOrientation(LinearLayout.HORIZONTAL);
-        subtabsRow.setBaselineAligned(false);
         LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         stlp.bottomMargin = dp(10);
-
-        final LinearLayout btnDialogGradStart = new LinearLayout(this);
-        btnDialogGradStart.setOrientation(LinearLayout.HORIZONTAL);
-        btnDialogGradStart.setGravity(Gravity.CENTER);
-        btnDialogGradStart.setMinimumHeight(dp(40));
-        btnDialogGradStart.setPadding(dp(8), dp(6), dp(8), dp(6));
-        final View dotDialogGradStart = new View(this);
-        btnDialogGradStart.addView(dotDialogGradStart, new LinearLayout.LayoutParams(dp(14), dp(14)));
-        TextView txtDGradStart = new TextView(this);
-        txtDGradStart.setText(" " + I18n.get(this, "grad_color_start"));
-        txtDGradStart.setTextColor(0xFFFFFFFF);
-        txtDGradStart.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        txtDGradStart.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        txtDGradStart.setSingleLine(true);
-        txtDGradStart.setEllipsize(TextUtils.TruncateAt.END);
-        btnDialogGradStart.addView(txtDGradStart);
-
-        View dSubGap = new View(this);
-
-        final LinearLayout btnDialogGradEnd = new LinearLayout(this);
-        btnDialogGradEnd.setOrientation(LinearLayout.HORIZONTAL);
-        btnDialogGradEnd.setGravity(Gravity.CENTER);
-        btnDialogGradEnd.setMinimumHeight(dp(40));
-        btnDialogGradEnd.setPadding(dp(8), dp(6), dp(8), dp(6));
-        final View dotDialogGradEnd = new View(this);
-        btnDialogGradEnd.addView(dotDialogGradEnd, new LinearLayout.LayoutParams(dp(14), dp(14)));
-        TextView txtDGradEnd = new TextView(this);
-        txtDGradEnd.setText(" " + I18n.get(this, "grad_color_end"));
-        txtDGradEnd.setTextColor(0xFFFFFFFF);
-        txtDGradEnd.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        txtDGradEnd.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        txtDGradEnd.setSingleLine(true);
-        txtDGradEnd.setEllipsize(TextUtils.TruncateAt.END);
-        btnDialogGradEnd.addView(txtDGradEnd);
-
-        subtabsRow.addView(btnDialogGradStart, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        subtabsRow.addView(dSubGap, new LinearLayout.LayoutParams(dp(8), ViewGroup.LayoutParams.MATCH_PARENT));
-        subtabsRow.addView(btnDialogGradEnd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        gradContainer.addView(subtabsRow, stlp);
+        final GradientSubtabsRow dialogGradRow = buildGradientSubtabsRow(
+                isCompact ? 11.5f : 12.5f,
+                null,
+                null,
+                null);
+        gradContainer.addView(dialogGradRow.row, stlp);
 
         // Gradient preset palette grid
         GridLayout dGradGrid = new GridLayout(this);
@@ -2574,9 +4976,12 @@ public class MainActivity extends Activity {
         Button btnDialogGradAdvanced = new Button(this);
         btnDialogGradAdvanced.setAllCaps(false);
         btnDialogGradAdvanced.setText(I18n.get(this, "picker_advanced"));
-        btnDialogGradAdvanced.setTextColor(0xFFFFFFFF);
+        btnDialogGradAdvanced.setTextColor(mTheme.textPrimary);
         btnDialogGradAdvanced.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        btnDialogGradAdvanced.setBackground(roundRect(0xFF2E2E32, dp(14), 1, 0xFF45454A));
+        btnDialogGradAdvanced.setBackground(roundRect(
+                mTheme.isDark ? 0xFF2E2E32 : mTheme.secondarySurface,
+                dp(14), 1,
+                mTheme.isDark ? 0xFF45454A : mTheme.secondaryStroke));
         LinearLayout.LayoutParams dGradAdvLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         dGradAdvLp.topMargin = dp(8);
@@ -2591,13 +4996,13 @@ public class MainActivity extends Activity {
 
         TextView opTitle = new TextView(this);
         opTitle.setText(I18n.get(this, isBlurDialog ? "blur_tint_opacity_title" : "opacity_title"));
-        opTitle.setTextColor(0xFFFFFFFF);
+        opTitle.setTextColor(mTheme.textPrimary);
         opTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         opHeader.addView(opTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final TextView gradOpacityText = new TextView(this);
         gradOpacityText.setText(selectedOpacity[0] + "%");
-        gradOpacityText.setTextColor(0xFF82B1FF);
+        gradOpacityText.setTextColor(mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue);
         gradOpacityText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         gradOpacityText.setTypeface(Typeface.DEFAULT_BOLD);
         opHeader.addView(gradOpacityText);
@@ -2631,6 +5036,7 @@ public class MainActivity extends Activity {
                         ? ConfigManager.normalizeAnimatedStyle(style)
                         : ConfigManager.clampImageStyle(style);
                 if (updateDialogRef[0] != null) updateDialogRef[0].run();
+                commitCategoryStateRef[0].run();
             }
             @Override public int getBlurPercent() { return catImgBlurPct[0]; }
             @Override public void setBlurPercent(int blurPercent) {
@@ -2652,6 +5058,7 @@ public class MainActivity extends Activity {
                 selectedMode[0] = ConfigManager.MODE_IMAGE;
                 currentTab[0] = 3;
                 catImgScrimMode[0] = ConfigManager.clampScrimMode(scrimMode);
+                commitCategoryStateRef[0].run();
             }
             @Override public int getDuotonePreset() { return catImgDuotone[0]; }
             @Override public void setDuotonePreset(int preset) {
@@ -2660,6 +5067,7 @@ public class MainActivity extends Activity {
                 currentTab[0] = 3;
                 catImgDuotone[0] = ConfigManager.clampDuotonePreset(preset);
                 if (updateDialogRef[0] != null) updateDialogRef[0].run();
+                commitCategoryStateRef[0].run();
             }
             @Override public long getImageRev() { return catImgRev[0]; }
             @Override public boolean isAnimated() { return catImgAnimated[0]; }
@@ -2702,11 +5110,12 @@ public class MainActivity extends Activity {
                 liveCc.customImageScrimPercent = catImgScrimPct[0];
                 liveCc.customImageScrimMode = catImgScrimMode[0];
                 liveCc.customImageDuotonePreset = catImgDuotone[0];
-                liveCc.enabled = true;
                 invalidateUiAnimatedSlot(catSlot);
                 cacheBakedBitmapInUi(catSlot, result.revision, result.bitmap);
-                mExpandedCategoryId = meta.id;
-                refreshEntireUi(true);
+                if (updateDialogRef[0] != null) updateDialogRef[0].run();
+                ConfigManager.saveAndSync(MainActivity.this, mConfig);
+                refreshCategoryRowBadge(meta.id);
+                refreshPreviewOnly();
             }
             @Override
             public void onScrimChanged(boolean liveOnly) {
@@ -2714,6 +5123,9 @@ public class MainActivity extends Activity {
                 selectedMode[0] = ConfigManager.MODE_IMAGE;
                 currentTab[0] = 3;
                 if (updateDialogRef[0] != null) updateDialogRef[0].run();
+                if (!liveOnly) {
+                    commitCategoryStateRef[0].run();
+                }
             }
             @Override
             public void onRequestPickPhoto() {
@@ -2731,7 +5143,6 @@ public class MainActivity extends Activity {
 
         // 8. State Update Runnable
         final Button[] btnAdvancedRef = new Button[1];
-        final View[] advGapRef = new View[1];
         final Runnable updateDialogState = new Runnable() {
             @Override
             public void run() {
@@ -2748,8 +5159,21 @@ public class MainActivity extends Activity {
                 int blurRadiusPx = isBlur ? mConfig.resolveBlurRadiusPx() : 0;
                 int strokeColor = isBlur ? 0x26FFFFFF : 0x22FFFFFF;
 
+                final boolean masterActive = mConfig.masterEnabled;
                 final Runnable dialogSelfRef = this;
-                if (isUsingGlobal[0]) {
+                if (!masterActive) {
+                    dialogCapsule.setCapsuleColor(0x99222630, false, 0x33FFFFFF);
+                    if (isMediaCategory) {
+                        dialogCapsule.setNeonBorder(
+                                false, mConfig.neonMode, mConfig.neonDirection, mConfig.neonColors,
+                                mConfig.neonSpeed, mConfig.neonThicknessDp, mConfig.neonGlow,
+                                mConfig.neonTail, mConfig.neonSaturation, mConfig.neonFps);
+                        dialogCapsule.setLyricsPreview(
+                                false, mConfig.lyricsStylePreset, mConfig.lyricsBgOpacity,
+                                mConfig.lyricsAnimateTransitions, mConfig.lyricsShowTitleOnInstrumental, 0xFF00E5FF);
+                        dialogCapsule.setMediaForegroundVisibility(false, false);
+                    }
+                } else if (isUsingGlobal[0]) {
                     if (mConfig.colorMode == ConfigManager.MODE_IMAGE && mConfig.imageRev > 0L) {
                         String gSlot = CapsuleImageProcessor.slotForGlobal();
                         Bitmap gBmp = resolveBakedBitmapForUi(gSlot, mConfig.imageRev, dialogSelfRef);
@@ -2772,7 +5196,8 @@ public class MainActivity extends Activity {
                                 ? mConfig.resolveGlobalBlurGradientArgb()
                                 : mConfig.resolveGlobalGradientArgb();
                         if (g != null) {
-                            dialogCapsule.setCapsuleGradient(g[0], g[1], isBlur, blurRadiusPx, strokeColor);
+                            dialogCapsule.setCapsuleGradient(
+                                    g[0], g[1], mConfig.gradientVertical, isBlur, blurRadiusPx, strokeColor);
                         }
                     } else {
                         int baseRgb = mConfig.resolveBaseRgbForCategory(meta.id, liveWall);
@@ -2801,79 +5226,75 @@ public class MainActivity extends Activity {
                     } else if (selectedMode[0] == ConfigManager.MODE_GRADIENT) {
                         int startArgb = (alpha << 24) | (gradStart[0] & 0x00FFFFFF);
                         int endArgb = (alpha << 24) | (gradEnd[0] & 0x00FFFFFF);
-                        dialogCapsule.setCapsuleGradient(startArgb, endArgb, isBlur, blurRadiusPx, strokeColor);
+                        dialogCapsule.setCapsuleGradient(
+                                startArgb, endArgb, gradVertical[0], isBlur, blurRadiusPx, strokeColor);
                     } else {
                         int finalArgb = (alpha << 24) | (selectedColor[0] & 0x00FFFFFF);
                         dialogCapsule.setCapsuleColor(finalArgb, isBlur, blurRadiusPx, strokeColor);
                     }
                 }
 
-                // Update Reset button
-                if (isUsingGlobal[0]) {
-                    btnResetGlobal.setBackground(roundRect(0xFF1E3A66, dp(14), 2, 0xFF1477FF));
-                    btnResetGlobal.setTextColor(0xFF82B1FF);
-                    String globDesc;
-                    int globalOp;
-                    if (mConfig.colorMode == ConfigManager.MODE_IMAGE) {
-                        globDesc = I18n.get(MainActivity.this, "tab_image");
-                        globalOp = mConfig.imageScrimPercent;
-                    } else if (mConfig.colorMode == ConfigManager.MODE_GRADIENT) {
-                        globDesc = I18n.get(MainActivity.this, "tab_gradient");
-                        globalOp = isBlur ? OneUiBlurSpec.clampTintOpacity(mConfig.blurTintOpacity) : mConfig.opacity;
-                    } else {
-                        globDesc = String.format("#%06X", (mConfig.resolveBaseRgbForCategory(meta.id, liveWall) & 0x00FFFFFF));
-                        globalOp = isBlur ? OneUiBlurSpec.clampTintOpacity(mConfig.blurTintOpacity) : mConfig.opacity;
-                    }
-                    btnResetGlobal.setText("✓ " + I18n.get(MainActivity.this, "using_global_color") + " (" + globDesc + " • " + globalOp + "%)");
-                } else {
-                    btnResetGlobal.setBackground(roundRect(0xFF2E2E32, dp(14), 1, 0xFF45454A));
-                    btnResetGlobal.setTextColor(0xFFE0E0E5);
-                    btnResetGlobal.setText(I18n.get(MainActivity.this, "reset_global_btn"));
+                // Sync global switch and lock/dim state of customization islands
+                if (globalSwitch.isChecked() != isUsingGlobal[0]) {
+                    globalSwitch.setChecked(isUsingGlobal[0], false);
+                }
+                int cardRadius = dp(26);
+                globalToggleCard.setLocked(!masterActive, mTheme, cardRadius);
+                card.setLocked(!masterActive || isUsingGlobal[0], mTheme, cardRadius);
+                if (batteryKeepCard != null) {
+                    batteryKeepCard.setLocked(!masterActive, mTheme, cardRadius);
+                }
+                if (mediaSegmentedPill != null) {
+                    mediaSegmentedPill.setLocked(
+                            !masterActive, mTheme, dp(22), mTheme.secondarySurface, mTheme.secondaryStroke);
+                }
+                if (isMediaCategory && mLyricsPanel != null) {
+                    mLyricsPanel.setLocked(!masterActive);
                 }
 
                 // Update Swatches in Palette
+                int ringSel = mTheme.isDark ? 0xFFFFFFFF : 0xFF1C1C1E;
+                int ringUnsel = mTheme.isDark ? 0x44FFFFFF : 0x33000000;
                 for (View swatch : swatchViews) {
                     int col = (int) swatch.getTag();
                     boolean isSel = !isUsingGlobal[0] && (selectedMode[0] == ConfigManager.MODE_FIXED_COLOR) && (col == (selectedColor[0] | 0xFF000000));
-                    swatch.setBackground(roundRect(col, dp(18), isSel ? dp(3) : 1, isSel ? 0xFFFFFFFF : 0x44FFFFFF));
+                    swatch.setBackground(roundRect(col, dp(18), isSel ? dp(3) : 1, isSel ? ringSel : ringUnsel));
                 }
 
                 // Update Wallpaper Variant rows
+                int subSelBg = mTheme.isDark ? 0xFF353538 : mTheme.accentBlueSoftBg;
+                int subUnselBg = mTheme.secondarySurface;
+                int subUnselStroke = mTheme.secondaryStroke;
                 for (LinearLayout row : wallVariantRows) {
                     int col = (int) row.getTag();
                     boolean isSel = !isUsingGlobal[0] && (selectedMode[0] == ConfigManager.MODE_LOCK_WALLPAPER) && (col == (selectedColor[0] | 0xFF000000));
                     row.setBackground(roundRect(
-                            isSel ? 0xFF353538 : 0xFF232325,
+                            isSel ? subSelBg : subUnselBg,
                             dp(12),
                             isSel ? 2 : 1,
-                            isSel ? 0xFF1477FF : 0xFF38383B
+                            isSel ? mTheme.accentBlue : subUnselStroke
                     ));
                 }
 
-                // Update Gradient Subtabs
-                boolean editStart = !gradEditingEnd[0];
-                btnDialogGradStart.setBackground(roundRect(
-                        editStart ? 0xFF333338 : 0xFF232325,
-                        dp(12),
-                        editStart ? 2 : 1,
-                        editStart ? 0xFF1477FF : 0xFF38383B
-                ));
-                dotDialogGradStart.setBackground(roundRect(gradStart[0] | 0xFF000000, dp(7), 1, 0x88FFFFFF));
-
-                boolean editEnd = gradEditingEnd[0];
-                btnDialogGradEnd.setBackground(roundRect(
-                        editEnd ? 0xFF333338 : 0xFF232325,
-                        dp(12),
-                        editEnd ? 2 : 1,
-                        editEnd ? 0xFF1477FF : 0xFF38383B
-                ));
-                dotDialogGradEnd.setBackground(roundRect(gradEnd[0] | 0xFF000000, dp(7), 1, 0x88FFFFFF));
+                // Update Gradient Subtabs & Orientation Button
+                boolean animateDiagRotate = gradRotateAnimatePending[0];
+                gradRotateAnimatePending[0] = false;
+                styleGradientControlsRow(
+                        gradInfo,
+                        dialogGradRow,
+                        gradStart[0],
+                        gradEnd[0],
+                        gradEditingEnd[0],
+                        gradVertical[0],
+                        animateDiagRotate,
+                        12,
+                        7);
 
                 int activeGradCol = gradEditingEnd[0] ? gradEnd[0] : gradStart[0];
                 for (View swatch : dialogGradSwatchViews) {
                     int col = (int) swatch.getTag();
                     boolean isSel = !isUsingGlobal[0] && (selectedMode[0] == ConfigManager.MODE_GRADIENT) && ((col & 0x00FFFFFF) == (activeGradCol & 0x00FFFFFF));
-                    swatch.setBackground(roundRect(col, dp(18), isSel ? dp(3) : 1, isSel ? 0xFFFFFFFF : 0x44FFFFFF));
+                    swatch.setBackground(roundRect(col, dp(18), isSel ? dp(3) : 1, isSel ? ringSel : ringUnsel));
                 }
 
                 // Update opacity texts and seekbar
@@ -2898,10 +5319,10 @@ public class MainActivity extends Activity {
                 if (btnAdvancedRef[0] != null) {
                     btnAdvancedRef[0].setVisibility(currentTab[0] == 3 ? View.GONE : View.VISIBLE);
                 }
-                if (advGapRef[0] != null) {
-                    advGapRef[0].setVisibility(currentTab[0] == 3 ? View.GONE : View.VISIBLE);
-                }
                 catImageCtrlRef[0].refresh();
+                if (isMediaCategory && masterActive) {
+                    applyMediaEffectsToDetailPreview(dialogCapsule, meta, cc, liveWall);
+                }
             }
         };
         updateDialogRef[0] = updateDialogState;
@@ -2916,6 +5337,7 @@ public class MainActivity extends Activity {
                     selectedMode[0] = ConfigManager.MODE_FIXED_COLOR;
                     selectedColor[0] = col;
                     updateDialogState.run();
+                    commitCategoryStateRef[0].run();
                 }
             });
         }
@@ -2930,6 +5352,7 @@ public class MainActivity extends Activity {
                     selectedMode[0] = ConfigManager.MODE_LOCK_WALLPAPER;
                     selectedColor[0] = col;
                     updateDialogState.run();
+                    commitCategoryStateRef[0].run();
                 }
             });
         }
@@ -2948,11 +5371,12 @@ public class MainActivity extends Activity {
                         gradStart[0] = col;
                     }
                     updateDialogState.run();
+                    commitCategoryStateRef[0].run();
                 }
             });
         }
 
-        btnDialogGradStart.setOnClickListener(new View.OnClickListener() {
+        dialogGradRow.btnStart.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 gradEditingEnd[0] = false;
@@ -2960,7 +5384,19 @@ public class MainActivity extends Activity {
             }
         });
 
-        btnDialogGradEnd.setOnClickListener(new View.OnClickListener() {
+        dialogGradRow.btnRotate.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                isUsingGlobal[0] = false;
+                selectedMode[0] = ConfigManager.MODE_GRADIENT;
+                gradVertical[0] = !gradVertical[0];
+                gradRotateAnimatePending[0] = true;
+                updateDialogState.run();
+                commitCategoryStateRef[0].run();
+            }
+        });
+
+        dialogGradRow.btnEnd.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 gradEditingEnd[0] = true;
@@ -2984,6 +5420,7 @@ public class MainActivity extends Activity {
                             gradStart[0] = color;
                         }
                         updateDialogState.run();
+                        commitCategoryStateRef[0].run();
                     }
                 });
             }
@@ -3002,7 +5439,9 @@ public class MainActivity extends Activity {
                 }
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                commitCategoryStateRef[0].run();
+            }
         });
 
         btnTabFixed.setOnClickListener(new View.OnClickListener() {
@@ -3012,6 +5451,7 @@ public class MainActivity extends Activity {
                 selectedMode[0] = ConfigManager.MODE_FIXED_COLOR;
                 isUsingGlobal[0] = false;
                 updateDialogState.run();
+                commitCategoryStateRef[0].run();
             }
         });
 
@@ -3022,6 +5462,7 @@ public class MainActivity extends Activity {
                 selectedMode[0] = ConfigManager.MODE_LOCK_WALLPAPER;
                 isUsingGlobal[0] = false;
                 updateDialogState.run();
+                commitCategoryStateRef[0].run();
             }
         });
 
@@ -3032,6 +5473,7 @@ public class MainActivity extends Activity {
                 selectedMode[0] = ConfigManager.MODE_GRADIENT;
                 isUsingGlobal[0] = false;
                 updateDialogState.run();
+                commitCategoryStateRef[0].run();
             }
         });
 
@@ -3042,82 +5484,40 @@ public class MainActivity extends Activity {
                 selectedMode[0] = ConfigManager.MODE_IMAGE;
                 isUsingGlobal[0] = false;
                 updateDialogState.run();
+                commitCategoryStateRef[0].run();
             }
         });
 
-        btnResetGlobal.setOnClickListener(new View.OnClickListener() {
+        globalSwitch.setOnCheckedChangeListener(new OneUISwitch.OnCheckedChangeListener() {
             @Override
-            public void onClick(View v) {
-                isUsingGlobal[0] = true;
-                hasCustomOpacity[0] = false;
-                selectedOpacity[0] = (mConfig.styleMode == ConfigManager.STYLE_BLUR)
-                        ? OneUiBlurSpec.clampTintOpacity(mConfig.blurTintOpacity)
-                        : mConfig.opacity;
-                selectedMode[0] = mConfig.colorMode;
+            public void onCheckedChanged(OneUISwitch view, boolean isChecked) {
+                isUsingGlobal[0] = isChecked;
                 updateDialogState.run();
+                commitCategoryStateRef[0].run();
             }
         });
 
-        // 9. Bottom Actions Row: [ ✨ Avanzado ] [ Cancelar ] [ Aplicar ]
-        LinearLayout actionsRow = new LinearLayout(this);
-        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
-        actionsRow.setBaselineAligned(false);
-        LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, rowH);
-        actionsLp.topMargin = dp(14);
-
+        // 9. Bottom Action: [ ✨ Avanzado ] (auto-save eliminates Cancel/Apply buttons)
         Button btnAdvanced = new Button(this);
         btnAdvancedRef[0] = btnAdvanced;
         btnAdvanced.setAllCaps(false);
         btnAdvanced.setText(I18n.get(this, "btn_advanced"));
-        btnAdvanced.setTextColor(0xFFFFFFFF);
-        btnAdvanced.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        btnAdvanced.setTextColor(mTheme.textPrimary);
+        btnAdvanced.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         btnAdvanced.setGravity(Gravity.CENTER);
         btnAdvanced.setMinHeight(0);
         btnAdvanced.setMinimumHeight(0);
-        btnAdvanced.setPadding(dp(4), dp(4), dp(4), dp(4));
+        btnAdvanced.setPadding(dp(12), dp(4), dp(12), dp(4));
         btnAdvanced.setSingleLine(true);
         btnAdvanced.setEllipsize(TextUtils.TruncateAt.END);
-        btnAdvanced.setBackground(roundRect(0xFF2E2E32, dp(14), 1, 0xFF45454A));
-
-        View s1 = new View(this);
-        advGapRef[0] = s1;
-
-        Button btnCancel = new Button(this);
-        btnCancel.setAllCaps(false);
-        btnCancel.setText(I18n.get(this, "cancel"));
-        btnCancel.setTextColor(0xFFB0B8C8);
-        btnCancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        btnCancel.setGravity(Gravity.CENTER);
-        btnCancel.setMinHeight(0);
-        btnCancel.setMinimumHeight(0);
-        btnCancel.setPadding(dp(4), dp(4), dp(4), dp(4));
-        btnCancel.setSingleLine(true);
-        btnCancel.setEllipsize(TextUtils.TruncateAt.END);
-        btnCancel.setBackground(roundRect(0xFF232325, dp(14), 1, 0xFF38383B));
-
-        View s2 = new View(this);
-
-        Button btnApply = new Button(this);
-        btnApply.setAllCaps(false);
-        btnApply.setText(I18n.get(this, "apply"));
-        btnApply.setTextColor(0xFFFFFFFF);
-        btnApply.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        btnApply.setTypeface(Typeface.DEFAULT_BOLD);
-        btnApply.setGravity(Gravity.CENTER);
-        btnApply.setMinHeight(0);
-        btnApply.setMinimumHeight(0);
-        btnApply.setPadding(dp(4), dp(4), dp(4), dp(4));
-        btnApply.setSingleLine(true);
-        btnApply.setEllipsize(TextUtils.TruncateAt.END);
-        btnApply.setBackground(roundRect(0xFF1477FF, dp(14), 1, 0xFF3367B8));
-
-        actionsRow.addView(btnAdvanced, new LinearLayout.LayoutParams(0, rowH, 1.05f));
-        actionsRow.addView(s1, new LinearLayout.LayoutParams(dp(6), rowH));
-        actionsRow.addView(btnCancel, new LinearLayout.LayoutParams(0, rowH, 0.95f));
-        actionsRow.addView(s2, new LinearLayout.LayoutParams(dp(6), rowH));
-        actionsRow.addView(btnApply, new LinearLayout.LayoutParams(0, rowH, 1.15f));
-        card.addView(actionsRow, actionsLp);
+        btnAdvanced.setBackground(roundRect(
+                mTheme.isDark ? 0xFF2E2E32 : mTheme.secondarySurface,
+                dp(14), 1,
+                mTheme.isDark ? 0xFF45454A : mTheme.secondaryStroke));
+        LinearLayout.LayoutParams advLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, rowH);
+        advLp.topMargin = dp(14);
+        card.addView(btnAdvanced, advLp);
 
         btnAdvanced.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -3136,6 +5536,7 @@ public class MainActivity extends Activity {
                                 gradStart[0] = color;
                             }
                             updateDialogState.run();
+                            commitCategoryStateRef[0].run();
                         }
                     });
                 } else {
@@ -3158,6 +5559,7 @@ public class MainActivity extends Activity {
                                             ? OneUiBlurSpec.clampTintOpacity(opacityPercent)
                                             : opacityPercent;
                                     updateDialogState.run();
+                                    commitCategoryStateRef[0].run();
                                 }
                             }
                     );
@@ -3165,56 +5567,9 @@ public class MainActivity extends Activity {
             }
         });
 
-        btnCancel.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mExpandedCategoryId = null;
-                applyCategoryExpansionWithTransition();
-            }
-        });
-
-        btnApply.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (isUsingGlobal[0]) {
-                    cc.useCustomColor = false;
-                    cc.useCustomOpacity = false;
-                    cc.customColorMode = ConfigManager.MODE_FIXED_COLOR;
-                } else {
-                    cc.useCustomColor = true;
-                    int finalMode = (currentTab[0] == 3) ? ConfigManager.MODE_IMAGE
-                            : ((currentTab[0] == 2) ? ConfigManager.MODE_GRADIENT
-                                : ((currentTab[0] == 1) ? ConfigManager.MODE_LOCK_WALLPAPER : ConfigManager.MODE_FIXED_COLOR));
-                    cc.customColorMode = finalMode;
-                    cc.customColor = selectedColor[0];
-                    cc.customGradientStart = gradStart[0];
-                    cc.customGradientEnd = gradEnd[0];
-                    cc.customImageRev = catImgRev[0];
-                    cc.customImageStyle = catImgStyle[0];
-                    cc.customImageBlurPercent = catImgBlurPct[0];
-                    cc.customImageScrimPercent = catImgScrimPct[0];
-                    cc.customImageScrimMode = catImgScrimMode[0];
-                    cc.customImageDuotonePreset = catImgDuotone[0];
-                    cc.customImageDomColor = catImgDomColor[0];
-                    cc.customImageLuma = catImgLuma[0];
-                    cc.customImageAnimated = catImgAnimated[0];
-                    cc.customImageAnimPrebaked = catImgAnimPrebaked[0];
-                    cc.customImageCropZoom = catImgZoom[0];
-                    cc.customImageCropPanX = catImgPanX[0];
-                    cc.customImageCropPanY = catImgPanY[0];
-                    cc.useCustomOpacity = hasCustomOpacity[0];
-                    cc.customOpacity = selectedOpacity[0];
-                    cc.enabled = true;
-                }
-                mExpandedCategoryId = null;
-                ConfigManager.saveAndSync(MainActivity.this, mConfig);
-                refreshEntireUi(true);
-            }
-        });
-
         // 8. Affected Services info below customization controls
         View servicesDivider = new View(this);
-        servicesDivider.setBackgroundColor(0x22FFFFFF);
+        servicesDivider.setBackgroundColor(mTheme.divider);
         LinearLayout.LayoutParams srvDivLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
         srvDivLp.topMargin = dp(14);
@@ -3223,19 +5578,83 @@ public class MainActivity extends Activity {
 
         TextView appLabel = new TextView(this);
         appLabel.setText(I18n.get(this, "affected_services"));
-        appLabel.setTextColor(0xFF82B1FF);
+        appLabel.setTextColor(mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue);
         appLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         appLabel.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(appLabel);
 
         TextView appDesc = new TextView(this);
         appDesc.setText(meta.getSubtitle(this));
-        appDesc.setTextColor(0xFFE0E0E5);
+        appDesc.setTextColor(mTheme.textSecondary);
         appDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         appDesc.setPadding(0, dp(3), 0, 0);
         card.addView(appDesc);
 
         updateDialogState.run();
+        mActiveDetailPreviewSync = updateDialogState;
+        if (isMediaCategory) {
+            applyMediaEffectsToDetailPreview(dialogCapsule, meta, cc, liveWall);
+        }
+    }
+
+    private void applyMediaEffectsToDetailPreview(
+            OneUIMediaCapsuleView capsule,
+            ConfigManager.CategoryMeta meta,
+            ConfigManager.CategoryConfig cc,
+            Integer liveWall) {
+        if (capsule == null || !ConfigManager.CAT_MEDIA.equals(meta.id)) return;
+        if (!mConfig.masterEnabled) {
+            capsule.setNeonBorder(
+                    false, mConfig.neonMode, mConfig.neonDirection, mConfig.neonColors,
+                    mConfig.neonSpeed, mConfig.neonThicknessDp, mConfig.neonGlow,
+                    mConfig.neonTail, mConfig.neonSaturation, mConfig.neonFps);
+            capsule.setLyricsPreview(
+                    false, mConfig.lyricsStylePreset, mConfig.lyricsBgOpacity,
+                    mConfig.lyricsAnimateTransitions, mConfig.lyricsShowTitleOnInstrumental, 0xFF00E5FF);
+            capsule.setMediaForegroundVisibility(false, false);
+            return;
+        }
+        int capsuleColor = mConfig.resolveBaseRgbForCategory(meta.id, liveWall);
+        boolean isBlur = (mConfig.styleMode == ConfigManager.STYLE_BLUR);
+        boolean isImageActive = mConfig.isImageActiveForCategory(meta.id);
+        int contrastColor = OneUiBlurSpec.needsDarkForeground(
+                capsuleColor, capsuleColor, isBlur && !isImageActive)
+                ? OneUiBlurSpec.DARK_CONTENT_COLOR : Color.WHITE;
+        int wallSec = mConfig.cachedWallpaperSecondary;
+        Integer sec = WallpaperColorHelper.resolveForVariant(mWallpaperPalette, ConfigManager.WALLPAPER_SECONDARY);
+        if (sec != null && sec != 0) wallSec = sec;
+        int[] palette = mConfig.neonAdaptive
+                ? NeonBorderSpec.buildAdaptivePalette(
+                        activeWallpaperPrimary(),
+                        wallSec,
+                        activeWallpaperAccent(),
+                        resolveWallpaperBottomColor(),
+                        capsuleColor)
+                : NeonBorderSpec.sanitizePalette(mConfig.neonColors);
+        capsule.setNeonBorder(
+                mConfig.neonEnabled,
+                mConfig.neonMode,
+                mConfig.neonDirection,
+                palette,
+                mConfig.neonSpeed,
+                mConfig.neonThicknessDp,
+                mConfig.neonGlow,
+                mConfig.neonTail,
+                mConfig.neonSaturation,
+                mConfig.neonFps);
+        int accent = (mConfig.neonEnabled && palette != null && palette.length > 0)
+                ? LyricsBackgroundRenderer.resolveContrastingNeonTint(palette[0], capsuleColor, contrastColor)
+                : LyricsBackgroundRenderer.resolveContrastingNeonTint(capsuleColor, capsuleColor, contrastColor);
+        capsule.setLyricsPreview(
+                mConfig.lyricsEnabled,
+                mConfig.lyricsStylePreset,
+                mConfig.lyricsBgOpacity,
+                mConfig.lyricsAnimateTransitions,
+                mConfig.lyricsShowTitleOnInstrumental,
+                accent);
+        capsule.setMediaForegroundVisibility(
+                mConfig.masterEnabled && mConfig.lyricsEnabled && mConfig.hideMediaTitle,
+                mConfig.masterEnabled && mConfig.lyricsEnabled && mConfig.hideMediaControls);
     }
 
     private interface OnColorPickedListener {
@@ -3263,40 +5682,21 @@ public class MainActivity extends Activity {
             int initialOpacity,
             boolean showOpacity,
             final OnColorAndOpacityPickedListener listener) {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(dp(16), dp(10), dp(16), dp(10));
-
-        final HsvColorPickerView pickerView = new HsvColorPickerView(this);
-        pickerView.setColor(initialColor);
-        pickerView.setOpacitySliderVisible(showOpacity);
-        if (showOpacity) {
-            pickerView.setOpacity(initialOpacity);
-        }
-
-        container.addView(pickerView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        scroll.addView(container);
-
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle(title)
-                .setView(scroll)
-                .setPositiveButton(I18n.get(this, "apply_color"), new DialogInterface.OnClickListener() {
+        new OneUiColorPickerDialog(
+                this,
+                title,
+                initialColor,
+                initialOpacity,
+                showOpacity,
+                new OneUiColorPickerDialog.OnColorSelectedListener() {
                     @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        int finalColor = pickerView.getColor();
-                        int finalOpacity = pickerView.getOpacity();
+                    public void onColorSelected(int color, int opacityPercent) {
                         if (listener != null) {
-                            listener.onColorAndOpacityPicked(finalColor, finalOpacity);
+                            listener.onColorAndOpacityPicked(color, opacityPercent);
                         }
                     }
-                })
-                .setNegativeButton(I18n.get(this, "cancel"), null)
-                .show();
+                }
+        ).show();
     }
 
     private String formatPrimarySliderValue(boolean isBlur) {
@@ -3313,9 +5713,16 @@ public class MainActivity extends Activity {
                 mWallpaperPalette, mConfig.wallpaperVariant);
 
         if (!mConfig.masterEnabled) {
-            mPreviewModeTag.setText(I18n.get(this, "preview_original"));
             if (mPreviewMediaCapsule != null) {
                 mPreviewMediaCapsule.setCapsuleColor(0x99222630, false, 0x33FFFFFF);
+                mPreviewMediaCapsule.setNeonBorder(
+                        false, mConfig.neonMode, mConfig.neonDirection, mConfig.neonColors,
+                        mConfig.neonSpeed, mConfig.neonThicknessDp, mConfig.neonGlow,
+                        mConfig.neonTail, mConfig.neonSaturation, mConfig.neonFps);
+                mPreviewMediaCapsule.setLyricsPreview(
+                        false, mConfig.lyricsStylePreset, mConfig.lyricsBgOpacity,
+                        mConfig.lyricsAnimateTransitions, mConfig.lyricsShowTitleOnInstrumental, 0xFF00E5FF);
+                mPreviewMediaCapsule.setMediaForegroundVisibility(false, false);
             }
             return;
         }
@@ -3331,13 +5738,6 @@ public class MainActivity extends Activity {
                     })
                     : null;
             int dom = mConfig.imageDomColor | 0xFF000000;
-            String scrimLabel = (mConfig.imageScrimMode == ConfigManager.SCRIM_GRADIENT)
-                    ? I18n.get(this, "img_scrim_gradient")
-                    : I18n.get(this, "img_scrim_uniform");
-            String kindTag = mConfig.imageAnimated
-                    ? I18n.get(this, mConfig.imageAnimPrebaked ? "img_gif_optimized_badge" : "img_anim_badge")
-                    : I18n.get(this, "preview_image");
-            mPreviewModeTag.setText(kindTag + " • " + scrimLabel + " " + mConfig.imageScrimPercent + "%");
             if (mPreviewMediaCapsule != null) {
                 if (mConfig.imageAnimated && mConfig.imageRev > 0L) {
                     AnimatedImageDrawable anim = resolveAnimatedDrawableForUi(slot, mConfig.imageRev, new Runnable() {
@@ -3357,6 +5757,7 @@ public class MainActivity extends Activity {
                     mPreviewMediaCapsule.setCapsuleImage(
                             bmp, dom, mConfig.imageLuma, mConfig.imageScrimPercent, mConfig.imageScrimMode);
                 }
+                applyNeonToPreview(dom);
             }
             if (mLockscreenStage != null) {
                 mLockscreenStage.invalidate();
@@ -3366,32 +5767,24 @@ public class MainActivity extends Activity {
 
         boolean isBlur = (mConfig.styleMode == ConfigManager.STYLE_BLUR);
         int blurRadiusPx = isBlur ? mConfig.resolveBlurRadiusPx() : 0;
-        int tintOp = OneUiBlurSpec.clampTintOpacity(mConfig.blurTintOpacity);
         int strokeColor = isBlur ? 0x26FFFFFF : 0x22FFFFFF;
 
         if (mConfig.colorMode == ConfigManager.MODE_GRADIENT) {
             int[] grad = isBlur
                     ? mConfig.resolveGlobalBlurGradientArgb()
                     : mConfig.resolveGlobalGradientArgb();
-            String bTag = isBlur ? (I18n.get(this, "preview_blur") + " • ") : (I18n.get(this, "preview_solid") + " • ");
-            String metrics = isBlur
-                    ? (blurRadiusPx + "px • " + tintOp + "%")
-                    : (mConfig.opacity + "%");
-            mPreviewModeTag.setText(bTag + I18n.get(this, "preview_gradient") + " • " + metrics);
             if (mPreviewMediaCapsule != null && grad != null) {
-                mPreviewMediaCapsule.setCapsuleGradient(grad[0], grad[1], isBlur, blurRadiusPx, strokeColor);
+                mPreviewMediaCapsule.setCapsuleGradient(
+                        grad[0], grad[1], mConfig.gradientVertical, isBlur, blurRadiusPx, strokeColor);
+                applyNeonToPreview(ConfigManager.midpointRgb(grad[0], grad[1]));
             }
         } else {
             int finalArgb = isBlur
                     ? mConfig.resolveGlobalBlurFinalArgb(liveWall)
                     : mConfig.resolveGlobalFinalArgb(liveWall);
-            String bTag2 = isBlur ? (I18n.get(this, "preview_blur") + " • ") : (I18n.get(this, "preview_solid") + " • ");
-            String metrics = isBlur
-                    ? (blurRadiusPx + "px • " + tintOp + "%")
-                    : (mConfig.opacity + "%");
-            mPreviewModeTag.setText(bTag2 + metrics);
             if (mPreviewMediaCapsule != null) {
                 mPreviewMediaCapsule.setCapsuleColor(finalArgb, isBlur, blurRadiusPx, strokeColor);
+                applyNeonToPreview(finalArgb);
             }
         }
 
@@ -3423,31 +5816,32 @@ public class MainActivity extends Activity {
             mImageModeContainer.setVisibility(isImg ? View.VISIBLE : View.GONE);
         }
 
-        // Update Gradient subtabs & swatches
-        if (mBtnGlobalGradStart != null) {
-            boolean editStart = !mGlobalGradEditingEnd;
-            mBtnGlobalGradStart.setBackground(roundRect(
-                    editStart ? 0xFF333338 : 0xFF232325,
-                    dp(14),
-                    editStart ? 2 : 1,
-                    editStart ? 0xFF1477FF : 0xFF38383B
-            ));
-            mDotGlobalGradStart.setBackground(roundRect(mConfig.gradientStartColor | 0xFF000000, dp(8), 1, 0x88FFFFFF));
+        int ringSel = mTheme.isDark ? 0xFFFFFFFF : 0xFF1C1C1E;
+        int ringUnsel = mTheme.isDark ? 0x44FFFFFF : 0x33000000;
+        int subSelBg = mTheme.isDark ? 0xFF353538 : mTheme.accentBlueSoftBg;
+        int subUnselBg = mTheme.secondarySurface;
+        int subUnselStroke = mTheme.secondaryStroke;
 
-            boolean editEnd = mGlobalGradEditingEnd;
-            mBtnGlobalGradEnd.setBackground(roundRect(
-                    editEnd ? 0xFF333338 : 0xFF232325,
-                    dp(14),
-                    editEnd ? 2 : 1,
-                    editEnd ? 0xFF1477FF : 0xFF38383B
-            ));
-            mDotGlobalGradEnd.setBackground(roundRect(mConfig.gradientEndColor | 0xFF000000, dp(8), 1, 0x88FFFFFF));
+        // Update Gradient subtabs, orientation button & swatches
+        if (mGlobalGradRow != null) {
+            boolean animateGlobalRotate = mGlobalGradAnimatePending;
+            mGlobalGradAnimatePending = false;
+            styleGradientControlsRow(
+                    mGlobalGradInfoText,
+                    mGlobalGradRow,
+                    mConfig.gradientStartColor,
+                    mConfig.gradientEndColor,
+                    mGlobalGradEditingEnd,
+                    mConfig.gradientVertical,
+                    animateGlobalRotate,
+                    14,
+                    8);
 
             int activeGradCol = mGlobalGradEditingEnd ? mConfig.gradientEndColor : mConfig.gradientStartColor;
             for (View swatch : mGradientPaletteSwatchViews) {
                 int col = (Integer) swatch.getTag();
                 boolean selected = ((col & 0x00FFFFFF) == (activeGradCol & 0x00FFFFFF));
-                swatch.setBackground(roundRect(col, dp(19), selected ? dp(3) : 1, selected ? 0xFFFFFFFF : 0x44FFFFFF));
+                swatch.setBackground(roundRect(col, dp(19), selected ? dp(3) : 1, selected ? ringSel : ringUnsel));
             }
         }
 
@@ -3455,7 +5849,7 @@ public class MainActivity extends Activity {
         for (View swatch : mPaletteSwatchViews) {
             int col = (Integer) swatch.getTag();
             boolean selected = ((col & 0x00FFFFFF) == (mConfig.globalColor & 0x00FFFFFF));
-            swatch.setBackground(roundRect(col, dp(19), selected ? dp(3) : 1, selected ? 0xFFFFFFFF : 0x44FFFFFF));
+            swatch.setBackground(roundRect(col, dp(19), selected ? dp(3) : 1, selected ? ringSel : ringUnsel));
         }
 
         // 3. Update Wallpaper Variant rows
@@ -3469,14 +5863,15 @@ public class MainActivity extends Activity {
             LinearLayout row = mWallpaperVariantCards.get(i);
             boolean sel = (mConfig.wallpaperVariant == i);
             row.setBackground(roundRect(
-                    sel ? 0xFF353538 : 0xFF232325,
+                    sel ? subSelBg : subUnselBg,
                     dp(14),
                     sel ? 2 : 1,
-                    sel ? 0xFF1477FF : 0xFF38383B
+                    sel ? mTheme.accentBlue : subUnselStroke
             ));
             View dot = row.findViewWithTag("dot");
             if (dot != null) {
-                dot.setBackground(roundRect(wallColors[i] | 0xFF000000, dp(17), 2, 0x88FFFFFF));
+                dot.setBackground(roundRect(wallColors[i] | 0xFF000000, dp(17), 2,
+                        mTheme.isDark ? 0x88FFFFFF : 0x33000000));
             }
         }
 
@@ -3531,36 +5926,127 @@ public class MainActivity extends Activity {
         if (mHideBgAodSwitch != null && mHideBgAodSwitch.isChecked() != mConfig.hideBgOnAod) {
             mHideBgAodSwitch.setChecked(mConfig.hideBgOnAod, false);
         }
+        if (mExtendTimeoutSwitch != null && mExtendTimeoutSwitch.isChecked() != mConfig.extendLockscreenTimeout) {
+            mExtendTimeoutSwitch.setChecked(mConfig.extendLockscreenTimeout, false);
+        }
+        if (mExtendTimeoutMediaOnlySwitch != null
+                && mExtendTimeoutMediaOnlySwitch.isChecked() != mConfig.extendLockscreenTimeoutOnlyWithMedia) {
+            mExtendTimeoutMediaOnlySwitch.setChecked(mConfig.extendLockscreenTimeoutOnlyWithMedia, false);
+        }
+        if (mExtendTimeoutSubContainer != null) {
+            int subVis = mConfig.extendLockscreenTimeout ? View.VISIBLE : View.GONE;
+            if (mExtendTimeoutSubContainer.getVisibility() != subVis) {
+                mExtendTimeoutSubContainer.setVisibility(subVis);
+            }
+        }
+        if (mNeonBorderPanel != null) {
+            mNeonBorderPanel.syncFromConfig();
+        }
+        if (mLyricsPanel != null) {
+            mLyricsPanel.syncFromConfig();
+        }
 
-        // 5. Rebuild Category Catalog rows & Preview
+        // 5. Sync Master Lock State, Rebuild Category Catalog rows & Preview
+        syncMasterLockUiState();
         rebuildCategoriesList();
+        if (mActiveDetailPreviewSync != null) {
+            mActiveDetailPreviewSync.run();
+        }
         refreshPreviewOnly();
+    }
+
+    private void applyNeonToPreview(int capsuleColor) {
+        if (mPreviewMediaCapsule == null) return;
+        Integer sec = WallpaperColorHelper.resolveForVariant(mWallpaperPalette, ConfigManager.WALLPAPER_SECONDARY);
+        int wallSec = (sec != null && sec != 0) ? sec : mConfig.cachedWallpaperSecondary;
+        int[] palette = mConfig.neonAdaptive
+                ? NeonBorderSpec.buildAdaptivePalette(
+                        activeWallpaperPrimary(),
+                        wallSec,
+                        activeWallpaperAccent(),
+                        resolveWallpaperBottomColor(),
+                        capsuleColor)
+                : NeonBorderSpec.sanitizePalette(mConfig.neonColors);
+        mPreviewMediaCapsule.setNeonBorder(
+                mConfig.neonEnabled,
+                mConfig.neonMode,
+                mConfig.neonDirection,
+                palette,
+                mConfig.neonSpeed,
+                mConfig.neonThicknessDp,
+                mConfig.neonGlow,
+                mConfig.neonTail,
+                mConfig.neonSaturation,
+                mConfig.neonFps);
+        int contrastColor = OneUiBlurSpec.needsDarkForeground(capsuleColor, capsuleColor,
+                mConfig.styleMode == ConfigManager.STYLE_BLUR && mConfig.colorMode != ConfigManager.MODE_IMAGE)
+                ? OneUiBlurSpec.DARK_CONTENT_COLOR : android.graphics.Color.WHITE;
+        int accent = (mConfig.neonEnabled && palette != null && palette.length > 0)
+                ? LyricsBackgroundRenderer.resolveContrastingNeonTint(palette[0], capsuleColor, contrastColor)
+                : LyricsBackgroundRenderer.resolveContrastingNeonTint(capsuleColor, capsuleColor, contrastColor);
+        mPreviewMediaCapsule.setLyricsPreview(
+                mConfig.lyricsEnabled,
+                mConfig.lyricsStylePreset,
+                mConfig.lyricsBgOpacity,
+                mConfig.lyricsAnimateTransitions,
+                mConfig.lyricsShowTitleOnInstrumental,
+                accent);
+        mPreviewMediaCapsule.setMediaForegroundVisibility(
+                mConfig.masterEnabled && mConfig.lyricsEnabled && mConfig.hideMediaTitle,
+                mConfig.masterEnabled && mConfig.lyricsEnabled && mConfig.hideMediaControls);
     }
 
     private void styleSelectableButton(Button btn, boolean selected) {
         if (btn == null) return;
-        btn.setTextColor(selected ? 0xFFFFFFFF : 0xFF9AA0B4);
+        btn.setTextColor(selected ? 0xFFFFFFFF : mTheme.textSecondary);
         btn.setTypeface(Typeface.create("sans-serif-medium", selected ? Typeface.BOLD : Typeface.NORMAL));
         btn.setBackground(roundRect(
-                selected ? 0xFF1477FF : 0xFF232325,
+                selected ? 0xFF1477FF : mTheme.secondarySurface,
                 dp(14),
                 1,
-                selected ? 0xFF3367B8 : 0xFF38383B
+                selected ? 0xFF3367B8 : mTheme.secondaryStroke
         ));
+    }
+
+    private void syncMasterLockUiState() {
+        boolean locked = (mConfig == null || !mConfig.masterEnabled);
+        int cardRadius = dp(26);
+        if (mGlobalColorCard != null) {
+            mGlobalColorCard.setLocked(locked, mTheme, cardRadius);
+        }
+        if (mGlobalStyleCard != null) {
+            mGlobalStyleCard.setLocked(locked, mTheme, cardRadius);
+        }
+        if (mNeonBorderPanel != null) {
+            mNeonBorderPanel.setLocked(locked);
+        }
+        if (mCatalogCard != null) {
+            mCatalogCard.setLocked(locked, mTheme, cardRadius);
+        }
+    }
+
+    private LockableCardLayout createLockableSectionCard() {
+        LockableCardLayout card = new LockableCardLayout(this);
+        initSectionCard(card);
+        return card;
     }
 
     private LinearLayout createSectionCard() {
         LinearLayout card = new LinearLayout(this);
+        initSectionCard(card);
+        return card;
+    }
+
+    private void initSectionCard(LinearLayout card) {
         card.setOrientation(LinearLayout.VERTICAL);
         boolean isCompact = isCompactScreen();
         int pad = isCompact ? dp(14) : dp(18);
         card.setPadding(pad, pad, pad, pad);
-        card.setBackground(roundRect(0xFF2B2B2D, dp(26), 1, 0xFF38383B));
+        card.setBackground(roundRect(mTheme.cardSurface, dp(26), 1, mTheme.cardStroke));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = isCompact ? dp(10) : dp(14);
         card.setLayoutParams(lp);
-        return card;
     }
 
     private GradientDrawable roundRect(int fillColor, int radiusPx, int strokeWidthPx, int strokeColor) {
@@ -3593,14 +6079,18 @@ public class MainActivity extends Activity {
         boolean isGlobGrad = !cc.useCustomColor && (mConfig.colorMode == ConfigManager.MODE_GRADIENT);
         if (isCatGrad) {
             GradientDrawable gd = new GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    cc.customGradientVertical
+                            ? GradientDrawable.Orientation.TOP_BOTTOM
+                            : GradientDrawable.Orientation.LEFT_RIGHT,
                     new int[]{cc.customGradientStart | 0xFF000000, cc.customGradientEnd | 0xFF000000});
             gd.setCornerRadius(radiusPx);
             gd.setStroke(dp(1), 0x33FFFFFF);
             return gd;
         } else if (isGlobGrad) {
             GradientDrawable gd = new GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    mConfig.gradientVertical
+                            ? GradientDrawable.Orientation.TOP_BOTTOM
+                            : GradientDrawable.Orientation.LEFT_RIGHT,
                     new int[]{mConfig.gradientStartColor | 0xFF000000, mConfig.gradientEndColor | 0xFF000000});
             gd.setCornerRadius(radiusPx);
             gd.setStroke(dp(1), 0x33FFFFFF);
@@ -3608,6 +6098,133 @@ public class MainActivity extends Activity {
         } else {
             return roundRect(resolvedRgb | 0xFF000000, radiusPx, dp(1), 0x33FFFFFF);
         }
+    }
+
+    private GradientSubtabsRow buildGradientSubtabsRow(
+            float labelSp,
+            View.OnClickListener onStartClick,
+            View.OnClickListener onRotateClick,
+            View.OnClickListener onEndClick) {
+        GradientSubtabsRow g = new GradientSubtabsRow();
+        LinearLayout subtabsRow = new LinearLayout(this);
+        subtabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        subtabsRow.setBaselineAligned(false);
+        g.row = subtabsRow;
+
+        g.btnStart = new LinearLayout(this);
+        g.btnStart.setOrientation(LinearLayout.HORIZONTAL);
+        g.btnStart.setGravity(Gravity.CENTER);
+        g.btnStart.setMinimumHeight(dp(40));
+        g.btnStart.setPadding(dp(6), dp(6), dp(6), dp(6));
+        g.dotStart = new View(this);
+        g.btnStart.addView(g.dotStart, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        TextView txtStart = new TextView(this);
+        txtStart.setText(" " + I18n.get(this, "grad_color_start"));
+        txtStart.setTextColor(mTheme.textPrimary);
+        txtStart.setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp);
+        txtStart.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        txtStart.setSingleLine(true);
+        txtStart.setEllipsize(TextUtils.TruncateAt.END);
+        g.btnStart.addView(txtStart);
+
+        g.btnRotate = new LinearLayout(this);
+        g.btnRotate.setOrientation(LinearLayout.HORIZONTAL);
+        g.btnRotate.setGravity(Gravity.CENTER);
+        g.btnRotate.setMinimumHeight(dp(40));
+        g.btnRotate.setPadding(dp(8), dp(6), dp(8), dp(6));
+        g.btnRotate.setContentDescription(I18n.get(this, "grad_rotate_cd"));
+        g.iconRotate = new ImageView(this);
+        int rotResId = getResources().getIdentifier("ic_gradient_rotate", "drawable", getPackageName());
+        if (rotResId != 0) {
+            g.iconRotate.setImageResource(rotResId);
+        }
+        g.iconRotate.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        g.btnRotate.addView(g.iconRotate, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+        g.btnEnd = new LinearLayout(this);
+        g.btnEnd.setOrientation(LinearLayout.HORIZONTAL);
+        g.btnEnd.setGravity(Gravity.CENTER);
+        g.btnEnd.setMinimumHeight(dp(40));
+        g.btnEnd.setPadding(dp(6), dp(6), dp(6), dp(6));
+        g.dotEnd = new View(this);
+        g.btnEnd.addView(g.dotEnd, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        TextView txtEnd = new TextView(this);
+        txtEnd.setText(" " + I18n.get(this, "grad_color_end"));
+        txtEnd.setTextColor(mTheme.textPrimary);
+        txtEnd.setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp);
+        txtEnd.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        txtEnd.setSingleLine(true);
+        txtEnd.setEllipsize(TextUtils.TruncateAt.END);
+        g.btnEnd.addView(txtEnd);
+
+        if (onStartClick != null) g.btnStart.setOnClickListener(onStartClick);
+        if (onRotateClick != null) g.btnRotate.setOnClickListener(onRotateClick);
+        if (onEndClick != null) g.btnEnd.setOnClickListener(onEndClick);
+
+        subtabsRow.addView(g.btnStart, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        subtabsRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), ViewGroup.LayoutParams.MATCH_PARENT));
+        subtabsRow.addView(g.btnRotate, new LinearLayout.LayoutParams(dp(42), ViewGroup.LayoutParams.MATCH_PARENT));
+        subtabsRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), ViewGroup.LayoutParams.MATCH_PARENT));
+        subtabsRow.addView(g.btnEnd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        return g;
+    }
+
+    private void styleGradientControlsRow(
+            TextView infoTv,
+            GradientSubtabsRow row,
+            int startColor,
+            int endColor,
+            boolean editingEnd,
+            boolean isVertical,
+            boolean animateRotate,
+            int pillRadiusDp,
+            int dotRadiusDp) {
+        if (row == null) return;
+        int subSelBg = mTheme.isDark ? 0xFF353538 : mTheme.accentBlueSoftBg;
+        int subUnselBg = mTheme.secondarySurface;
+        int subUnselStroke = mTheme.secondaryStroke;
+        int dotStroke = mTheme.isDark ? 0x88FFFFFF : 0x33000000;
+
+        if (infoTv != null) {
+            infoTv.setText(I18n.get(this, isVertical ? "grad_info_vertical" : "grad_info"));
+        }
+
+        boolean editStart = !editingEnd;
+        row.btnStart.setBackground(roundRect(
+                editStart ? subSelBg : subUnselBg,
+                dp(pillRadiusDp),
+                editStart ? 2 : 1,
+                editStart ? mTheme.accentBlue : subUnselStroke));
+        row.dotStart.setBackground(roundRect(startColor | 0xFF000000, dp(dotRadiusDp), 1, dotStroke));
+
+        row.btnRotate.setBackground(roundRect(
+                isVertical ? subSelBg : subUnselBg,
+                dp(pillRadiusDp),
+                isVertical ? 2 : 1,
+                isVertical ? mTheme.accentBlue : subUnselStroke));
+        if (row.iconRotate != null) {
+            row.iconRotate.setColorFilter(isVertical
+                    ? (mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue)
+                    : mTheme.textPrimary);
+            float targetDeg = isVertical ? 90f : 0f;
+            if (animateRotate) {
+                row.iconRotate.animate()
+                        .rotation(targetDeg)
+                        .setDuration(200L)
+                        .setInterpolator(TAB_SWITCH_EASING)
+                        .start();
+            } else {
+                row.iconRotate.animate().cancel();
+                row.iconRotate.setRotation(targetDeg);
+            }
+        }
+
+        row.btnEnd.setBackground(roundRect(
+                editingEnd ? subSelBg : subUnselBg,
+                dp(pillRadiusDp),
+                editingEnd ? 2 : 1,
+                editingEnd ? mTheme.accentBlue : subUnselStroke));
+        row.dotEnd.setBackground(roundRect(endColor | 0xFF000000, dp(dotRadiusDp), 1, dotStroke));
     }
 
     private FrameLayout createCategoryIconBadge(ConfigManager.CategoryMeta meta, ConfigManager.CategoryConfig cc, int resolvedRgb, int sizePx) {

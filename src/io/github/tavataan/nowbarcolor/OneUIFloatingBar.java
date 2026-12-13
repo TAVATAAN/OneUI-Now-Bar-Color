@@ -50,10 +50,16 @@ public class OneUIFloatingBar extends FrameLayout {
     private int mSelectedTab = 0;
     private ValueAnimator mSlideAnimator;
     private OnTabSelectedListener mListener;
+    private OneUiThemePalette mPalette;
 
     public OneUIFloatingBar(Context context) {
+        this(context, "ic_tab_global_sphere", "ic_tab_individual_brush");
+    }
+
+    public OneUIFloatingBar(Context context, String icon0Name, String icon1Name) {
         super(context);
 
+        mPalette = OneUiThemePalette.of(context);
         mTabWidthPx = dp(68);
         int tabHeightPx = dp(44);
         mTabGapPx = dp(4);
@@ -62,12 +68,12 @@ public class OneUIFloatingBar extends FrameLayout {
 
         GradientDrawable pillBg = new GradientDrawable();
         pillBg.setShape(GradientDrawable.RECTANGLE);
-        pillBg.setColor(COLOR_PILL_BG);
+        pillBg.setColor(mPalette.floatingBarBg);
         pillBg.setCornerRadius(dp(999));
-        pillBg.setStroke(dp(1), COLOR_PILL_BORDER);
+        pillBg.setStroke(dp(1), mPalette.floatingBarBorder);
         setBackground(pillBg);
 
-        setElevation(dp(4));
+        setElevation(dp(mPalette.isDark ? 4 : 8));
         setOutlineProvider(ViewOutlineProvider.BACKGROUND);
         setClipToOutline(true);
         setPadding(padHPx, padVPx, padHPx, padVPx);
@@ -75,9 +81,9 @@ public class OneUIFloatingBar extends FrameLayout {
         mSelectionPill = new View(context);
         GradientDrawable activeBg = new GradientDrawable();
         activeBg.setShape(GradientDrawable.RECTANGLE);
-        activeBg.setColor(COLOR_ACTIVE_PILL);
+        activeBg.setColor(mPalette.floatingBarActivePill);
         activeBg.setCornerRadius(dp(999));
-        activeBg.setStroke(dp(1), COLOR_ACTIVE_BORDER);
+        activeBg.setStroke(dp(1), mPalette.floatingBarActiveBorder);
         mSelectionPill.setBackground(activeBg);
         FrameLayout.LayoutParams indicatorLp =
                 new FrameLayout.LayoutParams(mTabWidthPx, tabHeightPx);
@@ -91,8 +97,8 @@ public class OneUIFloatingBar extends FrameLayout {
                 LayoutParams.WRAP_CONTENT, tabHeightPx));
 
         String[] iconNames = {
-                "ic_tab_global_sphere",
-                "ic_tab_individual_brush"
+                icon0Name != null ? icon0Name : "ic_tab_global_sphere",
+                icon1Name != null ? icon1Name : "ic_tab_individual_brush"
         };
         String pkgName = context.getPackageName();
 
@@ -194,6 +200,7 @@ public class OneUIFloatingBar extends FrameLayout {
         for (int i = 0; i < 2; i++) {
             boolean active = (i == clamped);
             mTabSlots[i].setSelected(active);
+            applyIconTint(mTabIcons[i], active);
             mTabIcons[i].animate()
                     .alpha(active ? ACTIVE_ALPHA : INACTIVE_ALPHA)
                     .scaleX(active ? ACTIVE_SCALE : INACTIVE_SCALE)
@@ -210,9 +217,19 @@ public class OneUIFloatingBar extends FrameLayout {
             boolean active = (i == activeIndex);
             mTabSlots[i].setSelected(active);
             mTabIcons[i].animate().cancel();
+            applyIconTint(mTabIcons[i], active);
             mTabIcons[i].setAlpha(active ? ACTIVE_ALPHA : INACTIVE_ALPHA);
             mTabIcons[i].setScaleX(active ? ACTIVE_SCALE : INACTIVE_SCALE);
             mTabIcons[i].setScaleY(active ? ACTIVE_SCALE : INACTIVE_SCALE);
+        }
+    }
+
+    private void applyIconTint(ImageView icon, boolean active) {
+        if (icon == null || mPalette == null) return;
+        if (mPalette.isDark) {
+            icon.clearColorFilter();
+        } else {
+            icon.setColorFilter(active ? mPalette.floatingBarActiveIconTint : mPalette.floatingBarIconTint);
         }
     }
 
@@ -225,7 +242,8 @@ public class OneUIFloatingBar extends FrameLayout {
         mask.setShape(GradientDrawable.RECTANGLE);
         mask.setColor(Color.WHITE);
         mask.setCornerRadius(dp(999));
-        return new RippleDrawable(ColorStateList.valueOf(COLOR_RIPPLE), null, mask);
+        int ripple = mPalette != null ? mPalette.rippleColor : COLOR_RIPPLE;
+        return new RippleDrawable(ColorStateList.valueOf(ripple), null, mask);
     }
 
     private int dp(int value) {

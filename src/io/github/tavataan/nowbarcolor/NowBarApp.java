@@ -28,11 +28,13 @@ public class NowBarApp extends Application implements XposedServiceHelper.OnServ
     }
 
     private static volatile XposedService sService;
+    private static volatile Context sAppContext;
     private static final CopyOnWriteArraySet<ServiceStateListener> LISTENERS = new CopyOnWriteArraySet<>();
 
     @Override
     public void onCreate() {
         super.onCreate();
+        sAppContext = getApplicationContext();
         try {
             XposedServiceHelper.registerListener(this);
         } catch (Throwable t) {
@@ -84,9 +86,31 @@ public class NowBarApp extends Application implements XposedServiceHelper.OnServ
         if (service == null) return false;
         try {
             List<String> scope = service.getScope();
-            return scope != null
-                    && scope.contains("com.android.systemui")
-                    && scope.contains(AodScanner.AOD_PKG);
+            boolean hasAodPackage = sAppContext != null
+                    ? isPackageInstalled(sAppContext, AodScanner.AOD_PKG)
+                    : true;
+            return hasRequiredScopesForEnvironment(scope, hasAodPackage);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static boolean hasRequiredScopesForEnvironment(List<String> scope, boolean hasAodPackage) {
+        if (scope == null || !scope.contains("com.android.systemui")) {
+            return false;
+        }
+        if (scope.contains(AodScanner.AOD_PKG) || scope.contains(AodScanner.CLOCKPACK_PKG)) {
+            return true;
+        }
+        // ClockPack-only tablets (e.g., Galaxy Tab S10 FE) lack AOD_Service and load
+        // the FaceWidget/ClockPack plugin strictly inside com.android.systemui.
+        return !hasAodPackage;
+    }
+
+    private static boolean isPackageInstalled(Context ctx, String pkg) {
+        if (ctx == null || pkg == null) return false;
+        try {
+            return ctx.getPackageManager().getPackageInfo(pkg, 0) != null;
         } catch (Throwable ignored) {
             return false;
         }

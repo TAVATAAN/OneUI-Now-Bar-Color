@@ -18,7 +18,7 @@ import java.util.Map;
 public final class HookMap {
     public static final String PREF_NAME = "nowbar_hook_cache";
     public static final String KEY_JSON = "aod_hook_map_json";
-    public static final int SCHEMA_VERSION = 14;
+    public static final int SCHEMA_VERSION = 16;
     public static final String STATUS_NA_PREFIX = "N/A";
 
     public final int schemaVersion;

@@ -226,6 +226,22 @@ final class CapsuleImageProcessor {
         return f != null && f.isFile() && f.length() > 0L;
     }
 
+    static boolean requiresGifFilterBake(int style) {
+        int clamped = ConfigManager.clampImageStyle(style);
+        return clamped == ConfigManager.IMG_STYLE_BLUR || clamped == ConfigManager.IMG_STYLE_PIXEL;
+    }
+
+    static File getGifCleanAnimFile(Context ctx, String rawSlot) {
+        String slot = sanitizeSlot(rawSlot);
+        if (ctx == null || slot == null) return null;
+        return new File(getImageDir(ctx), slot + "_gif_clean.webp");
+    }
+
+    static boolean hasGifCleanAnim(Context ctx, String slot) {
+        File f = getGifCleanAnimFile(ctx, slot);
+        return f != null && f.isFile() && f.length() > 0L;
+    }
+
     static void deleteAnimatedFiles(Context ctx, String rawSlot) {
         if (ctx == null) return;
         File ce = getAnimatedImageFile(ctx, rawSlot);
@@ -234,6 +250,8 @@ final class CapsuleImageProcessor {
         if (de != null && de.exists()) de.delete();
         File gifSrc = getGifSourceFile(ctx, rawSlot);
         if (gifSrc != null && gifSrc.exists()) gifSrc.delete();
+        File gifClean = getGifCleanAnimFile(ctx, rawSlot);
+        if (gifClean != null && gifClean.exists()) gifClean.delete();
     }
 
     static void clearSlotMedia(Context ctx, String rawSlot) {
@@ -665,6 +683,8 @@ final class CapsuleImageProcessor {
         if (!isFileSizeWithinAnimatedLimit(sourceAnimFile.length())) return null;
         File gifSrc = getGifSourceFile(ctx, slot);
         if (gifSrc != null && gifSrc.exists()) gifSrc.delete();
+        File gifClean = getGifCleanAnimFile(ctx, slot);
+        if (gifClean != null && gifClean.exists()) gifClean.delete();
         File ceAnim = getAnimatedImageFile(ctx, slot);
         File deAnim = getDeAnimatedImageFile(ctx, slot);
         if (ceAnim == null) return null;
@@ -687,6 +707,8 @@ final class CapsuleImageProcessor {
         if (sourceGifFile.length() <= 0L || sourceGifFile.length() > GifFrameDecoder.MAX_GIF_INPUT_BYTES) return null;
         File gifSrc = getGifSourceFile(ctx, slot);
         if (gifSrc == null) return null;
+        File gifClean = getGifCleanAnimFile(ctx, slot);
+        if (gifClean != null && gifClean.exists()) gifClean.delete();
         if (!sourceGifFile.equals(gifSrc)) {
             if (!copyFileAtomic(sourceGifFile, gifSrc)) return null;
         }
@@ -716,6 +738,7 @@ final class CapsuleImageProcessor {
         final int resolvedStyle = ConfigManager.clampImageStyle(style);
         final int clampedBlur = ConfigManager.clampImageBlurPercent(blurPercent);
         final int clampedDuotone = ConfigManager.clampDuotonePreset(duotonePreset);
+        final boolean bakeFilterIntoFrames = requiresGifFilterBake(resolvedStyle);
         final Bitmap.CompressFormat webpFmt = Build.VERSION.SDK_INT >= 30
                 ? Bitmap.CompressFormat.WEBP_LOSSY
                 : Bitmap.CompressFormat.WEBP;
@@ -791,25 +814,43 @@ final class CapsuleImageProcessor {
                         Matrix m = computeCropMatrix(width, height, dstW, dstH, z, px, py);
                         c.drawBitmap(workSrc[0], m, drawPaint);
 
-                        Bitmap styled = applyArtisticStyle(
-                                workDst[0], resolvedStyle, clampedBlur, clampedDuotone, wallPrimary, wallAccent);
-                        if (styled == null) return false;
-                        try {
-                            styled.setHasAlpha(false);
+                        if (bakeFilterIntoFrames) {
+                            Bitmap styled = applyArtisticStyle(
+                                    workDst[0], resolvedStyle, clampedBlur, clampedDuotone, wallPrimary, wallAccent);
+                            if (styled == null) return false;
+                            try {
+                                styled.setHasAlpha(false);
+                                frameBaos.reset();
+                                if (!styled.compress(webpFmt, quality, frameBaos)) {
+                                    return false;
+                                }
+                                if (!muxer.addFrame(frameBaos.toByteArray(), target.delayMs)) {
+                                    sizeOverflow[0] = true;
+                                    return false;
+                                }
+                                if (passFrame0[0] == null) {
+                                    passFrame0[0] = styled.copy(Bitmap.Config.ARGB_8888, false);
+                                    passCrop0[0] = workDst[0].copy(Bitmap.Config.ARGB_8888, false);
+                                }
+                            } finally {
+                                if (!styled.isRecycled()) styled.recycle();
+                            }
+                        } else {
+                            workDst[0].setHasAlpha(false);
                             frameBaos.reset();
-                            if (!styled.compress(webpFmt, quality, frameBaos)) {
+                            if (!workDst[0].compress(webpFmt, quality, frameBaos)) {
                                 return false;
                             }
                             if (!muxer.addFrame(frameBaos.toByteArray(), target.delayMs)) {
                                 sizeOverflow[0] = true;
                                 return false;
                             }
-                            if (passFrame0[0] == null) {
-                                passFrame0[0] = styled.copy(Bitmap.Config.ARGB_8888, false);
+                            if (passCrop0[0] == null) {
                                 passCrop0[0] = workDst[0].copy(Bitmap.Config.ARGB_8888, false);
+                                passFrame0[0] = applyArtisticStyle(
+                                        workDst[0], resolvedStyle, 0, clampedDuotone, wallPrimary, wallAccent);
+                                if (passFrame0[0] == null) return false;
                             }
-                        } finally {
-                            if (!styled.isRecycled()) styled.recycle();
                         }
                         if (progress != null) {
                             int pct = Math.max(1, Math.min(99, Math.round(((ptr + 1) * 100.0f) / schedule.size())));
@@ -851,6 +892,10 @@ final class CapsuleImageProcessor {
         try {
             if (!writeBytesAtomic(finalWebp, ceAnim)) return null;
             if (deAnim != null) copyFileAtomic(ceAnim, deAnim);
+            if (!bakeFilterIntoFrames) {
+                File gifClean = getGifCleanAnimFile(ctx, slot);
+                if (gifClean != null) copyFileAtomic(ceAnim, gifClean);
+            }
             if (finalCrop0 != null) {
                 writeWebp(finalCrop0, cropFile, 90);
             }
@@ -864,6 +909,55 @@ final class CapsuleImageProcessor {
         } finally {
             if (finalCrop0 != null && !finalCrop0.isRecycled()) finalCrop0.recycle();
             if (!ok && finalFrame0 != null && !finalFrame0.isRecycled()) finalFrame0.recycle();
+        }
+    }
+
+    static BakeResult applyRealtimeFilterToSavedGif(
+            Context ctx, String slot,
+            float zoom, float panX, float panY,
+            int style, int duotonePreset, int wallPrimary, int wallAccent) {
+        if (ctx == null) return null;
+        File gifClean = getGifCleanAnimFile(ctx, slot);
+        File ceAnim = getAnimatedImageFile(ctx, slot);
+        File deAnim = getDeAnimatedImageFile(ctx, slot);
+        File cropFile = getBaseCropFile(ctx, slot);
+        File bakedFile = getBakedImageFile(ctx, slot);
+        if (gifClean == null || !gifClean.isFile() || ceAnim == null || bakedFile == null) {
+            return null;
+        }
+        if (!copyFileAtomic(gifClean, ceAnim)) return null;
+        if (deAnim != null) copyFileAtomic(ceAnim, deAnim);
+
+        Bitmap baseCrop = (cropFile != null && cropFile.isFile())
+                ? BitmapFactory.decodeFile(cropFile.getAbsolutePath())
+                : null;
+        if (baseCrop == null) {
+            baseCrop = decodeFrame0Bitmap(gifClean);
+            if (baseCrop == null) return null;
+            if (cropFile != null) {
+                writeWebp(baseCrop, cropFile, 90);
+            }
+        }
+        Bitmap styled = null;
+        boolean ok = false;
+        try {
+            int resolvedStyle = ConfigManager.clampImageStyle(style);
+            int clampedDuotone = ConfigManager.clampDuotonePreset(duotonePreset);
+            styled = applyArtisticStyle(baseCrop, resolvedStyle, 0, clampedDuotone, wallPrimary, wallAccent);
+            if (styled == null) return null;
+            if (!writeWebp(styled, bakedFile, 88)) return null;
+            copyFileAtomic(bakedFile, getDeBakedImageFile(ctx, slot));
+            ImageStats stats = analyzeBitmap(styled);
+            long rev = System.currentTimeMillis();
+            ok = true;
+            return new BakeResult(
+                    styled, stats.dominantColor, stats.avgLuma, rev, true, true,
+                    ConfigManager.clampCropZoom(zoom),
+                    ConfigManager.clampCropPan(panX),
+                    ConfigManager.clampCropPan(panY));
+        } finally {
+            if (!baseCrop.isRecycled()) baseCrop.recycle();
+            if (!ok && styled != null && !styled.isRecycled()) styled.recycle();
         }
     }
 
@@ -987,14 +1081,22 @@ final class CapsuleImageProcessor {
 
     static int[] resolveDuotoneColors(int preset, int wallPrimary, int wallAccent) {
         switch (ConfigManager.clampDuotonePreset(preset)) {
-            case ConfigManager.DUOTONE_CYBER:
-                return new int[]{0xFF160B33, 0xFF00E5FF};
+            case ConfigManager.DUOTONE_MINT:
+                return new int[]{0xFF0A2E22, 0xFF4FFFB0};
             case ConfigManager.DUOTONE_SUNSET:
-                return new int[]{0xFF2C0A24, 0xFFFFA726};
+                return new int[]{0xFF1D1147, 0xFFFF6B4A};
+            case ConfigManager.DUOTONE_CYBER:
+                return new int[]{0xFF1B0B3B, 0xFF00E5FF};
+            case ConfigManager.DUOTONE_FUCHSIA:
+                return new int[]{0xFF2D0A2E, 0xFFFF4DA6};
             case ConfigManager.DUOTONE_OCEAN:
-                return new int[]{0xFF061E34, 0xFF45F0DF};
+                return new int[]{0xFF071E3D, 0xFF38D9E8};
+            case ConfigManager.DUOTONE_AMBER:
+                return new int[]{0xFF261408, 0xFFFFB84D};
             case ConfigManager.DUOTONE_CRIMSON:
-                return new int[]{0xFF1F070E, 0xFFFF3864};
+                return new int[]{0xFF2B060D, 0xFFFF4D5A};
+            case ConfigManager.DUOTONE_NOIR:
+                return new int[]{0xFF0C0C0E, 0xFFD4D6DC};
             case ConfigManager.DUOTONE_MONET:
             default: {
                 int p = (wallPrimary != 0 ? wallPrimary : 0xFF1E88E5) | 0xFF000000;

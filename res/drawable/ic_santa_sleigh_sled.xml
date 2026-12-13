@@ -1,0 +1,44 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="760dp"
+    android:height="250dp"
+    android:viewportWidth="760"
+    android:viewportHeight="250">
+
+    <!-- Santa silhouette and gift sack -->
+    <path
+        android:fillColor="#DCE4F0"
+        android:pathData="M594,95 C605,78 632,74 654,84 C664,88 672,93 679,94 C674,101 666,102 657,99 C652,97 648,100 648,106 C656,118 658,136 655,156 C653,166 648,175 636,178 L562,178 C562,166 568,158 575,153 C560,151 547,144 538,133 C533,127 535,119 542,118 C547,117 551,121 554,125 C558,123 561,126 560,130 C566,134 574,137 583,137 C580,128 581,119 586,114 C582,111 583,106 588,105 C588,100 590,97 594,95 Z" />
+
+    <!-- Santa hat pom-pom -->
+    <path
+        android:fillColor="#F0F4FA"
+        android:pathData="M684,89 A6,6 0 1,1 683.99,89 Z" />
+
+    <!-- Sleigh body -->
+    <path
+        android:fillColor="#E6EDF7"
+        android:pathData="M518,166 C510,162 511,151 521,150 C533,149 542,158 548,169 L568,174 L642,162 C660,145 684,126 708,125 C721,124 727,133 722,143 C716,154 712,164 705,176 C694,193 676,202 652,202 L556,202 C540,202 532,192 531,178 C530,169 526,164 522,165 C519,166 520,168 518,166 Z" />
+
+    <!-- Sleigh runners -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M708,219 L534,219 C514,219 504,205 513,191 C516,186 521,185 524,187"
+        android:strokeColor="#E6EDF7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M558,200 L550,219"
+        android:strokeColor="#E6EDF7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M666,200 L676,219"
+        android:strokeColor="#E6EDF7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6" />
+</vector>

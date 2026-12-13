@@ -136,6 +136,44 @@ final class CapsuleStyle {
         float originalElevation;
         boolean hasCardElevation;
         float originalCardElevation;
+        Drawable lyricsOverlay;
+        Drawable neonOverlay;
+    }
+
+    static boolean isForegroundGradientActive(View view) {
+        return view != null && Build.VERSION.SDK_INT >= 23
+                && view.getForeground() instanceof CapsuleGradient;
+    }
+
+    static void setLyricsOverlay(View view, Drawable drawable) {
+        if (view == null) return;
+        State state = (drawable == null)
+                ? (State) InstanceTags.get(view, "nb_style")
+                : state(view);
+        if (state == null) return;
+        state.lyricsOverlay = drawable;
+        if (state.gradient != null) {
+            state.gradient.setLyricsLayer(isForegroundGradientActive(view) ? drawable : null);
+        }
+        view.invalidate();
+    }
+
+    static void setNeonOverlay(View view, Drawable drawable) {
+        if (view == null) return;
+        State state = (drawable == null)
+                ? (State) InstanceTags.get(view, "nb_style")
+                : state(view);
+        if (state == null) return;
+        Drawable effective = isForegroundGradientActive(view) ? drawable : null;
+        Drawable prevLayer = (state.gradient != null) ? state.gradient.getNeonLayer() : null;
+        if (state.neonOverlay == drawable && prevLayer == effective) {
+            return;
+        }
+        state.neonOverlay = drawable;
+        if (state.gradient != null) {
+            state.gradient.setNeonLayer(effective);
+        }
+        view.invalidate();
     }
 
     private static boolean hasCustomBackground(State state) {
@@ -295,6 +333,10 @@ final class CapsuleStyle {
     private static void restoreForeground(View view) {
         if (view == null) return;
         State state = (State) InstanceTags.get(view, "nb_style");
+        if (state != null && state.gradient != null) {
+            state.gradient.setLyricsLayer(null);
+            state.gradient.setNeonLayer(null);
+        }
         if (state != null && state.foregroundApplied) {
             view.setForeground(state.originalForeground);
             if (!hasCustomBackground(state)) view.setClipToOutline(state.originalClip);
@@ -325,7 +367,7 @@ final class CapsuleStyle {
     }
 
     private static void foregroundGradient(
-            View view, int start, int end, float corner,
+            View view, int start, int end, boolean vertical, float corner,
             boolean withGlassHighlight, boolean withGlassBorder, float visibility) {
         if (view == null) return;
         State state = state(view);
@@ -337,9 +379,11 @@ final class CapsuleStyle {
         if (state.gradient == null) state.gradient = new CapsuleGradient();
         CapsuleGradient drawable = state.gradient;
         float strokePx = withGlassBorder ? strokeWidthPx(view) : 0.0f;
-        drawable.configure(start, end, radius(corner), withGlassHighlight, withGlassBorder, strokePx, visibility);
+        drawable.configure(start, end, vertical, radius(corner), withGlassHighlight, withGlassBorder, strokePx, visibility);
         if (view.getForeground() != drawable) view.setForeground(drawable);
-        drawable.configure(start, end, radius(corner), withGlassHighlight, withGlassBorder, strokePx, visibility);
+        drawable.configure(start, end, vertical, radius(corner), withGlassHighlight, withGlassBorder, strokePx, visibility);
+        drawable.setLyricsLayer(state.lyricsOverlay);
+        drawable.setNeonLayer(state.neonOverlay);
         if (!view.getClipToOutline()) view.setClipToOutline(true);
     }
 
@@ -362,6 +406,10 @@ final class CapsuleStyle {
     }
 
     static void gradient(View view, int start, int end, float corner) {
+        gradient(view, start, end, false, corner);
+    }
+
+    static void gradient(View view, int start, int end, boolean vertical, float corner) {
         if (view == null) return;
         clearBlur(view);
         restoreForeground(view);
@@ -376,10 +424,12 @@ final class CapsuleStyle {
         CapsuleGradient drawable = state.gradient;
         // A native tint can otherwise make newly attached drawables transparent too.
         if (view.getBackgroundTintList() != null) view.setBackgroundTintList(null);
-        drawable.configure(start, end, radius(corner));
+        drawable.setLyricsLayer(null);
+        drawable.setNeonLayer(null);
+        drawable.configure(start, end, vertical, radius(corner));
         if (view.getBackground() != drawable) view.setBackground(drawable);
         // setBackground may apply the view's native drawable state; normalize afterwards.
-        drawable.configure(start, end, radius(corner));
+        drawable.configure(start, end, vertical, radius(corner));
         if (!view.getClipToOutline()) view.setClipToOutline(true);
     }
 
@@ -465,6 +515,12 @@ final class CapsuleStyle {
         if (state != null && state.image != null) {
             state.image.setAnimationActive(active);
         }
+    }
+
+    static boolean hasAttachedAnimatedImage(View view) {
+        if (view == null) return false;
+        State state = (State) InstanceTags.get(view, "nb_style");
+        return state != null && state.image != null && state.image.hasAttachedAnimated();
     }
 
     static void stopAndReleaseImageAnimation(View view) {
@@ -796,6 +852,11 @@ final class CapsuleStyle {
 
     static void glass(View view, int tintStartArgb, int tintEndArgb, int blurRadiusPx,
                       float corner, float visibility, boolean drawBorderInForeground) {
+        glass(view, tintStartArgb, tintEndArgb, false, blurRadiusPx, corner, visibility, drawBorderInForeground);
+    }
+
+    static void glass(View view, int tintStartArgb, int tintEndArgb, boolean gradVertical, int blurRadiusPx,
+                      float corner, float visibility, boolean drawBorderInForeground) {
         if (view == null) return;
         float vis = Math.max(0f, Math.min(1f, visibility));
         if (vis <= 0.005f) {
@@ -808,32 +869,33 @@ final class CapsuleStyle {
         if (hasMaterialAncestor(view)) {
             clearBlur(view);
             restoreForeground(view);
-            gradient(view, Color.TRANSPARENT, Color.TRANSPARENT, corner);
+            gradient(view, Color.TRANSPARENT, Color.TRANSPARENT, false, corner);
         } else if (reduceTransparency) {
             clearBlur(view);
             restoreForeground(view);
             gradient(view,
                     ConfigManager.scaleAlpha(tintStartArgb | 0xff000000, vis),
                     ConfigManager.scaleAlpha(tintEndArgb | 0xff000000, vis),
+                    gradVertical,
                     corner);
         } else if (tintStartArgb == tintEndArgb) {
             int tint = ConfigManager.scaleAlpha(tintStartArgb, vis);
             if (blur(view, resolvedRadiusPx, corner, tint, vis)) {
-                foregroundGradient(view, 0, 0, corner, true, drawBorderInForeground, vis);
+                foregroundGradient(view, 0, 0, false, corner, true, drawBorderInForeground, vis);
             } else {
                 clearBlur(view);
                 restoreForeground(view);
-                gradient(view, tint, tint, corner);
+                gradient(view, tint, tint, false, corner);
             }
         } else {
             int tintStart = ConfigManager.scaleAlpha(tintStartArgb, vis);
             int tintEnd = ConfigManager.scaleAlpha(tintEndArgb, vis);
             if (blur(view, resolvedRadiusPx, corner, Color.TRANSPARENT, vis)) {
-                foregroundGradient(view, tintStart, tintEnd, corner, true, drawBorderInForeground, vis);
+                foregroundGradient(view, tintStart, tintEnd, gradVertical, corner, true, drawBorderInForeground, vis);
             } else {
                 clearBlur(view);
                 restoreForeground(view);
-                gradient(view, tintStart, tintEnd, corner);
+                gradient(view, tintStart, tintEnd, gradVertical, corner);
             }
         }
         state(view).materialApplied = true;

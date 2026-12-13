@@ -148,6 +148,46 @@ public class NowBarConfigProvider extends ContentProvider {
             if (extras.containsKey("bottom")) ed.putInt("wall_bottom", extras.getInt("bottom"));
             ed.apply();
             return new Bundle();
+        } else if ("fetch_lyrics".equals(method) && extras != null) {
+            String artist = extras.getString("artist", "");
+            String title = extras.getString("title", "");
+            String album = extras.getString("album", "");
+            long durationMs = extras.getLong("durationMs", 0L);
+            String sourcePackage = extras.getString("sourcePackage", "");
+            ConfigManager.Config cfg = ConfigManager.loadFromAppPrefs(ctx);
+            if (cfg != null && (!cfg.masterEnabled || !cfg.lyricsEnabled
+                    || LyricsPackageFilter.shouldSkipLyricsSession(
+                            sourcePackage, durationMs, cfg.ignoredLyricsPackages))) {
+                Bundle out = new Bundle();
+                out.putBoolean("found", false);
+                out.putBoolean("instrumental", false);
+                out.putBoolean("transientError", false);
+                out.putBoolean("estimated", false);
+                out.putLongArray("timestamps", new long[0]);
+                out.putStringArray("lines", new String[0]);
+                out.putStringArray("words", new String[0]);
+                return out;
+            }
+            LrclibClient.FetchResult res = LrclibClient.fetchBlocking(
+                    ctx, artist, title, album, durationMs, sourcePackage);
+            Bundle out = new Bundle();
+            out.putBoolean("found", res.found);
+            out.putBoolean("instrumental", res.instrumental);
+            out.putBoolean("transientError", res.transientError);
+            out.putBoolean("estimated", res.estimated);
+            out.putLongArray("timestamps", LrcParser.toTimestampsArray(res.parsed));
+            out.putStringArray("lines", LrcParser.toLinesArray(res.parsed));
+            out.putStringArray("words", LrcParser.toEncodedWordsArray(res.parsed));
+            return out;
+        } else if ("clear_lyrics_cache".equals(method)) {
+            LyricsCache.clearAll(ctx);
+            return new Bundle();
+        } else if ("get_lyrics_cache_stats".equals(method)) {
+            LyricsCache.CacheStats stats = LyricsCache.getStats(ctx);
+            Bundle out = new Bundle();
+            out.putInt("count", stats.count);
+            out.putLong("bytes", stats.bytes);
+            return out;
         }
         return null;
     }

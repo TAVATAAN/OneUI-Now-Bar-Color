@@ -70,7 +70,7 @@ def main():
         return resolved
 
     app_classes = sorted((classes / 'io').rglob('*.class'))
-    d8_cmd = [tool('d8'), '--release', '--min-api', '31', '--lib', android]
+    d8_cmd = [tool('d8'), '--release', '--min-api', '35', '--lib', android]
     for cp_jar in compile_only_jars:
         d8_cmd.extend(['--classpath', cp_jar])
     d8_cmd.extend(['--output', dex] + app_classes + runtime_jars)

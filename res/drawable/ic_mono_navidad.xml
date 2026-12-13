@@ -1,0 +1,126 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="160dp"
+    android:viewportWidth="200"
+    android:viewportHeight="160">
+
+    <!-- Cola izquierda -->
+    <path
+        android:fillColor="#FA1436"
+        android:pathData="M91,80 C79,96 63,108 40,116 L63,115 L62,133 C82,118 93,103 99,83 Z" />
+    <path
+        android:fillColor="#C90B28"
+        android:pathData="M91,80 C82,91 71,100 57,108 C71,103 83,94 94,82 Z" />
+    <path
+        android:pathData="M91,80 C79,96 63,108 40,116 L63,115 L62,133 C82,118 93,103 99,83 Z"
+        android:strokeColor="#0B0B0B"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Cola derecha -->
+    <path
+        android:fillColor="#FA1436"
+        android:pathData="M102,83 C104,104 123,118 154,130 L146,110 L164,104 C143,96 123,88 105,78 Z" />
+    <path
+        android:fillColor="#C90B28"
+        android:pathData="M105,78 C118,86 132,92 146,97 C131,93 116,89 104,82 Z" />
+    <path
+        android:pathData="M102,83 C104,104 123,118 154,130 L146,110 L164,104 C143,96 123,88 105,78 Z"
+        android:strokeColor="#0B0B0B"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Pliegue inferior izquierdo -->
+    <path
+        android:fillColor="#FA1436"
+        android:pathData="M46,70 L45,88 Q45,93 52,93 C65,93 77,90 88,85 L88,78 Z" />
+    <path
+        android:fillColor="#B00922"
+        android:pathData="M46,89 C58,86 73,85 87,84 L88,85 C77,90 65,93 52,93 Q46,93 46,89 Z" />
+    <path
+        android:pathData="M46,89 C58,86 73,85 87,84"
+        android:strokeColor="#0B0B0B"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.4" />
+    <path
+        android:pathData="M46,70 L45,88 Q45,93 52,93 C65,93 77,90 88,85 L88,78 Z"
+        android:strokeColor="#0B0B0B"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Pliegue inferior derecho -->
+    <path
+        android:fillColor="#FA1436"
+        android:pathData="M155,67 C159,74 160,82 154,86 C144,90 129,88 114,84 L114,75 Z" />
+    <path
+        android:fillColor="#C90B28"
+        android:pathData="M155,67 C145,73 130,78 114,80 L114,75 Z" />
+    <path
+        android:pathData="M155,67 C159,74 160,82 154,86 C144,90 129,88 114,84 L114,75 Z"
+        android:strokeColor="#0B0B0B"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Lazo principal izquierdo -->
+    <path
+        android:fillColor="#FA1436"
+        android:pathData="M92,71 C80,48 61,26 46,30 C40,32 34,47 29,59 C27,63 31,66 37,69 C54,76 72,80 90,81 Z" />
+    <path
+        android:fillColor="#D60E2E"
+        android:pathData="M30,59 C48,60 69,68 90,77 L90,79 C68,73 47,65 30,59 Z" />
+    <path
+        android:fillColor="#A60820"
+        android:pathData="M30,59 C47,65 68,73 90,79 L90,81 C70,79 49,74 34,67 C29,64 28,61 30,59 Z"
+        android:strokeColor="#0B0B0B"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.4" />
+    <path
+        android:pathData="M92,71 C80,48 61,26 46,30 C40,32 34,47 29,59 C27,63 31,66 37,69 C54,76 72,80 90,81 Z"
+        android:strokeColor="#0B0B0B"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Lazo principal derecho (interior superior) -->
+    <path
+        android:fillColor="#C70B28"
+        android:pathData="M103,70 C114,50 132,26 145,25 C149,25 151,29 148,34 C136,48 119,61 103,73 Z" />
+    <path
+        android:fillColor="#99071D"
+        android:pathData="M103,70 C112,55 123,41 135,33 C127,45 116,58 103,73 Z" />
+    <path
+        android:pathData="M103,70 C114,50 132,26 145,25 C149,25 151,29 148,34 C136,48 119,61 103,73 Z"
+        android:strokeColor="#0B0B0B"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Lazo principal derecho (frente) -->
+    <path
+        android:fillColor="#FA1436"
+        android:pathData="M104,72 C118,58 135,44 148,28 C155,36 164,47 168,55 C170,60 166,65 159,68 C143,75 123,79 104,80 Z" />
+    <path
+        android:fillColor="#D60E2E"
+        android:pathData="M104,77 C122,75 142,70 160,64 C164,62 166,60 166,57 C167,62 164,66 159,68 C143,75 123,79 104,80 Z" />
+    <path
+        android:pathData="M104,72 C118,58 135,44 148,28 C155,36 164,47 168,55 C170,60 166,65 159,68 C143,75 123,79 104,80 Z"
+        android:strokeColor="#0B0B0B"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Nudo central -->
+    <path
+        android:fillColor="#FA1436"
+        android:pathData="M93,69 L103,70 Q105,70 105,72 L104,82 Q104,84 102,84 L92,82 Q90,82 90,80 L91,71 Q91,69 93,69 Z"
+        android:strokeColor="#0B0B0B"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+
+</vector>

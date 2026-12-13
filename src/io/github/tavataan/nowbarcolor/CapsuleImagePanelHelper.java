@@ -133,16 +133,17 @@ final class CapsuleImagePanelHelper {
                     txtAnimNote.setVisibility(View.GONE);
                 }
             }
+            OneUiThemePalette p = OneUiThemePalette.of(ctx);
             for (int i = 0; i < styleCards.size(); i++) {
                 boolean compatible = !isAnim || isPrebaked || ConfigManager.isStyleCompatibleWithAnimated(i);
                 boolean sel = compatible && (i == curStyle);
                 LinearLayout card = styleCards.get(i);
                 card.setAlpha(compatible ? 1.0f : 0.38f);
                 card.setBackground(pillBox(
-                        sel ? 0xFF1E3A66 : 0xFF232325,
+                        sel ? (p.isDark ? 0xFF1E3A66 : p.accentBlueSoftBg) : p.secondarySurface,
                         14f * d,
                         sel ? 2 : 1,
-                        sel ? 0xFF1477FF : 0xFF38383B, d));
+                        sel ? p.accentBlue : p.secondaryStroke, d));
             }
             if (duotoneRowWrap != null) {
                 duotoneRowWrap.setVisibility(curStyle == ConfigManager.IMG_STYLE_DUOTONE ? View.VISIBLE : View.GONE);
@@ -150,10 +151,10 @@ final class CapsuleImagePanelHelper {
             for (int i = 0; i < duotoneButtons.size(); i++) {
                 boolean sel = (i == curDuotone);
                 duotoneButtons.get(i).setBackground(pillBox(
-                        sel ? 0xFF333338 : 0xFF232325,
+                        sel ? (p.isDark ? 0xFF333338 : p.accentBlueSoftBg) : p.secondarySurface,
                         12f * d,
                         sel ? 2 : 1,
-                        sel ? 0xFF1477FF : 0xFF38383B, d));
+                        sel ? p.accentBlue : p.secondaryStroke, d));
             }
 
             updatingSliders = true;
@@ -251,7 +252,11 @@ final class CapsuleImagePanelHelper {
             final float panX = cb.getCropPanX();
             final float panY = cb.getCropPanY();
 
-            if (isGifPrebaked && progressRow != null) {
+            final boolean useInstantGifFilter = isGifPrebaked
+                    && !CapsuleImageProcessor.requiresGifFilterBake(style)
+                    && CapsuleImageProcessor.hasGifCleanAnim(ctx, slot);
+
+            if (isGifPrebaked && !useInstantGifFilter && progressRow != null) {
                 progressRow.setVisibility(View.VISIBLE);
                 if (txtProgress != null) txtProgress.setText(I18n.get(ctx, "img_gif_optimizing"));
             }
@@ -259,9 +264,13 @@ final class CapsuleImagePanelHelper {
             io.execute(new Runnable() {
                 @Override
                 public void run() {
-                    final CapsuleImageProcessor.BakeResult res;
-                    if (isGifPrebaked) {
-                        res = CapsuleImageProcessor.retranscodeSavedGif(
+                    CapsuleImageProcessor.BakeResult result = null;
+                    if (useInstantGifFilter) {
+                        result = CapsuleImageProcessor.applyRealtimeFilterToSavedGif(
+                                ctx, slot, zoom, panX, panY, style, duotone, wallP, wallA);
+                    }
+                    if (result == null && isGifPrebaked) {
+                        result = CapsuleImageProcessor.retranscodeSavedGif(
                                 ctx, slot, zoom, panX, panY, style, blurPct, duotone, wallP, wallA,
                                 myCancel, new CapsuleImageProcessor.TranscodeProgress() {
                                     @Override
@@ -276,13 +285,14 @@ final class CapsuleImagePanelHelper {
                                         });
                                     }
                                 });
-                    } else if (isAnim) {
-                        res = CapsuleImageProcessor.rebakeAnimatedFrame0(
+                    } else if (result == null && isAnim) {
+                        result = CapsuleImageProcessor.rebakeAnimatedFrame0(
                                 ctx, slot, zoom, panX, panY, style, duotone, wallP, wallA);
-                    } else {
-                        res = CapsuleImageProcessor.rebakeExistingCrop(
+                    } else if (result == null) {
+                        result = CapsuleImageProcessor.rebakeExistingCrop(
                                 ctx, slot, style, blurPct, duotone, wallP, wallA);
                     }
+                    final CapsuleImageProcessor.BakeResult res = result;
                     main.post(new Runnable() {
                         @Override
                         public void run() {
@@ -308,12 +318,13 @@ final class CapsuleImagePanelHelper {
 
     static LinearLayout buildSelectorSection(final Context ctx, final PanelController ctrl) {
         final float d = ctrl.d;
+        final OneUiThemePalette p = OneUiThemePalette.of(ctx);
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
 
         TextView info = new TextView(ctx);
         info.setText(I18n.get(ctx, "img_info"));
-        info.setTextColor(0xFFB0B8C8);
+        info.setTextColor(p.textSecondary);
         info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         info.setPadding(0, 0, 0, Math.round(10f * d));
         box.addView(info);
@@ -349,13 +360,13 @@ final class CapsuleImagePanelHelper {
         ctrl.btnRecrop = new Button(ctx);
         ctrl.btnRecrop.setAllCaps(false);
         ctrl.btnRecrop.setText(I18n.get(ctx, "img_recrop_btn"));
-        ctrl.btnRecrop.setTextColor(0xFFE0E0E5);
+        ctrl.btnRecrop.setTextColor(p.textPrimary);
         ctrl.btnRecrop.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         ctrl.btnRecrop.setMinimumHeight(Math.round(42f * d));
         ctrl.btnRecrop.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
         ctrl.btnRecrop.setMaxLines(2);
         ctrl.btnRecrop.setEllipsize(TextUtils.TruncateAt.END);
-        ctrl.btnRecrop.setBackground(pillBox(0xFF2E2E32, 14f * d, 1, 0xFF45454A, d));
+        ctrl.btnRecrop.setBackground(pillBox(p.secondarySurface, 14f * d, 1, p.secondaryStroke, d));
         LinearLayout.LayoutParams recropLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.85f);
         recropLp.leftMargin = Math.round(8f * d);
         ctrl.btnRecrop.setOnClickListener(new View.OnClickListener() {
@@ -398,7 +409,10 @@ final class CapsuleImagePanelHelper {
         ctrl.progressRow.setOrientation(LinearLayout.HORIZONTAL);
         ctrl.progressRow.setGravity(Gravity.CENTER_VERTICAL);
         ctrl.progressRow.setPadding(Math.round(10f * d), Math.round(6f * d), Math.round(10f * d), Math.round(6f * d));
-        ctrl.progressRow.setBackground(pillBox(0xFF1C2536, 12f * d, 1, 0xFF3367B8, d));
+        ctrl.progressRow.setBackground(pillBox(
+                p.isDark ? 0xFF1C2536 : p.accentBlueSoftBg,
+                12f * d, 1,
+                p.isDark ? 0xFF3367B8 : p.accentBlue, d));
         LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         prLp.bottomMargin = Math.round(6f * d);
@@ -414,11 +428,11 @@ final class CapsuleImagePanelHelper {
         ctrl.btnCancelProgress = new Button(ctx);
         ctrl.btnCancelProgress.setAllCaps(false);
         ctrl.btnCancelProgress.setText(I18n.get(ctx, "cancel"));
-        ctrl.btnCancelProgress.setTextColor(0xFFFFFFFF);
+        ctrl.btnCancelProgress.setTextColor(p.textPrimary);
         ctrl.btnCancelProgress.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         ctrl.btnCancelProgress.setMinimumHeight(Math.round(30f * d));
         ctrl.btnCancelProgress.setPadding(Math.round(10f * d), Math.round(2f * d), Math.round(10f * d), Math.round(2f * d));
-        ctrl.btnCancelProgress.setBackground(pillBox(0xFF2E2E32, 10f * d, 1, 0xFF45454A, d));
+        ctrl.btnCancelProgress.setBackground(pillBox(p.secondarySurface, 10f * d, 1, p.secondaryStroke, d));
         ctrl.btnCancelProgress.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -434,7 +448,7 @@ final class CapsuleImagePanelHelper {
 
         TextView stylesTitle = new TextView(ctx);
         stylesTitle.setText(I18n.get(ctx, "img_styles_title"));
-        stylesTitle.setTextColor(0xFFE2E6F0);
+        stylesTitle.setTextColor(p.textPrimary);
         stylesTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         stylesTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         stylesTitle.setPadding(0, Math.round(4f * d), 0, Math.round(8f * d));
@@ -471,12 +485,12 @@ final class CapsuleImagePanelHelper {
                     outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), Math.round(14f * d));
                 }
             });
-            iv.setBackgroundColor(0xFF1A1B1E);
+            iv.setBackgroundColor(p.isDark ? 0xFF1A1B1E : 0xFFEAECEF);
             card.addView(iv, new LinearLayout.LayoutParams(Math.round(76f * d), Math.round(28f * d)));
 
             TextView lbl = new TextView(ctx);
             lbl.setText(I18n.get(ctx, styleKeys[i]));
-            lbl.setTextColor(0xFFFFFFFF);
+            lbl.setTextColor(p.textPrimary);
             lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             lbl.setGravity(Gravity.CENTER);
             lbl.setSingleLine(true);
@@ -510,7 +524,7 @@ final class CapsuleImagePanelHelper {
 
         TextView duoTitle = new TextView(ctx);
         duoTitle.setText(I18n.get(ctx, "img_duotone_title"));
-        duoTitle.setTextColor(0xFFB0B8C8);
+        duoTitle.setTextColor(p.textSecondary);
         duoTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         duoTitle.setPadding(0, Math.round(10f * d), 0, Math.round(6f * d));
         ctrl.duotoneRowWrap.addView(duoTitle);
@@ -521,7 +535,8 @@ final class CapsuleImagePanelHelper {
         LinearLayout duoStrip = new LinearLayout(ctx);
         duoStrip.setOrientation(LinearLayout.HORIZONTAL);
         String[] duoKeys = new String[]{
-                "duotone_monet", "duotone_cyber", "duotone_sunset", "duotone_ocean", "duotone_crimson"
+                "duotone_monet", "duotone_mint", "duotone_sunset", "duotone_cyber",
+                "duotone_fuchsia", "duotone_ocean", "duotone_amber", "duotone_crimson", "duotone_noir"
         };
         ctrl.duotoneButtons.clear();
         for (int i = 0; i < duoKeys.length; i++) {
@@ -546,7 +561,7 @@ final class CapsuleImagePanelHelper {
 
             TextView txt = new TextView(ctx);
             txt.setText(" " + I18n.get(ctx, duoKeys[i]));
-            txt.setTextColor(0xFFFFFFFF);
+            txt.setTextColor(p.textPrimary);
             txt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             txt.setSingleLine(true);
             chip.addView(txt);
@@ -571,6 +586,7 @@ final class CapsuleImagePanelHelper {
 
     static LinearLayout buildLegibilitySection(final Context ctx, final PanelController ctrl, boolean includeDescription) {
         final float d = ctrl.d;
+        final OneUiThemePalette p = OneUiThemePalette.of(ctx);
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
 
@@ -584,12 +600,12 @@ final class CapsuleImagePanelHelper {
 
         TextView scrimTitle = new TextView(ctx);
         scrimTitle.setText(I18n.get(ctx, "img_scrim_title"));
-        scrimTitle.setTextColor(0xFFFFFFFF);
+        scrimTitle.setTextColor(p.textPrimary);
         scrimTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         scrimHeader.addView(scrimTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         ctrl.scrimValueText = new TextView(ctx);
-        ctrl.scrimValueText.setTextColor(0xFF82B1FF);
+        ctrl.scrimValueText.setTextColor(p.isDark ? 0xFF82B1FF : p.accentBlue);
         ctrl.scrimValueText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         ctrl.scrimValueText.setTypeface(Typeface.DEFAULT_BOLD);
         scrimHeader.addView(ctrl.scrimValueText);
@@ -720,7 +736,7 @@ final class CapsuleImagePanelHelper {
         if (includeDescription) {
             TextView desc = new TextView(ctx);
             desc.setText(I18n.get(ctx, "img_legibility_desc"));
-            desc.setTextColor(0xFFB0B8C8);
+            desc.setTextColor(p.textSecondary);
             desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
             box.addView(desc);
         }
@@ -729,13 +745,14 @@ final class CapsuleImagePanelHelper {
     }
 
     private static void styleChoiceBtn(Button btn, boolean selected, float d) {
-        btn.setTextColor(selected ? 0xFFFFFFFF : 0xFF9AA0B4);
+        OneUiThemePalette p = OneUiThemePalette.of(btn.getContext());
+        btn.setTextColor(selected ? 0xFFFFFFFF : p.textSecondary);
         btn.setTypeface(Typeface.create("sans-serif-medium", selected ? Typeface.BOLD : Typeface.NORMAL));
         btn.setBackground(pillBox(
-                selected ? 0xFF1477FF : 0xFF232325,
+                selected ? 0xFF1477FF : p.secondarySurface,
                 12f * d,
                 1,
-                selected ? 0xFF3367B8 : 0xFF38383B, d));
+                selected ? 0xFF3367B8 : p.secondaryStroke, d));
     }
 
     private static GradientDrawable pillBox(int fill, float radiusPx, int strokeDp, int strokeColor, float d) {

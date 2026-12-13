@@ -9,11 +9,15 @@ import android.os.Build;
 public final class NowBarAdapterFactory {
     static final long ONE_UI_85_AOD_MIN_VERSION = 893000000L;
     static final long ONE_UI_9_AOD_MIN_VERSION = 896000000L;
+    static final long ONE_UI_95_AOD_MIN_VERSION = 898000000L;
 
     private NowBarAdapterFactory() {
     }
 
     public static NowBarCardAdapter resolve(Class<?> baseCardClass, HookMap map) {
+        if (map != null && map.aodVersionCode >= ONE_UI_95_AOD_MIN_VERSION) {
+            return OneUi95Adapter.INSTANCE;
+        }
         if (baseCardClass != null
                 && ReflectionCache.method(baseCardClass, "getCardViewMpsmBackground") != null) {
             return OneUi9Adapter.INSTANCE;

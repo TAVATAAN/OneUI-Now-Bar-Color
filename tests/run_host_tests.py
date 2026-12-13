@@ -1,13 +1,41 @@
 #!/usr/bin/env python3
 """Host doubles exercise production helpers; no Android/LSPosed runtime implied."""
 import argparse
+import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DOUBLES = {
+'android/view/Choreographer.java': '''package android.view;
+import java.util.ArrayList;
+public class Choreographer {
+ public interface FrameCallback { void doFrame(long frameTimeNanos); }
+ private static final Choreographer INST = new Choreographer();
+ public final ArrayList<FrameCallback> callbacks = new ArrayList<>();
+ public static Choreographer getInstance() { return INST; }
+ public void postFrameCallback(FrameCallback callback) {
+  if (callback != null && !callbacks.contains(callback)) callbacks.add(callback);
+ }
+ public void removeFrameCallback(FrameCallback callback) { callbacks.remove(callback); }
+ public int pendingCount() { return callbacks.size(); }
+ public void dispatchNextFrame(long frameTimeNanos) {
+  ArrayList<FrameCallback> copy = new ArrayList<>(callbacks);
+  callbacks.clear();
+  for (FrameCallback cb : copy) cb.doFrame(frameTimeNanos);
+ }
+}''',
+'com/samsung/android/app/facewidget/utils/NowBarCardStackView.java': '''package com.samsung.android.app.facewidget.utils;
+import android.view.View;
+import android.view.ViewGroup;
+public class NowBarCardStackView extends ViewGroup {
+ public View topCardOverride;
+ public View getTopCard() { return topCardOverride; }
+}''',
 'android/os/Build.java': 'package android.os; public class Build { public static class VERSION { public static int SDK_INT=35; } }',
 'com/samsung/android/app/facewidget/presentation/NowBarMediaCardView.java': '''package com.samsung.android.app.facewidget.presentation;
 import android.view.View;
@@ -159,6 +187,12 @@ public void one(){looper.queue.remove(0).run();} public int pending(){return loo
 public class HandlerThread { private final Looper looper=new Looper();
 public HandlerThread(String n,int p){} public void start(){} public Looper getLooper(){return looper;}
 public boolean quitSafely(){return true;} }""",
+'android/os/SystemClock.java': """package android.os;
+public class SystemClock {
+public static long uptimeMillis(){return Math.max(1L, System.nanoTime() / 1000000L);}
+public static long elapsedRealtime(){return uptimeMillis();}
+public static long elapsedRealtimeNanos(){return Math.max(1L, System.nanoTime());}
+public static void sleep(long ms){} }""",
 'android/os/UserManager.java': """package android.os;
 public class UserManager { public static boolean unlocked=true; public boolean isUserUnlocked(){return unlocked;} }""",
 'android/os/Bundle.java': """package android.os; import java.util.HashMap; public class Bundle {
@@ -196,15 +230,18 @@ public void removeOnColorsChangedListener(OnColorsChangedListener l){listeners.r
 'android/content/Context.java': """package android.content; import java.util.*; public class Context {
 public static final int MODE_PRIVATE=0, RECEIVER_EXPORTED=2;
 private java.io.File filesDir;
+private java.io.File cacheDir;
 public final HashSet<BroadcastReceiver> receivers=new HashSet<>();
 public final HashMap<String,SharedPreferences> prefs=new HashMap<>();
 public int sharedPrefReads=0;
 private final ContentResolver resolver=new ContentResolver();
 private final android.os.UserManager um=new android.os.UserManager();
 public void setFilesDir(java.io.File d){filesDir=d;} public java.io.File getFilesDir(){return filesDir;}
+public void setCacheDir(java.io.File d){cacheDir=d;} public java.io.File getCacheDir(){return cacheDir;}
 public boolean isDeviceProtectedStorage(){return true;}
 public android.content.pm.PackageManager getPackageManager(){return null;}
 public Context getApplicationContext(){return this;} public String getPackageName(){return "com.android.systemui";}
+public ClassLoader getClassLoader(){return getClass().getClassLoader();}
 public android.content.res.Resources getResources(){return new android.content.res.Resources();}
 public ContentResolver getContentResolver(){return resolver;}
 @SuppressWarnings("unchecked")
@@ -237,6 +274,11 @@ public Float getBackgroundAlpha(){return 1.0f;}
 public String getStrokeStyle(){return "stroke";}
 public List<Integer> getStrokeColor(){return Arrays.asList(0xffffffff,0xffffffff);}
 public List<Integer> getStrokeDarkColor(){return Arrays.asList(0xffffffff,0xffffffff);} }""",
+'com/android/systemui/shade/SecNotificationShadeWindowControllerHelperImpl.java': """package com.android.systemui.shade;
+public class SecNotificationShadeWindowControllerHelperImpl {
+ public long getUserActivityTimeout() { return 5000L; }
+ public void updateUserActivityTimeout(boolean b) {}
+}""",
 'com/samsung/android/genui/kit/nodes/StyleBox.java': """package com.samsung.android.genui.kit.nodes;
 import android.content.Context;
 import android.view.View;
@@ -273,7 +315,7 @@ public class Uri {
 }''',
 'android/content/ContentResolver.java': """package android.content; import java.util.*; public class ContentResolver {
 public final HashSet<android.database.ContentObserver> observers=new HashSet<>();
-public android.os.Bundle call(android.net.Uri u,String m,String a,android.os.Bundle b){return new android.os.Bundle();}
+public android.os.Bundle call(android.net.Uri u,String m,String a,android.os.Bundle b){android.os.Bundle out=new android.os.Bundle();if("get_config".equals(m))out.putString("config_json","{\\"masterEnabled\\":false}");return out;}
 public android.os.ParcelFileDescriptor openFileDescriptor(android.net.Uri u,String m) throws java.io.FileNotFoundException {return null;}
 public void registerContentObserver(android.net.Uri u,boolean d,android.database.ContentObserver o){if(o!=null)observers.add(o);}
 public void unregisterContentObserver(android.database.ContentObserver o){observers.remove(o);}
@@ -294,10 +336,12 @@ public class Resources { public final Configuration config=new Configuration(); 
  public synchronized int getIdentifier(String n,String d,String p){Integer cur=names.get(n); return cur!=null?cur:0;}
  public synchronized String getResourceEntryName(int id){String s=rev.get(id); return s!=null?s:""; } }''',
 'android/provider/Settings.java': """package android.provider; public class Settings {
-public static class System { public static int reduce; public static final java.util.HashMap<String,String> map=new java.util.HashMap<>();
+public static class System { public static int reduce; public static final java.util.HashMap<String,String> map=new java.util.HashMap<>(); public static final java.util.HashMap<String,Long> longMap=new java.util.HashMap<>();
  public static android.net.Uri getUriFor(String k){return android.net.Uri.parse("content://settings/system/"+k);}
  public static String getString(android.content.ContentResolver r,String k){return map.containsKey(k)?map.get(k):"{\\\"masterEnabled\\\":false}";}
  public static boolean putString(android.content.ContentResolver r,String k,String v){map.put(k,v);return true;}
+ public static long getLong(android.content.ContentResolver r,String k,long d){return longMap.containsKey(k)?longMap.get(k):d;}
+ public static boolean putLong(android.content.ContentResolver r,String k,long v){longMap.put(k,v);return true;}
  public static int getInt(android.content.ContentResolver r,String k,int d){return "accessibility_reduce_transparency".equals(k)?reduce:d;}
  public static boolean putInt(android.content.ContentResolver r,String k,int v){return true;} }
 public static class Global {
@@ -315,40 +359,20 @@ public static int e(String t,String m,Throwable e){throw new AssertionError(m,e)
 import java.util.LinkedHashMap;
 import java.util.Map;
 public class JSONObject {
- private String raw;
  private final LinkedHashMap<String,Object> map = new LinkedHashMap<>();
  public JSONObject(){}
  public JSONObject(String json) throws JSONException {
-  this.raw=json;
-  if(json!=null){
-   String body=json.trim();
-   if(body.startsWith("{") && body.endsWith("}")) body=body.substring(1,body.length()-1);
-   int i=0, n=body.length();
-   while(i<n){
-    while(i<n && (body.charAt(i)==' '||body.charAt(i)==',')) i++;
-    if(i>=n || body.charAt(i)!='"') break;
-    int kEnd=body.indexOf('"', i+1); if(kEnd<0) break;
-    String k=body.substring(i+1,kEnd);
-    int colon=body.indexOf(':', kEnd+1); if(colon<0) break;
-    i=colon+1; while(i<n && body.charAt(i)==' ') i++;
-    if(i<n && body.charAt(i)=='"'){
-     int vEnd=body.indexOf('"', i+1); if(vEnd<0) break;
-     map.put(k, body.substring(i+1,vEnd)); i=vEnd+1;
-    } else {
-     int vEnd=i; while(vEnd<n && body.charAt(vEnd)!=',') vEnd++;
-     String tok=body.substring(i,vEnd).trim();
-     if("true".equals(tok)||"false".equals(tok)) map.put(k, Boolean.valueOf(tok));
-     else { try{ map.put(k, Long.valueOf(tok)); }catch(Exception e){ try{ map.put(k, Double.valueOf(tok)); }catch(Exception e2){ map.put(k, tok); } } }
-     i=vEnd+1;
-    }
+  if(json!=null && !json.trim().isEmpty()){
+   Parser p=new Parser(json);
+   Object parsed=p.parseValue();
+   if(parsed instanceof JSONObject){
+    map.putAll(((JSONObject)parsed).map);
    }
   }
  }
+ public boolean has(String name){return map.containsKey(name);}
  public boolean optBoolean(String name,boolean fallback){
-  Object v=map.get(name); if(v instanceof Boolean) return (Boolean)v;
-  if(raw!=null && raw.contains("\\""+name+"\\":false"))return false;
-  if(raw!=null && raw.contains("\\""+name+"\\":true"))return true;
-  return fallback;
+  Object v=map.get(name); return v instanceof Boolean ? (Boolean)v : fallback;
  }
  public int optInt(String name,int fallback){
   Object v=map.get(name); return v instanceof Number ? ((Number)v).intValue() : fallback;
@@ -360,24 +384,154 @@ public class JSONObject {
   Object v=map.get(name); return v instanceof Number ? ((Number)v).doubleValue() : fallback;
  }
  public String optString(String name,String fallback){
-  Object v=map.get(name); return v instanceof String ? (String)v : fallback;
+  Object v=map.get(name); return v instanceof String ? (String)v : (v==null ? fallback : String.valueOf(v));
  }
- public JSONObject optJSONObject(String name){return null;}
+ public JSONObject optJSONObject(String name){
+  Object v=map.get(name); return v instanceof JSONObject ? (JSONObject)v : null;
+ }
+ public JSONArray optJSONArray(String name){
+  Object v=map.get(name); return v instanceof JSONArray ? (JSONArray)v : null;
+ }
  public JSONObject put(String name,boolean value) throws JSONException {map.put(name,value);return this;}
  public JSONObject put(String name,int value) throws JSONException {map.put(name,value);return this;}
  public JSONObject put(String name,long value) throws JSONException {map.put(name,value);return this;}
  public JSONObject put(String name,double value) throws JSONException {map.put(name,value);return this;}
  public JSONObject put(String name,Object value) throws JSONException {map.put(name,value);return this;}
+ static String quote(String s){
+  if(s==null) return "null";
+  StringBuilder sb=new StringBuilder(s.length()+4);
+  sb.append('"');
+  for(int i=0;i<s.length();i++){
+   char c=s.charAt(i);
+   if(c=='"'||c=='\\\\') {sb.append('\\\\').append(c);}
+   else if(c=='\\n') sb.append("\\\\n");
+   else if(c=='\\r') sb.append("\\\\r");
+   else if(c=='\\t') sb.append("\\\\t");
+   else sb.append(c);
+  }
+  return sb.append('"').toString();
+ }
  @Override public String toString(){
   StringBuilder sb=new StringBuilder("{"); boolean first=true;
   for(Map.Entry<String,Object> e:map.entrySet()){
    if(!first)sb.append(','); first=false;
-   sb.append('"').append(e.getKey()).append("\\":");
+   sb.append(quote(e.getKey())).append(':');
    Object v=e.getValue();
-   if(v instanceof Number||v instanceof Boolean)sb.append(v);
-   else sb.append('"').append(String.valueOf(v)).append('"');
+   if(v==null) sb.append("null");
+   else if(v instanceof Number||v instanceof Boolean||v instanceof JSONObject||v instanceof JSONArray) sb.append(v);
+   else sb.append(quote(String.valueOf(v)));
   }
   return sb.append('}').toString();
+ }
+ static final class Parser {
+  private final String s; private int pos=0;
+  Parser(String s){this.s=s;}
+  private void skipWs(){while(pos<s.length()&&Character.isWhitespace(s.charAt(pos)))pos++;}
+  Object parseValue() throws JSONException {
+   skipWs();
+   if(pos>=s.length()) return null;
+   char c=s.charAt(pos);
+   if(c=='{') return parseObj();
+   if(c=='[') return parseArr();
+   if(c=='"') return parseStr();
+   if(c=='t'||c=='f'||c=='n') return parseLit();
+   return parseNum();
+  }
+  JSONObject parseObj() throws JSONException {
+   pos++; skipWs(); JSONObject obj=new JSONObject();
+   if(pos<s.length()&&s.charAt(pos)=='}'){pos++;return obj;}
+   while(pos<s.length()){
+    skipWs(); if(pos>=s.length()||s.charAt(pos)!='"') break;
+    String k=parseStr(); skipWs();
+    if(pos<s.length()&&s.charAt(pos)==':') pos++;
+    obj.map.put(k, parseValue()); skipWs();
+    if(pos<s.length()&&s.charAt(pos)==','){pos++;continue;}
+    if(pos<s.length()&&s.charAt(pos)=='}'){pos++;break;}
+    break;
+   }
+   return obj;
+  }
+  JSONArray parseArr() throws JSONException {
+   pos++; skipWs(); JSONArray arr=new JSONArray();
+   if(pos<s.length()&&s.charAt(pos)==']'){pos++;return arr;}
+   while(pos<s.length()){
+    arr.put(parseValue()); skipWs();
+    if(pos<s.length()&&s.charAt(pos)==','){pos++;continue;}
+    if(pos<s.length()&&s.charAt(pos)==']'){pos++;break;}
+    break;
+   }
+   return arr;
+  }
+  String parseStr(){
+   pos++; StringBuilder sb=new StringBuilder();
+   while(pos<s.length()){
+    char c=s.charAt(pos++);
+    if(c=='"') return sb.toString();
+    if(c=='\\\\' && pos<s.length()){
+     char esc=s.charAt(pos++);
+     if(esc=='n') sb.append('\\n');
+     else if(esc=='r') sb.append('\\r');
+     else if(esc=='t') sb.append('\\t');
+     else sb.append(esc);
+    } else {
+     sb.append(c);
+    }
+   }
+   return sb.toString();
+  }
+  Object parseLit(){
+   if(s.startsWith("true",pos)){pos+=4;return Boolean.TRUE;}
+   if(s.startsWith("false",pos)){pos+=5;return Boolean.FALSE;}
+   if(s.startsWith("null",pos)){pos+=4;return null;}
+   return parseNum();
+  }
+  Object parseNum(){
+   int start=pos;
+   while(pos<s.length()){
+    char c=s.charAt(pos);
+    if(c==','||c=='}'||c==']'||Character.isWhitespace(c)) break;
+    pos++;
+   }
+   String tok=s.substring(start,pos).trim();
+   try{return Long.valueOf(tok);}catch(Exception e1){
+    try{return Double.valueOf(tok);}catch(Exception e2){return tok;}
+   }
+  }
+ }
+}''',
+'org/json/JSONArray.java': '''package org.json;
+import java.util.ArrayList;
+public class JSONArray {
+ private final ArrayList<Object> list = new ArrayList<>();
+ public JSONArray(){}
+ public JSONArray(String json) throws JSONException {
+  if(json!=null && !json.trim().isEmpty()){
+   Object parsed=new JSONObject.Parser(json).parseValue();
+   if(parsed instanceof JSONArray){
+    list.addAll(((JSONArray)parsed).list);
+   }
+  }
+ }
+ public int length(){return list.size();}
+ public JSONArray put(Object value){list.add(value);return this;}
+ public JSONObject optJSONObject(int index){
+  if(index<0||index>=list.size()) return null;
+  Object v=list.get(index); return v instanceof JSONObject ? (JSONObject)v : null;
+ }
+ public String optString(int index,String fallback){
+  if(index<0||index>=list.size()) return fallback;
+  Object v=list.get(index); return v instanceof String ? (String)v : (v==null ? fallback : String.valueOf(v));
+ }
+ @Override public String toString(){
+  StringBuilder sb=new StringBuilder("[");
+  for(int i=0;i<list.size();i++){
+   if(i>0)sb.append(',');
+   Object v=list.get(i);
+   if(v==null) sb.append("null");
+   else if(v instanceof Number||v instanceof Boolean||v instanceof JSONObject||v instanceof JSONArray) sb.append(v);
+   else sb.append(JSONObject.quote(String.valueOf(v)));
+  }
+  return sb.append(']').toString();
  }
 }''',
 'android/content/res/ColorStateList.java': '''package android.content.res;
@@ -409,6 +563,21 @@ public class Path {
  public enum Direction { CW, CCW }
  public void reset(){}
  public void addRoundRect(RectF r,float rx,float ry,Direction d){}
+}''',
+'android/graphics/PathMeasure.java': '''package android.graphics;
+public class PathMeasure {
+ public PathMeasure(){}
+ public PathMeasure(Path path,boolean forceClosed){}
+ public void setPath(Path path,boolean forceClosed){}
+ public float getLength(){return 100f;}
+ public boolean getSegment(float startD,float stopD,Path dst,boolean startWithMoveTo){return true;}
+}''',
+'android/graphics/Outline.java': '''package android.graphics;
+public class Outline {
+ private float radius;
+ public Outline(){}
+ public void setEmpty(){radius=0f;}
+ public float getRadius(){return radius;}
 }''',
 'android/graphics/RectF.java': '''package android.graphics;
 public class RectF {
@@ -453,10 +622,14 @@ public class BitmapShader extends Shader {
 public class Paint {
  public static final int ANTI_ALIAS_FLAG=1, FILTER_BITMAP_FLAG=2;
  public enum Style { FILL, STROKE, FILL_AND_STROKE }
+ public enum Cap { BUTT, ROUND, SQUARE }
+ public enum Join { MITER, ROUND, BEVEL }
  private Style style=Style.FILL; private Shader shader; private int color, alpha=255; private float strokeWidth; private ColorFilter cf;
  public Paint(){}
  public Paint(int flags){}
  public void setStyle(Style s){style=s;}
+ public void setStrokeCap(Cap c){}
+ public void setStrokeJoin(Join j){}
  public void setStrokeWidth(float w){strokeWidth=w;}
  public float getStrokeWidth(){return strokeWidth;}
  public Shader setShader(Shader s){shader=s;return s;}
@@ -520,6 +693,7 @@ public class Drawable {
  private final Rect bounds=new Rect();
  public Rect getBounds(){return bounds;}
  public void setBounds(int l,int t,int r,int b){bounds.left=l;bounds.top=t;bounds.right=r;bounds.bottom=b;}
+ public void setBounds(Rect r){if(r!=null)setBounds(r.left,r.top,r.right,r.bottom);}
  public void draw(Canvas c){} public void invalidateSelf(){}
  public void setCallback(Callback cb){callback=cb;} public Callback getCallback(){return callback;}
  public int getIntrinsicWidth(){return -1;} public int getIntrinsicHeight(){return -1;}
@@ -553,6 +727,8 @@ public class AnimatedImageDrawable extends Drawable {
 }''',
 'android/graphics/drawable/GradientDrawable.java': '''package android.graphics.drawable;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.RectF;
 public class GradientDrawable extends Drawable {
  public enum Orientation { TOP_BOTTOM, LEFT_RIGHT }
  private int[] colors; private float radius; private ColorStateList color;
@@ -564,6 +740,18 @@ public class GradientDrawable extends Drawable {
  public Orientation getOrientation(){return orientation;} public void setOrientation(Orientation o){orientation=o;}
  public float getCornerRadius(){return radius;} public void setCornerRadius(float r){radius=r;}
  public ColorStateList getColor(){return color;} public void setColor(int c){setColor(new ColorStateList(c));} public void setColor(ColorStateList c){color=c;colors=null;}
+ @Override public void draw(Canvas c){ if(colors!=null || color!=null) c.drawRoundRect(new RectF(), radius, radius, null); }
+}''',
+'android/view/ViewOverlay.java': '''package android.view;
+import android.graphics.drawable.Drawable;
+import java.util.ArrayList;
+public class ViewOverlay {
+ private final ArrayList<Drawable> drawables=new ArrayList<>();
+ public void add(Drawable d){ if(d!=null && !drawables.contains(d)) drawables.add(d); }
+ public void remove(Drawable d){ drawables.remove(d); }
+ public void clear(){ drawables.clear(); }
+ public boolean contains(Drawable d){ return drawables.contains(d); }
+ public int size(){ return drawables.size(); }
 }''',
 'android/view/ViewParent.java': 'package android.view; public interface ViewParent { ViewParent getParent(); }',
 'android/view/ViewTreeObserver.java': '''package android.view;
@@ -583,13 +771,19 @@ import android.graphics.drawable.Drawable;
 import java.util.ArrayList;
 public class View implements ViewParent {
  public interface OnAttachStateChangeListener { void onViewAttachedToWindow(View v); void onViewDetachedFromWindow(View v); }
+ public interface OnLayoutChangeListener { void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob); }
  private final ArrayList<OnAttachStateChangeListener> attach=new ArrayList<>();
+ private final ArrayList<OnLayoutChangeListener> layoutListeners=new ArrayList<>();
+ private final ViewOverlay overlay=new ViewOverlay();
  private ViewTreeObserver tree=new ViewTreeObserver();
  public Resources resources=new Resources(); private final Context context=new Context();
  private final java.util.HashMap<Integer,View> idViews=new java.util.HashMap<>();
  public ViewParent parent;
  public static final int VISIBLE=0,INVISIBLE=4,GONE=8,NO_ID=-1;
  private int viewId=NO_ID;
+ private int left=0, top=0, right=100, bottom=48;
+ private float tx=0f, ty=0f, tz=0f, sx=1f, sy=1f;
+ private Object tag;
  private int visibility=VISIBLE; private float alpha=1f, elevation=6f;
  public void registerChild(String entry, View child){
   int id=resources.registerId(entry);
@@ -598,7 +792,15 @@ public class View implements ViewParent {
  public int getId(){return viewId;} public View findViewById(int id){return idViews.get(id);}
  public int getVisibility(){return visibility;} public void setVisibility(int v){visibility=v;}
  public int getWindowVisibility(){return VISIBLE;}
- public int getWidth(){return 100;} public int getHeight(){return 48;}
+ public int getLeft(){return left;} public int getTop(){return top;} public int getRight(){return right;} public int getBottom(){return bottom;}
+ public void layout(int l,int t,int r,int b){left=l;top=t;right=r;bottom=b;}
+ public int getWidth(){return right>left ? right-left : 100;} public int getHeight(){return bottom>top ? bottom-top : 48;}
+ public float getTranslationX(){return tx;} public void setTranslationX(float v){tx=v;}
+ public float getTranslationY(){return ty;} public void setTranslationY(float v){ty=v;}
+ public float getTranslationZ(){return tz;} public void setTranslationZ(float v){tz=v;}
+ public float getScaleX(){return sx;} public void setScaleX(float v){sx=v;}
+ public float getScaleY(){return sy;} public void setScaleY(float v){sy=v;}
+ public Object getTag(){return tag;} public void setTag(Object t){tag=t;}
  public float getAlpha(){return alpha;} public void setAlpha(float a){alpha=a;}
  public float getElevation(){return elevation;} public void setElevation(float e){elevation=e;}
  private Drawable fg;
@@ -610,6 +812,11 @@ public class View implements ViewParent {
  private SemBlurInfo blur;
  public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){attach.add(l);}
  public void removeOnAttachStateChangeListener(OnAttachStateChangeListener l){attach.remove(l);}
+ public void addOnLayoutChangeListener(OnLayoutChangeListener l){layoutListeners.add(l);}
+ public void removeOnLayoutChangeListener(OnLayoutChangeListener l){layoutListeners.remove(l);}
+ public ViewOverlay getOverlay(){return overlay;}
+ public boolean isShown(){return visibility==VISIBLE && attached;}
+ public ViewOutlineProvider getOutlineProvider(){return null;}
  public java.util.List<OnAttachStateChangeListener> inspectAttachListeners(){return attach;}
  public ViewTreeObserver getViewTreeObserver(){return tree;}
  public boolean isAttachedToWindow(){return attached;}
@@ -646,7 +853,10 @@ public class SemBlurInfo {
 import java.util.ArrayList;
 public class ViewGroup extends View {
  private final ArrayList<View> children=new ArrayList<>();
- public void addView(View v){children.add(v);}
+ public void addView(View v){if(v!=null){v.parent=this;children.add(v);}}
+ public void removeView(View v){if(v!=null&&children.remove(v))v.parent=null;}
+ public void removeViewAt(int i){View v=children.remove(i);if(v!=null)v.parent=null;}
+ public void removeAllViews(){for(View v:children)v.parent=null;children.clear();}
  public int getChildCount(){return children.size();} public View getChildAt(int i){return children.get(i);} }''',
 'android/widget/TextView.java': '''package android.widget;
 import android.content.res.ColorStateList;
@@ -670,6 +880,7 @@ import android.content.res.ColorStateList;
 import android.content.SharedPreferences;
 import java.lang.reflect.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import io.github.libxposed.api.*;
 public class HostTests {
  static int checks;
@@ -1218,6 +1429,11 @@ public class HostTests {
     "a", "U", "N", "q", "s", "q", "E", "h", "O", "D", "S", "T", "b0", "M", "M", "C",
     "m", "m0", "i0", "br", "h0", "e0", "g", "b", "sh", "A", null);
   check(NowBarAdapterFactory.resolve(null, oneUi9Minimal) == OneUi9Adapter.INSTANCE, "Factory selects OneUi9Adapter when baseClearContainerBgMethod present");
+  HookMap oneUi95Map = new HookMap(HookMap.SCHEMA_VERSION, 898155010L, "8.9.81.55", 1L,
+    "a", "Y", "R", "r", "s", "x", "I", "h", "S", "G", "W", "X", "f0", "Q", "H", "x",
+    "m", "u0", "n0", "br", "l0", "i0", "g", "b", "sh", "w", null);
+  check(NowBarAdapterFactory.resolve(null, oneUi95Map) == OneUi95Adapter.INSTANCE, "Factory selects OneUi95Adapter for 898155010");
+  check("OneUI 9.5".equals(OneUi95Adapter.INSTANCE.getAdapterName()), "OneUi95Adapter reports OneUI 9.5");
 
   Field adapterField = hookField("sAdapter");
   Field hookMapField = hookField("sHookMap");
@@ -1466,8 +1682,25 @@ public class HostTests {
      && CapsuleImageProcessor.sanitizeSlot("") == null
      && CapsuleImageProcessor.sanitizeSlot(null) == null,
      "sanitizeSlot rejects path traversal and invalid slots");
+   check(ConfigManager.clampDuotonePreset(-5) == ConfigManager.DUOTONE_MONET
+     && ConfigManager.clampDuotonePreset(99) == ConfigManager.DUOTONE_MONET,
+     "clampDuotonePreset falls back to first preset (Monet) on out-of-range values");
+   int[] mintPair = CapsuleImageProcessor.resolveDuotoneColors(ConfigManager.DUOTONE_MINT, 0, 0);
+   check(mintPair != null && mintPair.length == 2 && mintPair[0] == 0xFF0A2E22 && mintPair[1] == 0xFF4FFFB0, "resolveDuotoneColors returns Mint shadow/highlight pair");
+   int[] sunsetPair = CapsuleImageProcessor.resolveDuotoneColors(ConfigManager.DUOTONE_SUNSET, 0, 0);
+   check(sunsetPair != null && sunsetPair.length == 2 && sunsetPair[0] == 0xFF1D1147 && sunsetPair[1] == 0xFFFF6B4A, "resolveDuotoneColors returns Sunset shadow/highlight pair");
    int[] cyberPair = CapsuleImageProcessor.resolveDuotoneColors(ConfigManager.DUOTONE_CYBER, 0, 0);
-   check(cyberPair != null && cyberPair.length == 2 && cyberPair[0] == 0xFF160B33 && cyberPair[1] == 0xFF00E5FF, "resolveDuotoneColors returns Cyber shadow/highlight pair");
+   check(cyberPair != null && cyberPair.length == 2 && cyberPair[0] == 0xFF1B0B3B && cyberPair[1] == 0xFF00E5FF, "resolveDuotoneColors returns Cyber shadow/highlight pair");
+   int[] fuchsiaPair = CapsuleImageProcessor.resolveDuotoneColors(ConfigManager.DUOTONE_FUCHSIA, 0, 0);
+   check(fuchsiaPair != null && fuchsiaPair.length == 2 && fuchsiaPair[0] == 0xFF2D0A2E && fuchsiaPair[1] == 0xFFFF4DA6, "resolveDuotoneColors returns Fuchsia shadow/highlight pair");
+   int[] oceanPair = CapsuleImageProcessor.resolveDuotoneColors(ConfigManager.DUOTONE_OCEAN, 0, 0);
+   check(oceanPair != null && oceanPair.length == 2 && oceanPair[0] == 0xFF071E3D && oceanPair[1] == 0xFF38D9E8, "resolveDuotoneColors returns Ocean shadow/highlight pair");
+   int[] amberPair = CapsuleImageProcessor.resolveDuotoneColors(ConfigManager.DUOTONE_AMBER, 0, 0);
+   check(amberPair != null && amberPair.length == 2 && amberPair[0] == 0xFF261408 && amberPair[1] == 0xFFFFB84D, "resolveDuotoneColors returns Amber shadow/highlight pair");
+   int[] crimsonPair = CapsuleImageProcessor.resolveDuotoneColors(ConfigManager.DUOTONE_CRIMSON, 0, 0);
+   check(crimsonPair != null && crimsonPair.length == 2 && crimsonPair[0] == 0xFF2B060D && crimsonPair[1] == 0xFFFF4D5A, "resolveDuotoneColors returns Crimson shadow/highlight pair");
+   int[] noirPair = CapsuleImageProcessor.resolveDuotoneColors(ConfigManager.DUOTONE_NOIR, 0, 0);
+   check(noirPair != null && noirPair.length == 2 && noirPair[0] == 0xFF0C0C0E && noirPair[1] == 0xFFD4D6DC, "resolveDuotoneColors returns Noir shadow/highlight pair");
    int[] monetPair = CapsuleImageProcessor.resolveDuotoneColors(ConfigManager.DUOTONE_MONET, 0xFF336699, 0xFFFFAA33);
    check(monetPair != null && monetPair.length == 2 && (monetPair[0] >>> 24) == 0xFF && (monetPair[1] >>> 24) == 0xFF && monetPair[0] != monetPair[1], "resolveDuotoneColors derives distinct opaque Monet pair");
 
@@ -1798,6 +2031,51 @@ public class HostTests {
    hookMapField.set(null, prevHookMap);
    config.set(null, disabled);
   }
+
+  // Lockscreen +10s timeout extension & guards
+  ConfigManager.Config timeoutDefault = new ConfigManager.Config();
+  check(!timeoutDefault.extendLockscreenTimeout, "extendLockscreenTimeout defaults to false");
+  check(timeoutDefault.extendLockscreenTimeoutOnlyWithMedia, "extendLockscreenTimeoutOnlyWithMedia defaults to true");
+  ConfigManager.Config timeoutRoundTrip = ConfigManager.Config.fromJsonString(timeoutDefault.toJsonString());
+  check(!timeoutRoundTrip.extendLockscreenTimeout && timeoutRoundTrip.extendLockscreenTimeoutOnlyWithMedia,
+    "timeout config defaults survive JSON round-trip");
+
+  ConfigManager.Config timeoutCfg = new ConfigManager.Config();
+  timeoutCfg.masterEnabled = true;
+  timeoutCfg.extendLockscreenTimeout = false;
+  check(NowBarHook.computeExtendedLockscreenTimeoutMs(5000L, timeoutCfg, true, false) == 5000L,
+    "timeout unchanged when extendLockscreenTimeout=false");
+
+  timeoutCfg.extendLockscreenTimeout = true;
+  timeoutCfg.masterEnabled = false;
+  check(NowBarHook.computeExtendedLockscreenTimeoutMs(5000L, timeoutCfg, true, false) == 5000L,
+    "timeout unchanged when masterEnabled=false");
+
+  timeoutCfg.masterEnabled = true;
+  timeoutCfg.extendLockscreenTimeoutOnlyWithMedia = false;
+  check(NowBarHook.computeExtendedLockscreenTimeoutMs(5000L, timeoutCfg, false, false) == 15000L,
+    "always-on lockscreen extends 5s to 15s even without media");
+  check(NowBarHook.computeExtendedLockscreenTimeoutMs(6000L, timeoutCfg, false, false) == 16000L,
+    "always-on lockscreen extends 6s (face) to 16s");
+
+  timeoutCfg.extendLockscreenTimeoutOnlyWithMedia = true;
+  check(NowBarHook.computeExtendedLockscreenTimeoutMs(5000L, timeoutCfg, true, false) == 15000L,
+    "only-with-media extends 5s to 15s while playing");
+  check(NowBarHook.computeExtendedLockscreenTimeoutMs(5000L, timeoutCfg, false, false) == 5000L,
+    "only-with-media restores 5s when paused");
+
+  check(NowBarHook.computeExtendedLockscreenTimeoutMs(3000L, timeoutCfg, true, false) == 3000L,
+    "power-saving base <= 3000ms is never extended");
+  check(NowBarHook.computeExtendedLockscreenTimeoutMs(5000L, timeoutCfg, true, true) == 5000L,
+    "PowerManager.isPowerSaveMode() prevents extension");
+  check(NowBarHook.computeExtendedLockscreenTimeoutMs(600000L, timeoutCfg, true, false) == 600000L,
+    "Live Demo >= 600000ms is never extended");
+
+  timeoutCfg.extendLockscreenTimeout = true;
+  timeoutCfg.extendLockscreenTimeoutOnlyWithMedia = false;
+  ConfigManager.Config timeoutEnabledRoundTrip = ConfigManager.Config.fromJsonString(timeoutCfg.toJsonString());
+  check(timeoutEnabledRoundTrip.extendLockscreenTimeout && !timeoutEnabledRoundTrip.extendLockscreenTimeoutOnlyWithMedia,
+    "enabled timeout config survives JSON round-trip");
 
   runApi102AndHotReloadTests();
 
@@ -2172,6 +2450,134 @@ public class HostTests {
      "Hot Reload recovery: active cards and nb_custom_applied state restored");
    check(!plainCtx.receivers.isEmpty() && !plainCtx.getContentResolver().observers.isEmpty(),
      "Hot Reload recovery: freshly re-registered SystemUI receivers and observers");
+   check(Boolean.TRUE.equals(hookField("sLockscreenTimeoutHooked").get(null))
+       && "OK".equals(hookField("sLockscreenTimeoutHookStatus").get(null)),
+     "Hot Reload recovery: Lockscreen.timeoutHook re-attached on SystemUI ClassLoader");
+
+   // 4b. Galaxy S22 Ultra (SM-S908E / Vector 2.2) regression checks:
+   //     - Non-FaceWidget ClassLoader must not clobber Layer-2/3 or optimization statuses
+   //     - Duplicate hookExecutable calls on same Executable must deduplicate
+   //     - sSysUiBaseClassLoader restores Lockscreen.timeoutHook even when Context ClassLoader is non-SystemUI
+   {
+    final ClassLoader fwCl = HostTests.class.getClassLoader();
+    final ClassLoader nonFwCl = new java.net.URLClassLoader(
+      new java.net.URL[0], ClassLoader.getPlatformClassLoader());
+    Method isFwCl = NowBarHook.class.getDeclaredMethod("isFaceWidgetPluginClassLoader", ClassLoader.class, HookMap.class);
+    isFwCl.setAccessible(true);
+    check(Boolean.TRUE.equals(isFwCl.invoke(null, fwCl, remoteExpectedMap))
+        && !Boolean.TRUE.equals(isFwCl.invoke(null, nonFwCl, remoteExpectedMap)),
+      "isFaceWidgetPluginClassLoader accepts AOD/FaceWidget ClassLoader and rejects empty/SystemUI wrapper ClassLoader");
+
+    Field layer2CoreF = hookField("sLayer2CoreHooked");
+    Field layer3CountF = hookField("sLayer3Count");
+    Field expandedStatusF = hookField("expandedColorStatus");
+    Object prevCore = layer2CoreF.get(null);
+    Object prevL3 = layer3CountF.get(null);
+    Object prevExpSt = expandedStatusF.get(null);
+    String prevLazySt = LazyPanel.status;
+    String prevResSt = NativeCardResourceIds.status;
+    layer2CoreF.set(null, Boolean.TRUE);
+    layer3CountF.set(null, Integer.valueOf(7));
+    expandedStatusF.set(null, "ACTIVE");
+    LazyPanel.status = "ACTIVE";
+    NativeCardResourceIds.status = "ACTIVE";
+
+    Method installL23 = NowBarHook.class.getDeclaredMethod("installLayer2And3Hooks", ClassLoader.class, HookMap.class);
+    installL23.setAccessible(true);
+    installL23.invoke(null, nonFwCl, remoteExpectedMap);
+    Method hookAodCl = NowBarHook.class.getDeclaredMethod("hookAodPluginClassLoader", ClassLoader.class);
+    hookAodCl.setAccessible(true);
+    hookAodCl.invoke(null, nonFwCl);
+
+    check(!l1Set.contains(nonFwCl) && !l2Set.contains(nonFwCl)
+        && Boolean.TRUE.equals(layer2CoreF.get(null))
+        && Integer.valueOf(7).equals(layer3CountF.get(null))
+        && "ACTIVE".equals(expandedStatusF.get(null))
+        && "ACTIVE".equals(LazyPanel.status)
+        && "ACTIVE".equals(NativeCardResourceIds.status),
+      "Non-FaceWidget ClassLoader leaves Layer-2/3 and optimization ACTIVE statuses intact");
+
+    // Duplicate Executable guard
+    Method hookExecM = NowBarHook.class.getDeclaredMethod("hookExecutable", java.lang.reflect.Executable.class, XposedInterface.Hooker.class);
+    hookExecM.setAccessible(true);
+    int handlesBeforeDup = handlesList.size();
+    Method alreadyHookedTimeout = com.android.systemui.shade.SecNotificationShadeWindowControllerHelperImpl.class
+      .getDeclaredMethod("getUserActivityTimeout");
+    Object dupResult = hookExecM.invoke(null, alreadyHookedTimeout, (XposedInterface.Hooker) ch -> ch.proceed());
+    check(dupResult == null && handlesList.size() == handlesBeforeDup,
+      "hookExecutable deduplicates repeat hooks on already-hooked Executable");
+
+    // Coexisting optimization hooks (LazyPanel shared methods: onAttachedToWindow, touchStart, stackRefreshMethod, baseExpandMethod, baseSetExpandStateMethod)
+    @SuppressWarnings("unchecked")
+    Set<Executable> hookedExecs = (Set<Executable>) hookField("HOOKED_EXECUTABLES").get(null);
+    check(hookedExecs.contains(alreadyHookedTimeout),
+      "HOOKED_EXECUTABLES contains pre-existing core hook");
+    XposedInterface.HookHandle optHandle = NowBarHook.hookOptimizationExecutable(
+      alreadyHookedTimeout, (XposedInterface.Hooker) ch -> ch.proceed());
+    check(optHandle != null && handlesList.size() == handlesBeforeDup + 1
+        && hookedExecs.contains(alreadyHookedTimeout),
+      "hookOptimizationExecutable coexists with HOOKED_EXECUTABLES without collision");
+    NowBarHook.removeOptimizationHook(optHandle);
+    check(handlesList.size() == handlesBeforeDup && hookedExecs.contains(alreadyHookedTimeout),
+      "removeOptimizationHook unhooks optimization without removing pre-existing core Executable from HOOKED_EXECUTABLES");
+    LazyPanel.INSTALLED_LOADERS.add(HostTests.class.getClassLoader());
+    LazyPanel.cleanup();
+    check(LazyPanel.INSTALLED_LOADERS.isEmpty() && LazyPanel.active.isEmpty(),
+      "LazyPanel.cleanup clears INSTALLED_LOADERS and active instances");
+
+    // Lockscreen timeout recovery via saved sysUiBaseClassLoader when oldHandles & Context lack SystemUI classes
+    hookField("sSysUiBaseClassLoader").set(null, fwCl);
+    android.content.Context pluginWrapperLikeCtx = new android.content.Context() {
+     @Override public ClassLoader getClassLoader() { return nonFwCl; }
+     @Override public android.content.Context getApplicationContext() { return this; }
+    };
+    hookField("sSysUiContext").set(null, pluginWrapperLikeCtx);
+    hookField("sTimeoutHelperRef").set(null, new java.lang.ref.WeakReference<>(null));
+    final Object[] savedS22 = new Object[1];
+    mod.onHotReloading(new XposedModuleInterface.HotReloadingParam() {
+     @Override public android.os.Bundle getExtras() { return new android.os.Bundle(); }
+     @Override public void setSavedInstanceState(Object state) { savedS22[0] = state; }
+    });
+    @SuppressWarnings("unchecked")
+    Map<Object, Object> savedMap = (Map<Object, Object>) savedS22[0];
+    savedMap.put("context", pluginWrapperLikeCtx);
+    @SuppressWarnings("unchecked")
+    List<ClassLoader> savedClsList = new ArrayList<>((List<ClassLoader>) savedMap.get("classLoaders"));
+    savedClsList.add(nonFwCl);
+    savedMap.put("classLoaders", savedClsList);
+
+    hookField("sLockscreenTimeoutHooked").set(null, false);
+    hookField("sLockscreenTimeoutHookStatus").set(null, "NOT_HOOKED");
+    hookField("sSysUiBaseClassLoader").set(null, null);
+    hookField("sSysUiContext").set(null, null);
+    List<XposedInterface.HookHandle> noSysUiOldHandles = new ArrayList<>();
+    for (XposedInterface.HookHandle h : handlesList) {
+     if (h != null && h.getExecutable() != null
+         && !h.getExecutable().getDeclaringClass().getName().startsWith("com.android.systemui.")) {
+      noSysUiOldHandles.add(h);
+     }
+    }
+    mod.onHotReloaded(new XposedModuleInterface.HotReloadedParam() {
+     @Override public boolean isSystemServer() { return false; }
+     @Override public String getProcessName() { return "com.android.systemui"; }
+     @Override public android.os.Bundle getExtras() { return new android.os.Bundle(); }
+     @Override public Object getSavedInstanceState() { return savedMap; }
+     @Override public List<XposedInterface.HookHandle> getOldHookHandles() { return noSysUiOldHandles; }
+    });
+    while (mainH.pending() > 0) { mainH.one(); }
+    check(Boolean.TRUE.equals(hookField("sLockscreenTimeoutHooked").get(null))
+        && "OK".equals(hookField("sLockscreenTimeoutHookStatus").get(null)),
+      "Hot Reload recovery: sysUiBaseClassLoader re-attaches Lockscreen.timeoutHook despite PluginContextWrapper");
+    check(!l1Set.contains(nonFwCl) && !l2Set.contains(nonFwCl),
+      "Hot Reload recovery: polluted ClassLoader in saved classLoaders is rejected cleanly");
+
+    layer2CoreF.set(null, prevCore);
+    layer3CountF.set(null, prevL3);
+    expandedStatusF.set(null, prevExpSt);
+    LazyPanel.status = prevLazySt;
+    NativeCardResourceIds.status = prevResSt;
+    hookField("sSysUiContext").set(null, plainCtx);
+   }
 
    // 5. One UI 8.0 optimization compatibility: LazyPanel without getExpandedView + inherited onAttachedToWindow,
    //    and NativeCardResourceIds cleanly marking N/A (OneUI <8.5)
@@ -2271,6 +2677,13 @@ public class HostTests {
        && ConfigManager.normalizeAnimatedStyle(ConfigManager.IMG_STYLE_DUOTONE) == ConfigManager.IMG_STYLE_DUOTONE
        && ConfigManager.normalizeAnimatedStyle(ConfigManager.IMG_STYLE_VIGNETTE) == ConfigManager.IMG_STYLE_VIGNETTE,
      "normalizeAnimatedStyle disables Blur/Pixel and preserves Original/Noir/Duotone/Cinema");
+   check(CapsuleImageProcessor.requiresGifFilterBake(ConfigManager.IMG_STYLE_BLUR)
+       && CapsuleImageProcessor.requiresGifFilterBake(ConfigManager.IMG_STYLE_PIXEL)
+       && !CapsuleImageProcessor.requiresGifFilterBake(ConfigManager.IMG_STYLE_ORIGINAL)
+       && !CapsuleImageProcessor.requiresGifFilterBake(ConfigManager.IMG_STYLE_VIGNETTE)
+       && !CapsuleImageProcessor.requiresGifFilterBake(ConfigManager.IMG_STYLE_NOIR)
+       && !CapsuleImageProcessor.requiresGifFilterBake(ConfigManager.IMG_STYLE_DUOTONE),
+     "requiresGifFilterBake is true only for Blur and Pixelate");
 
    java.io.File testRoot2 = new java.io.File(HostTests.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getParentFile();
    java.io.File tmpAnimDir = java.nio.file.Files.createTempDirectory(testRoot2.toPath(), "nb_anim_host").toFile();
@@ -2418,8 +2831,12 @@ public class HostTests {
    prebakedDr.setBounds(0, 0, 480, 120);
    prebakedDr.configureAnimated(null, prebakedMockAnim, 0xFF1E88E5, 40f, 35, ConfigManager.SCRIM_UNIFORM, false, 0f, 1.0f,
        2.5f, 0.1f, 0.9f, ConfigManager.IMG_STYLE_NOIR, ConfigManager.DUOTONE_MONET, 0xFF1E88E5, 0xFF9D4EDD, true, true);
+   check(prebakedMockAnim.getColorFilter() != null && prebakedMockAnim.isRunning(),
+     "CapsuleImageDrawable applies realtime ColorFilter for color styles when animPrebaked=true");
+   prebakedDr.configureAnimated(null, prebakedMockAnim, 0xFF1E88E5, 40f, 35, ConfigManager.SCRIM_UNIFORM, false, 0f, 1.0f,
+       2.5f, 0.1f, 0.9f, ConfigManager.IMG_STYLE_PIXEL, ConfigManager.DUOTONE_MONET, 0xFF1E88E5, 0xFF9D4EDD, true, true);
    check(prebakedMockAnim.getColorFilter() == null && prebakedMockAnim.isRunning(),
-     "CapsuleImageDrawable applies zero ColorFilter when animPrebaked=true");
+     "CapsuleImageDrawable applies zero ColorFilter for spatial prebaked styles (Blur/Pixel)");
 
    // 11. Persistent Battery Capsule: Config, Policy, Throttling, Deduplication & HookMap v12
    ConfigManager.Config battCfg = new ConfigManager.Config();
@@ -2445,6 +2862,32 @@ public class HostTests {
    check(!BatteryCapsulePolicy.shouldKeepChargingCapsule(battCfg, true, false),
      "shouldKeepChargingCapsule returns false when masterEnabled=false");
 
+   battCfg.masterEnabled = true;
+   check(BatteryCapsulePolicy.shouldSuppressLockscreenChargingIndication(battCfg, false),
+     "shouldSuppressLockscreenChargingIndication returns true when keepChargingCapsuleVisible=true");
+   check(!BatteryCapsulePolicy.shouldSuppressLockscreenChargingIndication(battCfg, true),
+     "shouldSuppressLockscreenChargingIndication returns false when dismissedByUser=true");
+   battCc.keepChargingCapsuleVisible = false;
+   check(!BatteryCapsulePolicy.shouldSuppressLockscreenChargingIndication(battCfg, false),
+     "shouldSuppressLockscreenChargingIndication returns false when keepChargingCapsuleVisible=false");
+   battCc.keepChargingCapsuleVisible = true;
+   battCc.enabled = false;
+   check(!BatteryCapsulePolicy.shouldSuppressLockscreenChargingIndication(battCfg, false),
+     "shouldSuppressLockscreenChargingIndication returns false when battery category disabled");
+   battCc.enabled = true;
+   battCfg.masterEnabled = false;
+   check(!BatteryCapsulePolicy.shouldSuppressLockscreenChargingIndication(battCfg, false),
+     "shouldSuppressLockscreenChargingIndication returns false when masterEnabled=false");
+   battCfg.masterEnabled = true;
+   check(BatteryCapsulePolicy.isChargingIndicationEventTypeName("BATTERY")
+       && BatteryCapsulePolicy.isChargingIndicationEventTypeName("BATTERY_RESTING")
+       && !BatteryCapsulePolicy.isChargingIndicationEventTypeName("UNLOCK_GUIDE")
+       && !BatteryCapsulePolicy.isChargingIndicationEventTypeName("BIOMETRICS_HELP")
+       && !BatteryCapsulePolicy.isChargingIndicationEventTypeName("OWNER_INFO")
+       && !BatteryCapsulePolicy.isChargingIndicationEventTypeName("")
+       && !BatteryCapsulePolicy.isChargingIndicationEventTypeName(null),
+     "isChargingIndicationEventTypeName matches only BATTERY and BATTERY_RESTING");
+
    BatteryCapsulePolicy.VisualSnapshot snap1 = new BatteryCapsulePolicy.VisualSnapshot(true, 62, 2, 4, 1800000L);
    BatteryCapsulePolicy.VisualSnapshot snapTickSame = new BatteryCapsulePolicy.VisualSnapshot(true, 62, 2, 4, 1800000L);
    BatteryCapsulePolicy.VisualSnapshot snapLevelChanged = new BatteryCapsulePolicy.VisualSnapshot(true, 63, 2, 4, 1800000L);
@@ -2466,7 +2909,7 @@ public class HostTests {
    check(firstBattIdx == 1 && dupIdx.size() == 1 && dupIdx.get(0) == 3,
      "findPersistentIndexAndDuplicates locates primary entry and descending duplicate indices");
 
-   check(HookMap.SCHEMA_VERSION == 14, "HookMap SCHEMA_VERSION bumped to 14");
+   check(HookMap.SCHEMA_VERSION == 16, "HookMap SCHEMA_VERSION bumped to 16");
    java.util.Map<String, String> battSlots = new java.util.LinkedHashMap<>();
    battSlots.put("itemManagerClass", "com.samsung.android.app.facewidget.domain.NowBarItemManager");
    battSlots.put("itemManagerRemovedMethod", "G");
@@ -2630,6 +3073,1974 @@ public class HostTests {
    hookField("sReceiverRegistered").set(null, false);
    hookField("sSysUiContext").set(null, null);
   }
+  testNeonBorderSpecAndConfig();
+ }
+
+ static void testNeonBorderSpecAndConfig() throws Exception {
+  for (int i = 0; i < NeonBorderSpec.PRESET_COUNT; i++) {
+   NeonBorderSpec.Preset p = NeonBorderSpec.getPreset(i);
+   check(p.id == i, "Neon preset id matches index " + i);
+   check(p.colors.length >= NeonBorderSpec.MIN_COLORS && p.colors.length <= NeonBorderSpec.MAX_COLORS,
+     "Neon preset colors within 2..5 for preset " + i);
+  }
+  check(NeonBorderSpec.getPreset(NeonBorderSpec.PRESET_ADAPTIVE).adaptive, "Adaptive preset sets adaptive=true");
+  check(!NeonBorderSpec.modeUsesTail(NeonBorderSpec.MODE_CONTINUOUS), "Continuous mode hides tail");
+  check(!NeonBorderSpec.modeUsesTail(NeonBorderSpec.MODE_BREATHING), "Breathing mode hides tail");
+  check(NeonBorderSpec.modeUsesTail(NeonBorderSpec.MODE_SINGLE_COMET), "Single comet uses tail");
+  check(NeonBorderSpec.modeUsesTail(NeonBorderSpec.MODE_DUAL_COMET), "Dual comet uses tail");
+  check(NeonBorderSpec.modeUsesTail(NeonBorderSpec.MODE_MULTI_WAVE), "Multi wave uses tail");
+
+  check(Math.abs(NeonBorderSpec.clampSpeed(10.0f) - NeonBorderSpec.MAX_SPEED) < 0.001f, "Speed clamped to max");
+  check(Math.abs(NeonBorderSpec.clampThicknessDp(0.1f) - NeonBorderSpec.MIN_THICKNESS_DP) < 0.001f, "Thickness clamped to min");
+  check(NeonBorderSpec.normalizeFps(60) == NeonBorderSpec.FPS_60, "FPS 60 normalized");
+  check(NeonBorderSpec.normalizeFps(44) == NeonBorderSpec.FPS_45, "FPS 45 normalized");
+  check(NeonBorderSpec.normalizeFps(24) == NeonBorderSpec.FPS_30, "FPS 30 normalized");
+  int[] rawPal = new int[]{0xFF00E5FF, 0xFFFF007F, 0xFF7C4DFF};
+  String csv = NeonBorderSpec.encodeColorsCsv(rawPal);
+  int[] decoded = NeonBorderSpec.decodeColorsCsv(csv);
+  check(decoded.length == 3 && decoded[0] == 0xFF00E5FF && decoded[2] == 0xFF7C4DFF, "CSV palette round-trip");
+  int[] adaptive = NeonBorderSpec.buildAdaptivePalette(0xFF1E88E5, 0xFF3949AB, 0xFF00ACC1, 0xFF1565C0, 0xFF1E88E5);
+  check(adaptive.length >= 2 && adaptive.length <= 5, "Adaptive palette returns 2..5 colors");
+
+  ConfigManager.Config defCfg = new ConfigManager.Config();
+  check(!defCfg.neonEnabled, "Neon border disabled by default");
+  ConfigManager.Config legacyParsed = ConfigManager.Config.fromJsonString("{\\"masterEnabled\\":true}");
+  check(!legacyParsed.neonEnabled, "Legacy JSON without neon fields defaults neonEnabled=false");
+
+  defCfg.neonEnabled = true;
+  defCfg.applyNeonPreset(NeonBorderSpec.PRESET_CYBERPUNK);
+  check(defCfg.neonMode == NeonBorderSpec.MODE_DUAL_COMET, "Cyberpunk preset sets DUAL_COMET");
+  check(defCfg.neonTail == 45, "Cyberpunk preset sets tail=45");
+  defCfg.neonFps = NeonBorderSpec.FPS_60;
+  defCfg.neonPreset = NeonBorderSpec.PRESET_CUSTOM;
+  ConfigManager.Config round = ConfigManager.Config.fromJsonString(defCfg.toJsonString());
+  check(round.neonEnabled, "Neon enabled preserved in JSON");
+  check(round.neonPreset == NeonBorderSpec.PRESET_CUSTOM, "Neon custom preset preserved");
+  check(round.neonMode == NeonBorderSpec.MODE_DUAL_COMET, "Neon mode preserved");
+  check(round.neonFps == NeonBorderSpec.FPS_60, "Neon FPS preserved");
+  check(round.neonColors.length == 3 && round.neonColors[0] == 0xFFFF007F, "Neon colors preserved");
+
+  testSyncedLyricsEngineAndCache();
+ }
+
+ static void testSyncedLyricsEngineAndCache() throws Exception {
+  // 1. LrcParser: standard, 3-digit ms, multi-timestamp, [offset:], malformed, instrumental, Enhanced LRC
+  String sampleLrc = "[ar:Artist]\\n[ti:Track]\\n[offset:500]\\n"
+    + "[00:01.00]First line\\n"
+    + "[00:05.500][00:15.00]Chorus line\\n"
+    + "malformed no timestamp\\n"
+    + "[00:10.00]<00:10.00>Hel<00:10.50>lo <00:11.00>world\\n";
+  LrcParser.ParsedLyrics parsed = LrcParser.parse(sampleLrc);
+  check(!parsed.instrumental, "Sample LRC is not instrumental");
+  check(parsed.lines.length == 4, "Parsed 4 chronological lines");
+  check(parsed.lines[0].timestampMs == 1500L && "First line".equals(parsed.lines[0].text), "Offset +500ms applied");
+  check(parsed.lines[1].timestampMs == 6000L && "Chorus line".equals(parsed.lines[1].text), "3-digit ms + multi-timestamp #1");
+  check(parsed.lines[2].timestampMs == 10500L && "Hello world".equals(parsed.lines[2].text), "Enhanced LRC clean text");
+  check(parsed.lines[2].words != null && parsed.lines[2].words.length == 3, "Enhanced LRC extracted 3 word segments");
+  check(parsed.lines[3].timestampMs == 15500L && "Chorus line".equals(parsed.lines[3].text), "Multi-timestamp #2 sorted");
+
+  LrcParser.ParsedLyrics inst = LrcParser.parse("[00:05.00]\\n[00:20.00]   \\n");
+  check(inst.instrumental, "Empty LRC lines flagged as instrumental");
+
+  // 2. LyricsSyncEngine: position, binary search, backward seek, delay, instrumental gap, lineProgress
+  long posPlaying = LyricsSyncEngine.computePositionMs(10000L, 1000L, 3000L, 1.5f, true, -200L);
+  check(posPlaying == 12800L, "Playing position interpolates with speed=1.5 and offset=-200");
+  long posPaused = LyricsSyncEngine.computePositionMs(10000L, 1000L, 9000L, 1.0f, false, 300L);
+  check(posPaused == 10300L, "Paused position freezes elapsed delta");
+
+  long[] ts = new long[]{8000L, 12000L, 26000L};
+  String[] lines = new String[]{"Line 1", "Line 2", "Line 3"};
+  check(LyricsSyncEngine.findActiveLineIndex(ts, 500L) == -1, "Before first line returns -1");
+  check(LyricsSyncEngine.isInstrumentalGap(ts, lines, -1, 500L), "Long intro (>6s) detected as instrumental gap");
+  check(LyricsSyncEngine.computeNextStateChangeDelayMs(ts, lines, -1, 2000L, 1.0f) == 6000L, "Intro wakeup scheduled at firstTimestamp");
+  check(LyricsSyncEngine.findActiveLineIndex(ts, 12000L) == 1, "Exact timestamp matches line 1");
+  check(!LyricsSyncEngine.isInstrumentalGap(ts, lines, 1, 13000L), "Active line before effDur is not instrumental gap");
+  check(LyricsSyncEngine.computeNextStateChangeDelayMs(ts, lines, 1, 13000L, 1.0f) == 5000L, "Interlude wakeup scheduled at line1 + effDur (18000ms)");
+  check(LyricsSyncEngine.isInstrumentalGap(ts, lines, 1, 18500L), "Interlude gap >6s detected after effDur");
+  check(LyricsSyncEngine.computeNextStateChangeDelayMs(ts, lines, 1, 18500L, 1.0f) == 7500L, "Interlude exit wakeup scheduled at next verse (26000ms)");
+  check(!LyricsSyncEngine.isInstrumentalGap(ts, lines, 2, 26500L), "Returning to next verse exits instrumental gap");
+  check(LyricsSyncEngine.isInstrumentalGap(ts, lines, 2, 31000L), "Outro gap >4s after final line detected");
+  check(LyricsSyncEngine.findActiveLineIndex(ts, 9000L) == 0, "Backward seek resolves line 0");
+  check(LyricsSyncEngine.findActiveLineIndex(ts, 28000L) == 2, "End of song matches last line");
+  check(LyricsSyncEngine.computeDelayToNextLineMs(ts, 0, 9000L, 1.0f) == 3000L, "Delay to next line exact");
+  check(LyricsSyncEngine.computeDelayToNextLineMs(ts, 2, 27000L, 1.0f) == -1L, "Last line returns -1 delay");
+
+  long[] shortTs = new long[]{1000L, 15000L};
+  float clampedProg = LyricsSyncEngine.computeLineProgress(shortTs, null, 0, 4750L);
+  check(Math.abs(clampedProg - 0.5f) < 0.02f, "Line progress clamps effective duration at 7.5s");
+  LrcParser.WordSegment[] words = new LrcParser.WordSegment[]{
+    new LrcParser.WordSegment(1000L, "One "),
+    new LrcParser.WordSegment(2000L, "Two ")
+  };
+  float wordProg = LyricsSyncEngine.computeLineProgress(shortTs, words, 0, 2000L);
+  check(Math.abs(wordProg - 0.5f) < 0.05f, "Enhanced LRC word-level progress at midpoint");
+
+  // 2b. Word-by-word & short-block segmentation
+  long[] segTs = new long[]{1000L, 5000L};
+  String[] segLines = new String[]{"Soft winds blow through emerald leaves", "Midnight glow"};
+  LyricsSyncEngine.ChunkSnapshot wordSnap = LyricsSyncEngine.computeChunkSnapshot(
+    segTs, segLines, null, 0, 1200L, true);
+  check("Soft".equals(wordSnap.currentChunk) && "winds".equals(wordSnap.nextChunk),
+    "Word-by-word segmentation extracts single words for 3D Kinetic Tunnel");
+  check(wordSnap.chunkProgress >= 0f && wordSnap.chunkProgress <= 1f, "Word chunkProgress in [0,1]");
+
+  LyricsSyncEngine.ChunkSnapshot blockSnap = LyricsSyncEngine.computeChunkSnapshot(
+    segTs, segLines, null, 0, 1200L, false);
+  check("Soft winds blow".equals(blockSnap.currentChunk),
+    "Short-block segmentation groups 1-3 words <=18 chars");
+
+  LrcParser.WordSegment[][] enhAll = new LrcParser.WordSegment[][]{
+    new LrcParser.WordSegment[]{
+      new LrcParser.WordSegment(1000L, "Hel"),
+      new LrcParser.WordSegment(1200L, "lo "),
+      new LrcParser.WordSegment(2000L, "world")
+    },
+    null
+  };
+  LyricsSyncEngine.ChunkSnapshot enhSnap = LyricsSyncEngine.computeChunkSnapshot(
+    segTs, new String[]{"Hello world", "Midnight glow"}, enhAll, 0, 2200L, true);
+  check("world".equals(enhSnap.currentChunk) && "Hello".equals(enhSnap.prevChunk),
+    "Enhanced LRC word segments merge cleanly into whole words");
+
+  // 3. LyricsCache SHA-256 key safety
+  String hex = LyricsCache.buildCacheKeyHex("../../Evil Artist/", "Track\\\\Name..", 180);
+  check(hex.length() == 64 && hex.matches("^[0-9a-f]{64}$"), "Cache key is pure 64-char SHA-256 hex");
+
+  // 4. ConfigManager lyrics defaults & JSON round-trip
+  ConfigManager.Config def = new ConfigManager.Config();
+  check(!def.lyricsEnabled, "Lyrics disabled by default");
+  check(def.lyricsStylePreset == LyricsBackgroundRenderer.PRESET_KINETIC_3D_TUNNEL, "Default preset is 3D Kinetic Tunnel");
+  check(def.lyricsBgOpacity == LyricsBackgroundRenderer.DEFAULT_BG_OPACITY, "Default bg opacity is 32%");
+  ConfigManager.Config legacy = ConfigManager.Config.fromJsonString("{\\"masterEnabled\\":true}");
+  check(!legacy.lyricsEnabled, "Legacy JSON defaults lyricsEnabled=false");
+  def.lyricsEnabled = true;
+  def.lyricsStylePreset = LyricsBackgroundRenderer.PRESET_KARAOKE_AMBIENT;
+  def.lyricsBgOpacity = 48;
+  def.lyricsOffsetMs = -400;
+  def.lyricsPauseBehavior = 1;
+  def.lyricsShowTitleOnInstrumental = false;
+  def.lyricsAnimateTransitions = false;
+  def.hideMediaTitle = true;
+  def.hideMediaControls = true;
+  ConfigManager.Config round2 = ConfigManager.Config.fromJsonString(def.toJsonString());
+  check(round2.lyricsEnabled && round2.lyricsStylePreset == LyricsBackgroundRenderer.PRESET_KARAOKE_AMBIENT, "Lyrics preset preserved");
+  check(round2.lyricsBgOpacity == 48, "Lyrics bg opacity preserved");
+  check(round2.lyricsOffsetMs == -400 && round2.lyricsPauseBehavior == 1, "Lyrics offset & pause preserved");
+  check(!round2.lyricsShowTitleOnInstrumental && !round2.lyricsAnimateTransitions, "Lyrics toggles preserved");
+  check(!legacy.hideMediaTitle && !legacy.hideMediaControls, "Legacy JSON defaults hideMediaTitle/Controls=false");
+  check(round2.hideMediaTitle && round2.hideMediaControls, "hideMediaTitle & hideMediaControls preserved");
+
+  // 5. Neon Pulse contrasting tint resolution
+  int blackOnBlack = LyricsBackgroundRenderer.resolveContrastingNeonTint(0xFF000000, 0xFF000000, 0xFFFFFFFF);
+  check((blackOnBlack & 0x00FFFFFF) != 0x000000, "Neon Pulse never renders black on black");
+  int blueOnBlue = LyricsBackgroundRenderer.resolveContrastingNeonTint(0xFF1E88E5, 0xFF1E88E5, 0xFFFFFFFF);
+  check(blueOnBlue != 0xFF1E88E5, "Neon Pulse shifts away from matching solid background");
+  int whiteOnWhite = LyricsBackgroundRenderer.resolveContrastingNeonTint(0xFFFFFFFF, 0xFFFFFFFF, 0xFF111318);
+  check(whiteOnWhite != 0xFFFFFFFF, "Neon Pulse contrasts against light/white background");
+  check(LyricsBackgroundRenderer.clampBgOpacity(100) == 100, "Background opacity allows up to 100%");
+
+  // 6. LrclibClient User-Agent, Retry-After parsing/clamping, 429/503 cooldown & negative-cache protection
+  check("NowBarColor/3.2.0 (https://github.com/TAVATAAN/OneUI-Now-Bar-Color)".equals(LrclibClient.buildUserAgent(null)),
+    "LrclibClient fallback User-Agent matches official LRCLIB format");
+  check(LrclibClient.parseRetryAfterMs(null, 1_000_000L) == 30_000L, "Null Retry-After falls back to 30s");
+  check(LrclibClient.parseRetryAfterMs("", 1_000_000L) == 30_000L, "Empty Retry-After falls back to 30s");
+  check(LrclibClient.parseRetryAfterMs("invalid", 1_000_000L) == 30_000L, "Invalid Retry-After falls back to 30s");
+  check(LrclibClient.parseRetryAfterMs("45", 1_000_000L) == 45_000L, "Numeric Retry-After parsed in seconds");
+  check(LrclibClient.parseRetryAfterMs("0", 1_000_000L) == 1_000L, "Numeric Retry-After clamped to min 1s");
+  check(LrclibClient.parseRetryAfterMs("999", 1_000_000L) == 300_000L, "Numeric Retry-After clamped to max 300s");
+  long httpNow = 1_700_000_000_000L; // Tue, 14 Nov 2023 22:13:20 GMT
+  check(LrclibClient.parseRetryAfterMs("Tue, 14 Nov 2023 22:14:20 GMT", httpNow) == 60_000L,
+    "HTTP-date Retry-After parses future delta");
+  check(LrclibClient.parseRetryAfterMs("Tue, 14 Nov 2023 22:12:20 GMT", httpNow) == 30_000L,
+    "Past HTTP-date Retry-After falls back to 30s");
+
+  java.io.File lrcCacheTmp = java.nio.file.Files.createTempDirectory("lrclib-test-").toFile();
+  android.content.Context lrcCtx = new android.content.Context();
+  lrcCtx.setCacheDir(lrcCacheTmp);
+  final long[] fakeNow = new long[]{10_000L, 1_700_000_000_000L};
+  final int[] httpCalls = new int[]{0};
+  final int[] nextCode = new int[]{429};
+  final String[] nextRetry = new String[]{"45"};
+  final String[] nextBody = new String[]{""};
+  final String[] lastUa = new String[]{""};
+  LrclibClient.Clock fakeClock = new LrclibClient.Clock() {
+   @Override public long elapsedRealtime() { return fakeNow[0]; }
+   @Override public long currentTimeMillis() { return fakeNow[1]; }
+  };
+  LrclibClient.HttpTransport fakeTransport = new LrclibClient.HttpTransport() {
+   @Override public LrclibClient.HttpResponse get(String url, String userAgent) {
+    httpCalls[0]++;
+    lastUa[0] = userAgent;
+    String body = (url.contains("/api/search") && nextCode[0] == 200 && nextBody[0].startsWith("{"))
+      ? "[]" : nextBody[0];
+    return new LrclibClient.HttpResponse(nextCode[0], body, nextRetry[0]);
+   }
+  };
+  try {
+   LrclibClient.resetForTests(fakeClock, fakeTransport);
+
+   // 429 with Retry-After: 45 -> transientError=true, 1 HTTP call (no /api/search), 45s cooldown, no disk negative cache
+   LrclibClient.FetchResult r429 = LrclibClient.fetchBlocking(lrcCtx, "ArtistA", "Song429", "AlbumA", 180_000L);
+   check(!r429.found && r429.transientError, "429 returns transientError=true");
+   check(httpCalls[0] == 1, "429 aborts before /api/search");
+   check(lastUa[0].startsWith("NowBarColor/") && lastUa[0].contains("github.com/TAVATAAN/OneUI-Now-Bar-Color"),
+     "HTTP request sends standard User-Agent");
+   check(LrclibClient.isInCooldown() && LrclibClient.getCooldownRemainingMs() == 45_000L,
+     "429 activates 45s cooldown");
+   check(LyricsCache.get(lrcCtx, "ArtistA", "Song429", 180) == null,
+     "429 does NOT poison 24h negative disk cache");
+
+   // Call during cooldown makes 0 HTTP requests
+   LrclibClient.FetchResult rDuring = LrclibClient.fetchBlocking(lrcCtx, "ArtistB", "SongDuring", "AlbumB", 200_000L);
+   check(rDuring.transientError && httpCalls[0] == 1, "Cooldown skips network calls");
+
+   // Advance clock past 45s -> 200 succeeds and caches
+   fakeNow[0] += 46_000L;
+   check(!LrclibClient.isInCooldown(), "Cooldown expires after elapsed time");
+   nextCode[0] = 200;
+   nextRetry[0] = null;
+   nextBody[0] = "{\\"instrumental\\":false,\\"syncedLyrics\\":\\"[00:01.00] Hello world\\"}";
+   LrclibClient.FetchResult rOk = LrclibClient.fetchBlocking(lrcCtx, "ArtistA", "Song429", "AlbumA", 180_000L);
+   check(rOk.found && !rOk.transientError && httpCalls[0] == 2, "Retry after cooldown succeeds");
+   check(LyricsCache.get(lrcCtx, "ArtistA", "Song429", 180) != null, "Success is cached on disk");
+
+   // 503 without Retry-After -> default 30s cooldown, no negative cache
+   nextCode[0] = 503;
+   nextRetry[0] = null;
+   nextBody[0] = "<html>Service Unavailable</html>";
+   LrclibClient.FetchResult r503 = LrclibClient.fetchBlocking(lrcCtx, "ArtistC", "Song503", "AlbumC", 210_000L);
+   check(r503.transientError && httpCalls[0] == 3, "503 aborts without parsing HTML or calling /api/search");
+   check(LrclibClient.getCooldownRemainingMs() == 30_000L, "503 without Retry-After uses 30s default cooldown");
+   check(LyricsCache.get(lrcCtx, "ArtistC", "Song503", 210) == null, "503 does NOT poison negative disk cache");
+
+   // Confirmed 404 -> /api/search 404 -> transientError=false and caches 24h negative entry
+   fakeNow[0] += 31_000L;
+   nextCode[0] = 404;
+   nextRetry[0] = null;
+   nextBody[0] = "";
+   LrclibClient.FetchResult r404 = LrclibClient.fetchBlocking(lrcCtx, "ArtistD", "Song404", "AlbumD", 190_000L);
+   check(!r404.found && !r404.transientError && httpCalls[0] == 5, "Confirmed 404 tries /api/get and /api/search");
+   LyricsCache.CacheEntry negEntry = LyricsCache.get(lrcCtx, "ArtistD", "Song404", 190);
+   check(negEntry != null && !negEntry.found, "Confirmed 404 writes valid 24h negative cache entry");
+
+   // 7. plainLyrics fallback + estimated flag in LrclibClient & LyricsCache
+   nextCode[0] = 200;
+   nextRetry[0] = null;
+   nextBody[0] = "{\\"instrumental\\":false,\\"syncedLyrics\\":\\"\\",\\"plainLyrics\\":\\"[Verse 1]\\\\nShort line\\\\n\\\\nThis is a much longer second verse line for weighting\\"}";
+   LrclibClient.FetchResult rPlain = LrclibClient.fetchBlocking(lrcCtx, "ArtistE", "SongPlain", "AlbumE", 200_000L);
+   check(rPlain.found && rPlain.estimated && !rPlain.transientError && rPlain.parsed.lines.length == 2,
+     "plainLyrics fallback generates estimated lyrics when syncedLyrics is empty");
+   LyricsCache.CacheEntry estEntry = LyricsCache.get(lrcCtx, "ArtistE", "SongPlain", 200);
+   check(estEntry != null && estEntry.found && estEntry.estimated,
+     "LyricsCache persists estimated=true flag");
+  } finally {
+   LrclibClient.resetForTests(null, null);
+  }
+
+  // 8. LrcParser.parsePlainLyrics validation, weighting, and LRC round-trip
+  check(LrcParser.parsePlainLyrics("Line 1\\nLine 2", 14_000L).lines.length == 0,
+    "parsePlainLyrics rejects duration < 15s");
+  check(LrcParser.parsePlainLyrics("[Chorus]\\nOnly one line", 120_000L).lines.length == 0,
+    "parsePlainLyrics rejects < 2 valid lines");
+  LrcParser.ParsedLyrics est = LrcParser.parsePlainLyrics(
+    "[Intro]\\nHi\\n\\nThis is a much longer verse with many more characters\\nFinal short line",
+    200_000L);
+  check(est.lines.length == 3, "parsePlainLyrics filters empty lines and [Intro] header");
+  check(est.lines[0].timestampMs == 12_000L, "parsePlainLyrics clamps startMs to 12000ms for 200s track");
+  check(est.lines[0].timestampMs < est.lines[1].timestampMs && est.lines[1].timestampMs < est.lines[2].timestampMs,
+    "parsePlainLyrics timestamps are strictly increasing");
+  long shortDur = est.lines[1].timestampMs - est.lines[0].timestampMs;
+  long longDur = est.lines[2].timestampMs - est.lines[1].timestampMs;
+  check(longDur > shortDur, "parsePlainLyrics weights longer verses to last longer than short lines");
+  LrcParser.ParsedLyrics estRt = LrcParser.parse(LrcParser.formatAsLrc(est));
+  check(estRt.lines.length == 3 && estRt.lines[1].text.equals(est.lines[1].text),
+    "formatAsLrc round-trips estimated lines cleanly");
+
+  // 9. LyricsCache backwards compatibility for legacy JSON without "estimated"
+  LyricsCache.put(lrcCtx, "ArtistLegacy", "LegacyTrack", 180, true, false, "[00:05.00]Legacy line");
+  LyricsCache.CacheEntry legacyEntry = LyricsCache.get(lrcCtx, "ArtistLegacy", "LegacyTrack", 180);
+  check(legacyEntry != null && legacyEntry.found && !legacyEntry.estimated,
+    "LyricsCache legacy entries default estimated=false");
+
+  // 10. ConfigManager allowPlainLyricsFallback default & JSON round-trip
+  ConfigManager.Config plainCfg = new ConfigManager.Config();
+  check(plainCfg.allowPlainLyricsFallback, "allowPlainLyricsFallback defaults to true");
+  plainCfg.allowPlainLyricsFallback = false;
+  ConfigManager.Config plainRt = ConfigManager.Config.fromJsonString(plainCfg.toJsonString());
+  check(!plainRt.allowPlainLyricsFallback, "allowPlainLyricsFallback=false survives JSON round-trip");
+
+  // 11. Foreground visibility policy: no-lyrics / HIDE_ON_PAUSE vs instrumental pause
+  ConfigManager.Config fgCfg = new ConfigManager.Config();
+  fgCfg.masterEnabled = true;
+  fgCfg.lyricsEnabled = true;
+  fgCfg.hideMediaTitle = true;
+  fgCfg.hideMediaControls = true;
+  fgCfg.lyricsShowTitleOnInstrumental = false;
+  check(!NowBarHook.shouldHideMediaTitle(fgCfg, false, false, false),
+    "No-lyrics / HIDE_ON_PAUSE always restores title even when lyricsShowTitleOnInstrumental=false");
+  check(!NowBarHook.shouldHideMediaControls(fgCfg, false, false),
+    "No-lyrics / HIDE_ON_PAUSE always restores controls");
+  check(NowBarHook.shouldHideMediaTitle(fgCfg, true, true, false),
+    "Instrumental pause keeps title hidden when lyricsShowTitleOnInstrumental=false");
+  check(NowBarHook.shouldHideMediaControls(fgCfg, true, false),
+    "Active lyrics session hides controls");
+  fgCfg.lyricsShowTitleOnInstrumental = true;
+  check(!NowBarHook.shouldHideMediaTitle(fgCfg, true, true, false),
+    "Instrumental pause restores title when lyricsShowTitleOnInstrumental=true");
+  check(NowBarHook.shouldHideMediaControls(fgCfg, true, false),
+    "Instrumental pause keeps controls hidden");
+  check(!NowBarHook.shouldHideMediaTitle(fgCfg, true, false, true)
+    && !NowBarHook.shouldHideMediaControls(fgCfg, true, true),
+    "AOD always restores both title and controls");
+
+  // 12. Blur + Gradient z-order compositing (lyrics above gradient, below sheen & neon)
+  View gradBlurView = new View();
+  CapsuleStyle.glass(gradBlurView, 0xFF224466, 0xFF664422, 20f, 1.0f);
+  check(CapsuleStyle.isForegroundGradientActive(gradBlurView),
+    "Blur + 2-stop gradient sets CapsuleGradient on foreground");
+  final ArrayList<String> drawOrder = new ArrayList<>();
+  Drawable fakeLyrics = new Drawable() {
+   @Override public void draw(android.graphics.Canvas c) { drawOrder.add("lyrics"); }
+  };
+  Drawable fakeNeon = new Drawable() {
+   @Override public void draw(android.graphics.Canvas c) { drawOrder.add("neon"); }
+  };
+  CapsuleStyle.setLyricsOverlay(gradBlurView, fakeLyrics);
+  CapsuleStyle.setNeonOverlay(gradBlurView, fakeNeon);
+  Drawable fgGrad = gradBlurView.getForeground();
+  fgGrad.setBounds(0, 0, 200, 60);
+  android.graphics.Canvas orderCanvas = new android.graphics.Canvas() {
+   @Override public void drawRoundRect(android.graphics.RectF r, float rx, float ry, android.graphics.Paint p) {
+    drawOrder.add(p == null ? "gradient" : "sheen");
+   }
+  };
+  fgGrad.draw(orderCanvas);
+  check(drawOrder.size() == 4
+     && "gradient".equals(drawOrder.get(0))
+     && "lyrics".equals(drawOrder.get(1))
+     && "sheen".equals(drawOrder.get(2))
+     && "neon".equals(drawOrder.get(3)),
+    "Blur + gradient draw order is gradient -> lyrics -> sheen -> neon, got " + drawOrder);
+
+  CapsuleStyle.gradient(gradBlurView, 0xFF112233, 0xFF332211, 20f);
+  check(!CapsuleStyle.isForegroundGradientActive(gradBlurView),
+    "Solid non-blur gradient is not foreground gradient");
+  CapsuleGradient bgGrad = (CapsuleGradient) gradBlurView.getBackground();
+  check(bgGrad.getLyricsLayer() == null && bgGrad.getNeonLayer() == null,
+    "Switching to solid non-blur gradient clears delegated layers");
+
+  CapsuleStyle.glass(gradBlurView, 0xFF224466, 0xFF664422, 20f, 1.0f);
+  CapsuleGradient reattachedFg = (CapsuleGradient) gradBlurView.getForeground();
+  check(reattachedFg.getLyricsLayer() == fakeLyrics && reattachedFg.getNeonLayer() == fakeNeon,
+    "Switching back to Blur + gradient re-syncs delegated lyrics and neon layers");
+  CapsuleStyle.transparent(gradBlurView);
+  check(reattachedFg.getLyricsLayer() == null && reattachedFg.getNeonLayer() == null,
+    "CapsuleStyle.transparent clears delegated layers");
+
+  CapsuleStyle.glass(gradBlurView, 0xFF224466, 0xFF664422, 20f, 1.0f);
+  reattachedFg = (CapsuleGradient) gradBlurView.getForeground();
+  check(reattachedFg.getLyricsLayer() == fakeLyrics && reattachedFg.getNeonLayer() == fakeNeon,
+    "Re-applying Blur + gradient restores layers before restoreGradient check");
+  CapsuleStyle.restoreGradient(gradBlurView);
+  check(reattachedFg.getLyricsLayer() == null && reattachedFg.getNeonLayer() == null,
+    "CapsuleStyle.restoreGradient clears delegated layers");
+
+  View neonDelegView = new View();
+  CapsuleStyle.glass(neonDelegView, 0xFF224466, 0xFF664422, 20f, 1.0f);
+  NeonBorderController neonCtrl = NeonBorderController.attachOrUpdate(
+    neonDelegView, false, 20f, -1, 0, 0,
+    new int[]{0xFF00FF00, 0xFF0000FF}, 1.0f, 2.0f, 50, 50, 100, 30, 1.0f, null);
+  Drawable delegatedNeon = ((CapsuleGradient) neonDelegView.getForeground()).getNeonLayer();
+  check(delegatedNeon != null && !neonDelegView.getOverlay().contains(delegatedNeon),
+    "NeonBorderController delegates to CapsuleGradient instead of ViewOverlay in Blur + gradient mode");
+  CapsuleStyle.gradient(neonDelegView, 0xFF112233, 0xFF332211, 20f);
+  NeonBorderController.attachOrUpdate(
+    neonDelegView, false, 20f, -1, 0, 0,
+    new int[]{0xFF00FF00, 0xFF0000FF}, 1.0f, 2.0f, 50, 50, 100, 30, 1.0f, null);
+  check(((CapsuleGradient) neonDelegView.getBackground()).getNeonLayer() == null
+     && neonDelegView.getOverlay().size() == 1,
+    "NeonBorderController moves back to ViewOverlay when leaving Blur + gradient mode");
+  neonCtrl.dispose();
+  check(neonDelegView.getOverlay().size() == 0,
+    "NeonBorderController.dispose removes ViewOverlay drawable");
+
+  // 13. I18n keys for One UI 8+ capsule sub-screen & catalog description
+  I18n.setLanguage(null, I18n.LANG_EN);
+  check("Back".equals(I18n.get(null, "nav_back_cd"))
+     && "Media capsule style".equals(I18n.get(null, "tab_media_style_cd"))
+     && "Synced lyrics".equals(I18n.get(null, "tab_media_lyrics_cd"))
+     && I18n.get(null, "sec_catalog_desc").contains("open its settings"),
+    "I18n EN strings updated for SwitchPreferenceScreen sub-screen");
+  I18n.setLanguage(null, I18n.LANG_ES);
+  check("Volver".equals(I18n.get(null, "nav_back_cd"))
+     && "Estilo de cápsula multimedia".equals(I18n.get(null, "tab_media_style_cd"))
+     && "Letras sincronizadas".equals(I18n.get(null, "tab_media_lyrics_cd"))
+     && I18n.get(null, "sec_catalog_desc").contains("abrir sus ajustes"),
+    "I18n ES strings updated for SwitchPreferenceScreen sub-screen");
+  I18n.setLanguage(null, I18n.LANG_PT);
+  check("Voltar".equals(I18n.get(null, "nav_back_cd"))
+     && "Estilo da cápsula de mídia".equals(I18n.get(null, "tab_media_style_cd"))
+     && "Letras sincronizadas".equals(I18n.get(null, "tab_media_lyrics_cd"))
+     && I18n.get(null, "sec_catalog_desc").contains("abrir suas configurações"),
+    "I18n PT strings updated for SwitchPreferenceScreen sub-screen");
+
+  // 14. OneUiCollapsingScreen 3-phase math & hysteresis
+  check(OneUiCollapsingScreen.computeExpandedHeaderHeightPx(1200, 3.0f) == 570,
+    "Expanded header clamps to 190dp min on landscape/short screens");
+  check(OneUiCollapsingScreen.computeExpandedHeaderHeightPx(3000, 3.0f) == 930,
+    "Expanded header clamps to 310dp max on tall screens");
+  check(OneUiCollapsingScreen.computeExpandedHeaderHeightPx(2400, 3.0f) == 864,
+    "Expanded header uses 36% of screen height within clamps");
+  check(Math.abs(OneUiCollapsingScreen.computeCollapseProgress(0, 600) - 0f) < 0.001f
+     && Math.abs(OneUiCollapsingScreen.computeCollapseProgress(300, 600) - 0.5f) < 0.001f
+     && Math.abs(OneUiCollapsingScreen.computeCollapseProgress(900, 600) - 1.0f) < 0.001f,
+    "Collapse progress clamps cleanly between 0 and 1");
+  check(Math.abs(OneUiCollapsingScreen.computeLargeTitleAlpha(0.0f) - 1.0f) < 0.001f
+     && Math.abs(OneUiCollapsingScreen.computeLargeTitleAlpha(0.50f)) < 0.001f
+     && Math.abs(OneUiCollapsingScreen.computeSmallTitleAlpha(0.50f)) < 0.001f
+     && Math.abs(OneUiCollapsingScreen.computeSmallTitleAlpha(1.0f) - 1.0f) < 0.001f,
+    "Dead zone [0.45, 0.55] keeps both large and small titles invisible with zero overlap");
+  check(!OneUiCollapsingScreen.computeNextFloatingMode(false, 53, 54, 30, true)
+     && OneUiCollapsingScreen.computeNextFloatingMode(false, 54, 54, 30, true)
+     && OneUiCollapsingScreen.computeNextFloatingMode(true, 31, 54, 30, true)
+     && !OneUiCollapsingScreen.computeNextFloatingMode(true, 30, 54, 30, true)
+     && !OneUiCollapsingScreen.computeNextFloatingMode(true, 200, 54, 30, false),
+    "Phase 3 floating mode enforces hysteresis and short-content guard");
+  check(OneUiCollapsingScreen.computeSnapTargetScrollY(0, 600) == -1
+     && OneUiCollapsingScreen.computeSnapTargetScrollY(200, 600) == 0
+     && OneUiCollapsingScreen.computeSnapTargetScrollY(350, 600) == 600
+     && OneUiCollapsingScreen.computeSnapTargetScrollY(600, 600) == -1,
+    "Header snap targets 0 below 50%, collapseRange at >=50%, and -1 outside range");
+  check(OneUiCollapsingScreen.shouldAllowExpandOnGestureStart(0, 600, 12)
+     && OneUiCollapsingScreen.shouldAllowExpandOnGestureStart(612, 600, 12)
+     && !OneUiCollapsingScreen.shouldAllowExpandOnGestureStart(613, 600, 12),
+    "Two-stage expand is allowed only when gesture starts at or above collapsed rest");
+  check(OneUiCollapsingScreen.clampScrollYForTwoStage(0, 600, false) == 600
+     && OneUiCollapsingScreen.clampScrollYForTwoStage(200, 600, false) == 600
+     && OneUiCollapsingScreen.clampScrollYForTwoStage(750, 600, false) == 750
+     && OneUiCollapsingScreen.clampScrollYForTwoStage(200, 600, true) == 200,
+    "Two-stage clamp stops upward scroll/fling at collapseRange when allowExpand=false");
+
+  // 15. OneUiColorPickerDialog conversions, clamping, swatches & MRU recent colors
+  check(OneUiColorPickerDialog.SAMSUNG_SWATCHES.length == 11
+     && OneUiColorPickerDialog.SAMSUNG_SWATCHES[0].length == 10
+     && OneUiColorPickerDialog.SAMSUNG_SWATCHES[0][0] == 0xFFFFFFFF
+     && OneUiColorPickerDialog.SAMSUNG_SWATCHES[0][9] == 0xFF000000
+     && OneUiColorPickerDialog.SAMSUNG_SWATCHES[3][0] == 0xFFFFFFA8,
+    "Samsung 11x10 swatch matrix has exact grayscale and yellow endpoints");
+
+  int[] sampleColors = new int[]{0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFF1477FF, 0xFFFFFFFF, 0xFF000000, 0xFF7B42BC};
+  float[] tmpHsv = new float[3];
+  for (int sc : sampleColors) {
+   OneUiColorPickerDialog.rgbToHsv(sc, tmpHsv);
+   int rt = OneUiColorPickerDialog.hsvToRgb(tmpHsv[0], tmpHsv[1], tmpHsv[2]);
+   check(rt == sc, "RGB -> HSV -> RGB round-trip matches for " + OneUiColorPickerDialog.formatHexRgb(sc));
+   String hexStr = OneUiColorPickerDialog.formatHexRgb(sc);
+   Integer parsedRgb = OneUiColorPickerDialog.parseHexRgbSafe(hexStr);
+   check(parsedRgb != null && parsedRgb == sc, "Hex format/parse round-trip matches for " + hexStr);
+  }
+  Integer noHashParsed = OneUiColorPickerDialog.parseHexRgbSafe("1477ff");
+  check(noHashParsed != null && noHashParsed == 0xFF1477FF,
+    "parseHexRgbSafe accepts lowercase 6-char hex without #");
+  check(OneUiColorPickerDialog.parseHexRgbSafe("#ZZZ") == null
+     && OneUiColorPickerDialog.parseHexRgbSafe("") == null
+     && OneUiColorPickerDialog.parseHexRgbSafe("12345") == null,
+    "parseHexRgbSafe rejects malformed hex strings safely");
+  check(OneUiColorPickerDialog.clampChannel("999", 42) == 255
+     && OneUiColorPickerDialog.clampChannel("-5", 42) == 0
+     && OneUiColorPickerDialog.clampChannel("", 42) == 42
+     && OneUiColorPickerDialog.clampChannel("abc", 42) == 42,
+    "clampChannel clamps out-of-range and invalid inputs safely");
+
+  int[] rec = new int[0];
+  int[] seven = new int[]{0xFF111111, 0xFF222222, 0xFF333333, 0xFF444444, 0xFF555555, 0xFF666666, 0xFF777777};
+  for (int c : seven) rec = OneUiColorPickerDialog.pushRecentColor(rec, c);
+  check(rec.length == 6 && rec[0] == 0xFF777777 && rec[5] == 0xFF222222,
+    "pushRecentColor caps history at 6 MRU items");
+  rec = OneUiColorPickerDialog.pushRecentColor(rec, 0x80333333);
+  check(rec.length == 6 && rec[0] == 0xFF333333 && rec[1] == 0xFF777777,
+    "pushRecentColor deduplicates existing color and moves it to front");
+  String csv = OneUiColorPickerDialog.serializeRecentColors(rec);
+  int[] recRt = OneUiColorPickerDialog.deserializeRecentColors(csv + ",#BAD,");
+  check(recRt.length == 6 && recRt[0] == 0xFF333333 && recRt[5] == 0xFF222222,
+    "Recent colors CSV serialization ignores invalid tokens and round-trips");
+
+  I18n.setLanguage(null, I18n.LANG_EN);
+  check("Swatches".equals(I18n.get(null, "picker_tab_swatches"))
+     && "Spectrum".equals(I18n.get(null, "picker_tab_spectrum"))
+     && "Recently used colors".equals(I18n.get(null, "picker_recent_colors")),
+    "Picker I18n EN keys present");
+  I18n.setLanguage(null, I18n.LANG_ES);
+  check("Muestras".equals(I18n.get(null, "picker_tab_swatches"))
+     && "Espectro".equals(I18n.get(null, "picker_tab_spectrum"))
+     && "Colores usados recientemente".equals(I18n.get(null, "picker_recent_colors")),
+    "Picker I18n ES keys present");
+  I18n.setLanguage(null, I18n.LANG_PT);
+  check("Amostras".equals(I18n.get(null, "picker_tab_swatches"))
+     && "Espectro".equals(I18n.get(null, "picker_tab_spectrum"))
+     && "Cores usadas recentemente".equals(I18n.get(null, "picker_recent_colors")),
+    "Picker I18n PT keys present");
+
+  // 16. ProcessRestartGuard security validation & I18n keys
+  {
+   AtomicBoolean guardSysUi = new AtomicBoolean(false);
+   AtomicBoolean guardAod = new AtomicBoolean(false);
+   long hookInitMs = 10_000L;
+   long nowMs = 20_000L;
+   long sentMs = 19_850L;
+   int modUid = 10245;
+
+   // Invalid cases must reject AND must NOT trip the single-execution guard!
+   check(!ProcessRestartGuard.validate(
+       "com.evil.FAKE_ACTION",
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       sentMs, nowMs, hookInitMs, guardSysUi).allowed
+       && !guardSysUi.get(),
+     "ProcessRestartGuard rejects invalid action without burning guard");
+
+   check(!ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_AOD_SERVICE, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       sentMs, nowMs, hookInitMs, guardSysUi).allowed
+       && !guardSysUi.get(),
+     "ProcessRestartGuard rejects targetPackage mismatch with receiverPackage");
+
+   check(!ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       "com.android.settings", "com.android.settings",
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       sentMs, nowMs, hookInitMs, guardSysUi).allowed,
+     "ProcessRestartGuard rejects unsupported receiver package");
+
+   check(!ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       null, modUid, modUid,
+       sentMs, nowMs, hookInitMs, guardSysUi).allowed
+       && !ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       "com.spoofed.caller", modUid, modUid,
+       sentMs, nowMs, hookInitMs, guardSysUi).allowed
+       && !guardSysUi.get(),
+     "ProcessRestartGuard rejects null or spoofed creatorPackage");
+
+   check(!ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, 10999, modUid,
+       sentMs, nowMs, hookInitMs, guardSysUi).allowed
+       && !ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, -1,
+       sentMs, nowMs, hookInitMs, guardSysUi).allowed
+       && !guardSysUi.get(),
+     "ProcessRestartGuard rejects creatorUid mismatch or unresolved module UID");
+
+   check(!ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       nowMs - 6_000L, nowMs, hookInitMs, guardSysUi).allowed
+       && !ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       nowMs + 5_500L, nowMs, hookInitMs, guardSysUi).allowed
+       && !ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       0L, nowMs, hookInitMs, guardSysUi).allowed
+       && !guardSysUi.get(),
+     "ProcessRestartGuard rejects stale, future, or zero timestamp");
+
+   check(!ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       13_900L, 14_000L, 10_000L, guardSysUi).allowed
+       && !ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       29_900L, 30_000L, 10_000L, guardSysUi).allowed
+       && !guardSysUi.get(),
+     "ProcessRestartGuard enforces 35s SystemUI boot cooldown since hook init");
+
+   check(ProcessRestartGuard.resolveBootCooldownMs(ProcessRestartGuard.PKG_SYSTEMUI) == 35_000L
+       && ProcessRestartGuard.resolveBootCooldownMs(ProcessRestartGuard.PKG_AOD_SERVICE) == 5_000L
+       && ProcessRestartGuard.computeRemainingCooldownSeconds(10_000L, 10_500L) == 35
+       && ProcessRestartGuard.computeRemainingCooldownSeconds(10_000L, 44_999L) == 1
+       && ProcessRestartGuard.computeRemainingCooldownSeconds(10_000L, 45_000L) == 0
+       && ProcessRestartGuard.computeRemainingCooldownSeconds(50_000L, 10_000L) == 0
+       && ProcessRestartGuard.computeRemainingCooldownSeconds(0L, 10_000L) == 0,
+     "ProcessRestartGuard computes SystemUI/AOD cooldowns and guards stale pre-reboot timestamps");
+
+   // Valid SystemUI request (after 35s cooldown) succeeds once and blocks duplicate replay
+   long sysUiNowMs = 50_000L;
+   long sysUiSentMs = 49_850L;
+   check(ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       sysUiSentMs, sysUiNowMs, hookInitMs, guardSysUi).allowed
+       && guardSysUi.get(),
+     "ProcessRestartGuard accepts valid authenticated SystemUI request after 35s cooldown");
+   check(!ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_SYSTEMUI,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       sysUiSentMs, sysUiNowMs, hookInitMs, guardSysUi).allowed,
+     "ProcessRestartGuard blocks duplicate SystemUI replay via single-execution guard");
+
+   // Valid AODService request succeeds once and blocks duplicate replay
+   check(ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_AOD_SERVICE, ProcessRestartGuard.PKG_AOD_SERVICE,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       sentMs, nowMs, hookInitMs, guardAod).allowed
+       && !ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_AOD_SERVICE, ProcessRestartGuard.PKG_AOD_SERVICE,
+       ProcessRestartGuard.MODULE_PACKAGE, modUid, modUid,
+       sentMs, nowMs, hookInitMs, guardAod).allowed,
+     "ProcessRestartGuard accepts valid AODService request once");
+
+   // Verify Reboot SystemUI & AOD translations across EN / ES / PT
+   I18n.setLanguage(null, I18n.LANG_EN);
+   check("Restart SystemUI and AOD".equals(I18n.get(null, "reboot_sysui_cd"))
+      && "Restart SystemUI and AOD?".equals(I18n.get(null, "reboot_sysui_dialog_title"))
+      && "Restart".equals(I18n.get(null, "reboot_sysui_confirm"))
+      && I18n.get(null, "reboot_sysui_dialog_msg").contains("Keyguard")
+      && !"reboot_sysui_sent_toast".equals(I18n.get(null, "reboot_sysui_sent_toast"))
+      && !"reboot_sysui_inactive_toast".equals(I18n.get(null, "reboot_sysui_inactive_toast"))
+      && I18n.get(null, "reboot_sysui_cooldown_toast").contains("%ds"),
+     "Reboot SystemUI I18n EN keys present");
+
+   I18n.setLanguage(null, I18n.LANG_ES);
+   check("Reiniciar SystemUI y AOD".equals(I18n.get(null, "reboot_sysui_cd"))
+      && "¿Reiniciar SystemUI y AOD?".equals(I18n.get(null, "reboot_sysui_dialog_title"))
+      && "Reiniciar".equals(I18n.get(null, "reboot_sysui_confirm"))
+      && I18n.get(null, "reboot_sysui_dialog_msg").contains("Keyguard")
+      && !"reboot_sysui_sent_toast".equals(I18n.get(null, "reboot_sysui_sent_toast"))
+      && !"reboot_sysui_inactive_toast".equals(I18n.get(null, "reboot_sysui_inactive_toast"))
+      && I18n.get(null, "reboot_sysui_cooldown_toast").contains("%ds"),
+     "Reboot SystemUI I18n ES keys present");
+
+   I18n.setLanguage(null, I18n.LANG_PT);
+   check("Reiniciar SystemUI e AOD".equals(I18n.get(null, "reboot_sysui_cd"))
+      && "Reiniciar SystemUI e AOD?".equals(I18n.get(null, "reboot_sysui_dialog_title"))
+      && "Reiniciar".equals(I18n.get(null, "reboot_sysui_confirm"))
+      && I18n.get(null, "reboot_sysui_dialog_msg").contains("Keyguard")
+      && !"reboot_sysui_sent_toast".equals(I18n.get(null, "reboot_sysui_sent_toast"))
+      && !"reboot_sysui_inactive_toast".equals(I18n.get(null, "reboot_sysui_inactive_toast"))
+      && I18n.get(null, "reboot_sysui_cooldown_toast").contains("%ds"),
+     "Reboot SystemUI I18n PT keys present");
+  }
+
+  // 17. OneUiCollapsingScreen first-letter Santa hat layout math
+  {
+   OneUiCollapsingScreen.TitleHatSpec hat1 = new OneUiCollapsingScreen.TitleHatSpec(
+       1.52f, 200f / 240f, -18f, 0.34f, 0.61f, 0.45f, 0.06f);
+   OneUiCollapsingScreen.HatPlacement p1 = OneUiCollapsingScreen.computeTitleHatLayout(
+       200f, 120f, 70f, 78f, hat1);
+   check(p1 != null
+       && p1.widthPx == 106
+       && p1.heightPx == 88
+       && Math.abs((p1.leftPx + p1.pivotX) - (200f + 70f * 0.45f)) <= 1.0f
+       && Math.abs((p1.topPx + p1.pivotY) - (120f + 78f * 0.06f)) <= 1.0f
+       && Math.abs(p1.rotationDeg - (-18f)) < 0.001f,
+     "Santa hat 1 pivot aligns accurately to first letter anchor");
+
+   OneUiCollapsingScreen.TitleHatSpec hat2 = new OneUiCollapsingScreen.TitleHatSpec(
+       1.62f, 1.0f, -24f, 0.42f, 0.54f, 0.50f, 0.06f);
+   OneUiCollapsingScreen.HatPlacement p2 = OneUiCollapsingScreen.computeTitleHatLayout(
+       140f, 96f, 68f, 76f, hat2);
+   check(p2 != null
+       && p2.widthPx == 110
+       && p2.heightPx == 110
+       && Math.abs((p2.leftPx + p2.pivotX) - (140f + 68f * 0.50f)) <= 1.0f
+       && Math.abs((p2.topPx + p2.pivotY) - (96f + 76f * 0.06f)) <= 1.0f,
+     "Santa hat 2 scales proportionally to first letter width");
+
+   check(OneUiCollapsingScreen.computeTitleHatLayout(0f, 0f, 0f, 70f, hat1) == null
+       && OneUiCollapsingScreen.computeTitleHatLayout(0f, 0f, 70f, 70f, null) == null,
+     "Santa hat layout rejects invalid glyph dimensions or null spec");
+
+   // 18. Random festive pair indices + decoration sizing for capsule sub-screens
+   String mediaTitle = "Música y Multimedia";
+   int[] pairA = OneUiCollapsingScreen.pickTwoRandomLetterIndices(mediaTitle, "media");
+   int[] pairB = OneUiCollapsingScreen.pickTwoRandomLetterIndices(mediaTitle, "media");
+   int[] pairTimer = OneUiCollapsingScreen.pickTwoRandomLetterIndices("Reloj, Temporizador y Cronómetro", "timer");
+   check(pairA.length == 2
+       && pairA[0] == pairB[0] && pairA[1] == pairB[1]
+       && pairA[0] != pairA[1]
+       && Character.isLetter(mediaTitle.charAt(pairA[0]))
+       && Character.isLetter(mediaTitle.charAt(pairA[1]))
+       && Math.abs(pairA[0] - pairA[1]) >= 3,
+     "pickTwoRandomLetterIndices is deterministic, picks valid letters, and separates bow & beard");
+   check(pairTimer.length == 2
+       && pairTimer[0] != pairTimer[1]
+       && Math.abs(pairTimer[0] - pairTimer[1]) >= 3,
+     "pickTwoRandomLetterIndices works on wrapped multi-word capsule titles");
+   check(OneUiCollapsingScreen.pickTwoRandomLetterIndices("   ---   ", "empty").length == 0
+       && OneUiCollapsingScreen.pickTwoRandomLetterIndices("A", "single").length == 1,
+     "pickTwoRandomLetterIndices handles titles with 0 or 1 letter cleanly");
+
+   OneUiCollapsingScreen.TitleHatSpec beardSpec = new OneUiCollapsingScreen.TitleHatSpec(
+       1.24f, 1.0f, 0f, 0.49f, 0.21f, 0.50f, 0.90f);
+   OneUiCollapsingScreen.HatPlacement narrowBeard = OneUiCollapsingScreen.computeTitleDecorationLayout(
+       300f, 100f, 16f, 68f, 65f, beardSpec);
+   check(narrowBeard != null
+       && narrowBeard.widthPx == 81
+       && narrowBeard.heightPx == 81
+       && Math.abs((narrowBeard.leftPx + narrowBeard.pivotX) - (300f + 16f * 0.50f)) <= 1.0f
+       && Math.abs((narrowBeard.topPx + narrowBeard.pivotY) - (100f + 68f * 0.90f)) <= 1.0f,
+     "computeTitleDecorationLayout scales legibly on narrow glyphs while centering on glyph bounds");
+  }
+
+  // 19. WinterThemeManager, SnowfallOverlayView physics, & IslandFrostDrawable geometry
+  {
+   check(WinterThemeManager.IS_WINTER_EFFECT_ENABLED,
+     "WinterThemeManager centralized toggle is enabled by default");
+
+   SnowfallOverlayView.Flake[] flakes = SnowfallOverlayView.createFlakes(
+       SnowfallOverlayView.DEFAULT_FLAKE_COUNT, 20261225L);
+   check(flakes.length == 46, "Snowfall flake count stays in elegant 35-55 range");
+
+   int layer0 = 0, layer1 = 0, layer2 = 0, crystals = 0;
+   for (SnowfallOverlayView.Flake f : flakes) {
+    if (f.layer == 0) {
+     layer0++;
+     check(f.radiusDp >= 1.4f && f.radiusDp <= 2.0f && f.baseAlpha <= 0.46f,
+       "Layer 0 flakes stay small and subtle");
+    } else if (f.layer == 1) {
+     layer1++;
+     check(f.radiusDp >= 2.0f && f.radiusDp <= 3.0f,
+       "Layer 1 flakes sit in middle parallax band");
+    } else if (f.layer == 2) {
+     layer2++;
+     if (f.crystal) crystals++;
+     check(f.radiusDp >= 2.7f && f.radiusDp <= 4.1f && f.baseAlpha >= 0.54f,
+       "Layer 2 flakes are larger and brighter");
+    }
+   }
+   check(layer0 > 0 && layer1 > 0 && layer2 > 0 && crystals > 0 && crystals < layer2,
+     "Snowfall includes 3 parallax layers and mix of round + crystalline flakes");
+
+   check(SnowfallOverlayView.clampDeltaMs(-10L) == 0L
+       && SnowfallOverlayView.clampDeltaMs(16L) == 16L
+       && SnowfallOverlayView.clampDeltaMs(400L) == 50L,
+     "Snowfall clamps dt to max 50ms to prevent background resume jumps");
+
+   check(Math.abs(SnowfallOverlayView.computeEdgeFadeAlpha(0f)) < 0.001f
+       && Math.abs(SnowfallOverlayView.computeEdgeFadeAlpha(0.04f) - 0.5f) < 0.01f
+       && Math.abs(SnowfallOverlayView.computeEdgeFadeAlpha(0.50f) - 1.0f) < 0.001f
+       && Math.abs(SnowfallOverlayView.computeEdgeFadeAlpha(0.94f) - 0.5f) < 0.01f
+       && Math.abs(SnowfallOverlayView.computeEdgeFadeAlpha(1.0f)) < 0.001f,
+     "Snowfall fades smoothly at top and bottom bounds");
+
+   SnowfallOverlayView.Flake wrapFlake = new SnowfallOverlayView.Flake();
+   wrapFlake.yNorm = 1.01f;
+   wrapFlake.speedDpPerS = 50f;
+   wrapFlake.crystal = true;
+   wrapFlake.rotDeg = 10f;
+   wrapFlake.rotSpeedDegS = 20f;
+   SnowfallOverlayView.stepFlakes(new SnowfallOverlayView.Flake[]{wrapFlake}, 0.05f, 100f);
+   check(wrapFlake.yNorm < 0.1f && wrapFlake.rotDeg > 10f,
+     "Snowfall stepFlakes wraps vertical overflow smoothly and advances crystal spin");
+
+   check(Math.abs(IslandFrostDrawable.computeEffectiveRadius(900, 300, 78f) - 78f) < 0.01f
+       && Math.abs(IslandFrostDrawable.computeEffectiveRadius(100, 80, 78f) - 38.4f) < 0.1f,
+     "IslandFrostDrawable adapts corner radius cleanly to compact or wide cards");
+   check(IslandFrostDrawable.sampleSnowDepthDp(0.05f) > IslandFrostDrawable.sampleSnowDepthDp(0.50f)
+       && IslandFrostDrawable.sampleSnowDepthDp(0.95f) > IslandFrostDrawable.sampleSnowDepthDp(0.50f),
+     "IslandFrostDrawable accumulates thicker snow drifts at rounded shoulders than center");
+  }
+
+  // 20. SantaSleighBackgroundView & SnowmenParadeView math, orientation & cycle states
+  {
+   check(WinterThemeManager.ENABLE_SANTA_SLEIGH && WinterThemeManager.ENABLE_SNOWMEN_PARADE,
+     "WinterThemeManager exposes independent Santa sleigh and snowmen parade flags");
+
+   Random santaRnd = new Random(1225L);
+   for (int i = 0; i < 20; i++) {
+    SantaSleighBackgroundView.FlightPlan fp =
+        SantaSleighBackgroundView.generateFlightPlan(1080, 2400, 300f, santaRnd);
+    check(fp.durationMs >= SantaSleighBackgroundView.MIN_DURATION_MS
+        && fp.durationMs <= SantaSleighBackgroundView.MAX_DURATION_MS
+        && fp.scale >= 0.75f && fp.scale <= 1.15f
+        && fp.alpha >= 0.45f && fp.alpha <= 0.75f,
+      "Santa flight plan duration, scale, and alpha stay in requested ranges");
+    float[] pt = new float[4];
+    SantaSleighBackgroundView.evaluateBezierPoint(fp, 0f, pt);
+    check(Math.abs(pt[0] - fp.p0x) < 0.01f && Math.abs(pt[1] - fp.p0y) < 0.01f,
+      "Bezier start matches p0");
+    SantaSleighBackgroundView.evaluateBezierPoint(fp, 1f, pt);
+    check(Math.abs(pt[0] - fp.p1x) < 0.01f && Math.abs(pt[1] - fp.p1y) < 0.01f,
+      "Bezier end matches p1");
+   }
+
+   SantaSleighBackgroundView.SleighTransform rightXf =
+       SantaSleighBackgroundView.computeSleighDrawTransform(10f, -2f);
+   SantaSleighBackgroundView.SleighTransform leftXf =
+       SantaSleighBackgroundView.computeSleighDrawTransform(-10f, -2f);
+   check(!rightXf.flipY && rightXf.angleDeg < 0f && rightXf.angleDeg > -45f,
+     "Santa heading right does not flip Y");
+   check(leftXf.flipY && leftXf.angleDeg < -135f,
+     "Santa heading left sets flipY=true so sleigh stays upright");
+
+   check(Math.abs(SantaSleighBackgroundView.smoothPingPong(0f)) < 0.001f
+       && Math.abs(SantaSleighBackgroundView.smoothPingPong(0.5f) - 1f) < 0.001f
+       && Math.abs(SantaSleighBackgroundView.smoothPingPong(1f)) < 0.001f,
+     "Reindeer gallop ping-pong spline cycles smoothly 0->1->0");
+
+   check(SnowmenParadeView.SNOWMAN_COUNT == 5 && SnowmenParadeView.SCARF_COLORS.length == 5,
+     "Snowmen parade defines 5 distinct snowmen and scarf colors");
+
+   SnowmenParadeView.ParadeState ps = new SnowmenParadeView.ParadeState();
+   ps.phase = SnowmenParadeView.PHASE_WALKING;
+   ps.leaderXDp = -16f;
+   for (int step = 0; step < 30; step++) {
+    SnowmenParadeView.stepState(ps, 100L, 400f);
+   }
+   check(ps.phase == SnowmenParadeView.PHASE_WALKING && ps.frostEndXDp > 50f && ps.frostAlpha == 1f,
+     "Snowmen parade advances across floor leaving growing frost trail");
+
+   boolean cycleComplete = false;
+   for (int step = 0; step < 250 && !cycleComplete; step++) {
+    if (SnowmenParadeView.stepState(ps, 100L, 400f)) {
+     cycleComplete = true;
+    }
+   }
+   check(cycleComplete
+       && ps.phase == SnowmenParadeView.PHASE_WAITING
+       && ps.frostAlpha == 0f
+       && ps.frostEndXDp == 0f,
+     "Snowmen parade completes walk -> 1.5s hold -> 2.5s melt fade back to waiting");
+  }
+
+  // 21. LyricsPackageFilter, ConfigManager ignored packages, LyricsMetadataSanitizer, LrclibClient ranking & I18n
+  {
+   check(LyricsPackageFilter.isPackageIgnored("com.android.chrome", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && LyricsPackageFilter.isPackageIgnored("COM.SEC.ANDROID.APP.SBROWSER", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && LyricsPackageFilter.isPackageIgnored("com.netflix.mediaclient", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && LyricsPackageFilter.isPackageIgnored("com.zhiliaoapp.musically", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && LyricsPackageFilter.isPackageIgnored("com.ss.android.ugc.trill", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && LyricsPackageFilter.isPackageIgnored("com.instagram.android", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && LyricsPackageFilter.isPackageIgnored("au.com.shiftyjelly.pocketcasts", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES),
+     "Default ignored list blocks Chrome, Samsung Internet, Netflix, TikTok, Instagram, and Pocket Casts");
+
+   check(!LyricsPackageFilter.isPackageIgnored("com.google.android.youtube", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && !LyricsPackageFilter.isPackageIgnored("app.revanced.android.youtube", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && !LyricsPackageFilter.isPackageIgnored("com.google.android.apps.youtube.music", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && !LyricsPackageFilter.isPackageIgnored("app.revanced.android.apps.youtube.music", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && !LyricsPackageFilter.isPackageIgnored("com.soundcloud.android", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && !LyricsPackageFilter.isPackageIgnored("org.schabi.newpipe", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && !LyricsPackageFilter.isPackageIgnored("com.spotify.music", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && !LyricsPackageFilter.isPackageIgnored("com.apple.android.music", LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES),
+     "Default ignored list allows YouTube, ReVanced, YT Music, SoundCloud, NewPipe, Spotify, and Apple Music");
+
+   check(LyricsPackageFilter.classifySourceProfile("com.google.android.youtube") == LyricsPackageFilter.SourceProfile.VIDEO_UGC
+       && LyricsPackageFilter.classifySourceProfile("app.revanced.android.youtube") == LyricsPackageFilter.SourceProfile.VIDEO_UGC
+       && LyricsPackageFilter.classifySourceProfile("com.soundcloud.android") == LyricsPackageFilter.SourceProfile.VIDEO_UGC
+       && LyricsPackageFilter.classifySourceProfile("com.google.android.apps.youtube.music") == LyricsPackageFilter.SourceProfile.HYBRID_MUSIC_VIDEO
+       && LyricsPackageFilter.classifySourceProfile("app.revanced.android.apps.youtube.music") == LyricsPackageFilter.SourceProfile.HYBRID_MUSIC_VIDEO
+       && LyricsPackageFilter.classifySourceProfile("com.spotify.music") == LyricsPackageFilter.SourceProfile.STRUCTURED_AUDIO,
+     "SourceProfile accurately separates VIDEO_UGC, HYBRID_MUSIC_VIDEO, and STRUCTURED_AUDIO");
+
+   check(LyricsPackageFilter.shouldSkipLyricsSession("com.spotify.music", 0L, LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && LyricsPackageFilter.shouldSkipLyricsSession("com.google.android.youtube", 26L * 60_000L, LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && !LyricsPackageFilter.shouldSkipLyricsSession("com.spotify.music", 35L * 60_000L, LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES)
+       && !LyricsPackageFilter.shouldSkipLyricsSession("com.google.android.youtube", 240_000L, LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES),
+     "shouldSkipLyricsSession blocks livestreams (<=0ms) and VIDEO_UGC >25m while allowing long classical/prog Spotify tracks");
+
+   ConfigManager.Config igCfg = new ConfigManager.Config();
+   check(igCfg.ignoredLyricsPackages.size() == LyricsPackageFilter.DEFAULT_IGNORED_PACKAGES.size()
+       && !igCfg.ignoredLyricsPackagesCustomized,
+     "Config initializes with DEFAULT_IGNORED_PACKAGES");
+   igCfg.setIgnoredLyricsPackage("com.google.android.youtube", true);
+   igCfg.setIgnoredLyricsPackage("com.android.chrome", false);
+   check(LyricsPackageFilter.isPackageIgnored("com.google.android.youtube", igCfg.ignoredLyricsPackages)
+       && !LyricsPackageFilter.isPackageIgnored("com.android.chrome", igCfg.ignoredLyricsPackages),
+     "Config toggles ignored packages per user selection");
+   ConfigManager.Config igRt = ConfigManager.Config.fromJsonString(igCfg.toJsonString());
+   check(igRt.ignoredLyricsPackagesCustomized
+       && LyricsPackageFilter.isPackageIgnored("com.google.android.youtube", igRt.ignoredLyricsPackages)
+       && !LyricsPackageFilter.isPackageIgnored("com.android.chrome", igRt.ignoredLyricsPackages),
+     "Custom ignored packages survive JSON round-trip");
+   igRt.clearIgnoredLyricsPackages();
+   ConfigManager.Config emptyRt = ConfigManager.Config.fromJsonString(igRt.toJsonString());
+   check(emptyRt.ignoredLyricsPackagesCustomized && emptyRt.ignoredLyricsPackages.isEmpty(),
+     "Explicitly cleared ignored packages list stays empty instead of refilling defaults");
+   emptyRt.resetIgnoredLyricsPackagesToDefault();
+   ConfigManager.Config resetRt = ConfigManager.Config.fromJsonString(emptyRt.toJsonString());
+   check(!resetRt.ignoredLyricsPackagesCustomized
+       && LyricsPackageFilter.isPackageIgnored("com.android.chrome", resetRt.ignoredLyricsPackages)
+       && !LyricsPackageFilter.isPackageIgnored("com.google.android.youtube", resetRt.ignoredLyricsPackages),
+     "resetIgnoredLyricsPackagesToDefault restores factory list across round-trip");
+   ConfigManager.Config legacyNoIgnored = ConfigManager.Config.fromJsonString("{\\\"masterEnabled\\\":true}");
+   check(LyricsPackageFilter.isPackageIgnored("com.android.chrome", legacyNoIgnored.ignoredLyricsPackages),
+     "Legacy JSON missing ignoredLyricsPackages still gets default ignored list");
+
+   // Metadata Sanitizer cases
+   LyricsMetadataSanitizer.SanitizedQuery qWeeknd = LyricsMetadataSanitizer.sanitize(
+     "TheWeekndVEVO", "The Weeknd - Blinding Lights (Official Video) [4K]", "", "com.google.android.youtube");
+   check("The Weeknd".equals(qWeeknd.cleanArtist)
+       && "Blinding Lights".equals(qWeeknd.cleanTitle)
+       && qWeeknd.wasSplitFromTitle,
+     "Sanitizer splits VEVO channel and strips Official Video + 4K: " + qWeeknd.cleanArtist + " / " + qWeeknd.cleanTitle);
+
+   LyricsMetadataSanitizer.SanitizedQuery qDaft = LyricsMetadataSanitizer.sanitize(
+     "SomeUploader", "Daft Punk - Instant Crush (Video Oficial) ft. Julian Casablancas", "", "com.google.android.youtube");
+   check("Daft Punk".equals(qDaft.cleanArtist)
+       && "Instant Crush ft. Julian Casablancas".equals(qDaft.cleanTitle)
+       && "Instant Crush".equals(qDaft.coreTitle)
+       && qDaft.wasSplitFromTitle,
+     "Sanitizer strips Video Oficial cleanly and removes ft. Julian Casablancas in coreTitle");
+
+   LyricsMetadataSanitizer.SanitizedQuery qTopic = LyricsMetadataSanitizer.sanitize(
+     "Christopher Larkin - Topic", "Greenpath", "", "com.google.android.apps.youtube.music");
+   check("Christopher Larkin".equals(qTopic.cleanArtist)
+       && "Greenpath".equals(qTopic.cleanTitle)
+       && !qTopic.wasSplitFromTitle,
+     "Sanitizer strips ' - Topic' from YT Music artist");
+
+   LyricsMetadataSanitizer.SanitizedQuery qHyphen = LyricsMetadataSanitizer.sanitize(
+     "TaylorSwiftVEVO", "Taylor Swift - Anti-Hero (Official Music Video)", "", "com.google.android.youtube");
+   check("Taylor Swift".equals(qHyphen.cleanArtist)
+       && "Anti-Hero".equals(qHyphen.cleanTitle),
+     "Sanitizer preserves internal hyphen in 'Anti-Hero'");
+
+   LyricsMetadataSanitizer.SanitizedQuery qBands = LyricsMetadataSanitizer.sanitize(
+     "TV Girl", "Lovers Rock", "", "com.google.android.youtube");
+   LyricsMetadataSanitizer.SanitizedQuery qHige = LyricsMetadataSanitizer.sanitize(
+     "Official Hige Dandism", "Pretender", "", "com.google.android.youtube");
+   LyricsMetadataSanitizer.SanitizedQuery qBlink = LyricsMetadataSanitizer.sanitize(
+     "Blink-182", "Spider-Man (Into the Spider-Verse)", "", "com.google.android.youtube");
+   check("TV Girl".equals(qBands.cleanArtist)
+       && "Official Hige Dandism".equals(qHige.cleanArtist)
+       && "Blink-182".equals(qBlink.cleanArtist)
+       && "Spider-Man (Into the Spider-Verse)".equals(qBlink.cleanTitle),
+     "Sanitizer protects 'TV Girl', 'Official Hige Dandism', 'Blink-182', and 'Spider-Man'");
+
+   LyricsMetadataSanitizer.SanitizedQuery qEsPt = LyricsMetadataSanitizer.sanitize(
+     "LuisFonsiVEVO", "Despacito (Letra / Lyrics) [Video Oficial] (Clipe Oficial) (Sub Español) #shorts", "", "com.google.android.youtube");
+   check("Luis Fonsi".equals(qEsPt.cleanArtist)
+       && "Despacito".equals(qEsPt.cleanTitle),
+     "Sanitizer removes ES/PT video, lyric, sub, and #shorts noise cleanly");
+
+   LyricsMetadataSanitizer.SanitizedQuery qSpotify = LyricsMetadataSanitizer.sanitize(
+     "Queen", "Bohemian Rhapsody", "A Night at the Opera", "com.spotify.music");
+   LyricsMetadataSanitizer.SanitizedQuery qAcoustic = LyricsMetadataSanitizer.sanitize(
+     "Coldplay", "Hymn For The Weekend (Acoustic)", "", "com.spotify.music");
+   check("Queen".equals(qSpotify.cleanArtist)
+       && "Bohemian Rhapsody".equals(qSpotify.cleanTitle)
+       && "Coldplay".equals(qAcoustic.cleanArtist)
+       && "Hymn For The Weekend (Acoustic)".equals(qAcoustic.cleanTitle)
+       && "Hymn For The Weekend".equals(qAcoustic.coreTitle),
+     "STRUCTURED_AUDIO preserves clean Spotify titles and keeps (Acoustic) in cleanTitle");
+
+   // LrclibClient.selectBestCandidate ranking & anti-false-positive verification
+   org.json.JSONArray cands = new org.json.JSONArray(
+     "[{\\\"trackName\\\":\\\"Blinding Lights\\\",\\\"artistName\\\":\\\"The Weeknd\\\",\\\"duration\\\":200,\\\"instrumental\\\":false,\\\"syncedLyrics\\\":\\\"\\\",\\\"plainLyrics\\\":\\\"Ooh I'm blinded by the lights\\\\nNo I can't sleep\\\"},"
+     + "{\\\"trackName\\\":\\\"Blinding Lights\\\",\\\"artistName\\\":\\\"The Weeknd\\\",\\\"duration\\\":218,\\\"instrumental\\\":false,\\\"syncedLyrics\\\":\\\"[00:05.00] Ooh I'm blinded by the lights\\\",\\\"plainLyrics\\\":\\\"Ooh\\\"},"
+     + "{\\\"trackName\\\":\\\"Blinding Lights (Extended Club Remix)\\\",\\\"artistName\\\":\\\"The Weeknd\\\",\\\"duration\\\":320,\\\"instrumental\\\":false,\\\"syncedLyrics\\\":\\\"[00:10.00] Extended remix\\\",\\\"plainLyrics\\\":\\\"Remix\\\"}]"
+   );
+   LrclibClient.CandidateMatch bestUgc = LrclibClient.selectBestCandidate(
+     cands, "Blinding Lights", "The Weeknd", 200, LyricsPackageFilter.SourceProfile.VIDEO_UGC, true);
+   check(bestUgc.found && !bestUgc.syncedLyrics.isEmpty() && Math.abs(bestUgc.durationSec - 218.0) < 0.5,
+     "selectBestCandidate prioritizes syncedLyrics over plainLyrics and accepts 18s diff in VIDEO_UGC");
+
+   org.json.JSONArray remixOnly = new org.json.JSONArray(
+     "[{\\\"trackName\\\":\\\"Blinding Lights\\\",\\\"artistName\\\":\\\"The Weeknd\\\",\\\"duration\\\":320,\\\"instrumental\\\":false,\\\"syncedLyrics\\\":\\\"[00:10.00] Remix\\\",\\\"plainLyrics\\\":\\\"Remix\\\"}]"
+   );
+   check(!LrclibClient.selectBestCandidate(
+       remixOnly, "Blinding Lights", "The Weeknd", 200, LyricsPackageFilter.SourceProfile.VIDEO_UGC, true).found,
+     "selectBestCandidate rejects 120s duration mismatch even in VIDEO_UGC");
+
+   org.json.JSONArray falsePos = new org.json.JSONArray(
+     "[{\\\"trackName\\\":\\\"Completely Different Song\\\",\\\"artistName\\\":\\\"Other Artist\\\",\\\"duration\\\":200,\\\"instrumental\\\":false,\\\"syncedLyrics\\\":\\\"[00:05.00] Wrong lyrics\\\",\\\"plainLyrics\\\":\\\"Wrong\\\"}]"
+   );
+   check(!LrclibClient.selectBestCandidate(
+       falsePos, "Blinding Lights", "The Weeknd", 200, LyricsPackageFilter.SourceProfile.VIDEO_UGC, true).found,
+     "selectBestCandidate rejects false positive mismatched title/artist");
+
+   org.json.JSONArray plainOnlyArr = new org.json.JSONArray(
+     "[{\\\"trackName\\\":\\\"Greenpath\\\",\\\"artistName\\\":\\\"Christopher Larkin\\\",\\\"duration\\\":180,\\\"instrumental\\\":false,\\\"syncedLyrics\\\":\\\"\\\",\\\"plainLyrics\\\":\\\"Line 1\\\\nLine 2\\\"}]"
+   );
+   check(!LrclibClient.selectBestCandidate(
+       plainOnlyArr, "Greenpath", "Christopher Larkin", 180, LyricsPackageFilter.SourceProfile.HYBRID_MUSIC_VIDEO, false).found
+       && LrclibClient.selectBestCandidate(
+       plainOnlyArr, "Greenpath", "Christopher Larkin", 180, LyricsPackageFilter.SourceProfile.HYBRID_MUSIC_VIDEO, true).found,
+     "selectBestCandidate respects allowPlainLyricsFallback flag");
+
+   // Cross-app LyricsCache reuse (YouTube 202s vs Spotify 200s) + VIDEO_UGC /api/search flow
+   java.io.File crossTmp = java.nio.file.Files.createTempDirectory("lrclib-ugc-").toFile();
+   android.content.Context crossCtx = new android.content.Context();
+   crossCtx.setCacheDir(crossTmp);
+   final int[] ugcCalls = new int[]{0};
+   final String[] lastUgcUrl = new String[]{""};
+   LrclibClient.Clock ugcClock = new LrclibClient.Clock() {
+    @Override public long elapsedRealtime() { return 60_000L; }
+    @Override public long currentTimeMillis() { return 1_700_000_000_000L; }
+   };
+   LrclibClient.HttpTransport ugcTransport = new LrclibClient.HttpTransport() {
+    @Override public LrclibClient.HttpResponse get(String url, String userAgent) {
+     ugcCalls[0]++;
+     lastUgcUrl[0] = url;
+     if (url.contains("/api/search")) {
+      return new LrclibClient.HttpResponse(200,
+        "[{\\\"trackName\\\":\\\"Blinding Lights\\\",\\\"artistName\\\":\\\"The Weeknd\\\",\\\"duration\\\":200,\\\"instrumental\\\":false,\\\"syncedLyrics\\\":\\"[00:02.00] I've been tryna call\\\",\\\"plainLyrics\\\":\\\"I've been tryna call\\\"}]");
+     }
+     return new LrclibClient.HttpResponse(404, "");
+    }
+   };
+   try {
+    LrclibClient.resetForTests(ugcClock, ugcTransport);
+    LrclibClient.FetchResult ytRes = LrclibClient.fetchBlocking(
+      crossCtx, "TheWeekndVEVO", "The Weeknd - Blinding Lights (Official Video) [4K]", "", 202_000L, "com.google.android.youtube");
+    check(ytRes.found && !ytRes.transientError && ugcCalls[0] == 1 && lastUgcUrl[0].contains("/api/search"),
+      "VIDEO_UGC routes directly to /api/search with cleaned title/artist in 1 HTTP request");
+    LrclibClient.FetchResult spRes = LrclibClient.fetchBlocking(
+      crossCtx, "The Weeknd", "Blinding Lights", "After Hours", 200_000L, "com.spotify.music");
+    check(spRes.found && ugcCalls[0] == 1,
+      "Spotify 200s reuses YouTube 202s sanitized LyricsCache entry with 0 extra HTTP requests");
+   } finally {
+    LrclibClient.resetForTests(null, null);
+   }
+
+   // Ignored Apps I18n key parity across EN / ES / PT
+   String[] ignoredI18nKeys = new String[]{
+     "lyrics_ignored_apps_title", "lyrics_ignored_apps_count", "lyrics_ignored_screen_desc",
+     "lyrics_ignored_search_hint", "lyrics_ignored_search_clear_cd", "lyrics_ignored_reset_btn",
+     "lyrics_ignored_add_btn", "lyrics_ignored_loading", "lyrics_ignored_empty_search",
+     "lyrics_ignored_uninstalled_header", "lyrics_ignored_uninstalled_sub",
+     "lyrics_ignored_add_title", "lyrics_ignored_add_desc", "lyrics_ignored_add_hint",
+     "lyrics_ignored_add_confirm", "lyrics_ignored_add_invalid", "lyrics_ignored_added_toast",
+     "lyrics_ignored_reset_title", "lyrics_ignored_reset_msg", "lyrics_ignored_reset_confirm",
+     "lyrics_ignored_reset_toast"
+   };
+   String[] langs = new String[]{I18n.LANG_EN, I18n.LANG_ES, I18n.LANG_PT};
+   String[] diagLangs = new String[]{I18n.LANG_EN, I18n.LANG_ES, I18n.LANG_PT};
+   for (String lang : diagLangs) {
+    I18n.setLanguage(null, lang);
+    for (String k : ignoredI18nKeys) {
+     String v = I18n.get(null, k);
+     check(v != null && !v.isEmpty() && !k.equals(v),
+       "I18n[" + lang + "] provides translation for " + k);
+    }
+   }
+  }
+
+  // 22. DiagnosticsReportSanitizer, DiagnosticsUploader cooldown & I18n parity
+  {
+   String rawReport = "  === NowBarColor Diagnostics ===\\r\\n"
+     + "Device: samsung SM-S928B\\r\\n"
+     + "Android: 16 (SDK 36)\\r\\n"
+     + "Running Targets:\\r\\n"
+     + "  - com.android.systemui (pid=16325, state=UP_TO_DATE, ver=8)\\r\\n"
+     + "  - com.samsung.android.app.aodservice (pid=5367, state=UP_TO_DATE, ver=8)\\r\\n"
+     + "  - com.example.extra (pid=22201)\\r\\n";
+   String cleaned = DiagnosticsReportSanitizer.sanitizeReport(rawReport);
+   check(DiagnosticsReportSanitizer.isValidDiagnosticsReport(cleaned)
+       && !cleaned.contains("pid=16325")
+       && !cleaned.contains("pid=5367")
+       && !cleaned.contains("pid=22201")
+       && cleaned.contains("(state=UP_TO_DATE, ver=8)")
+       && !cleaned.contains("\\r"),
+     "sanitizeReport strips ephemeral PIDs and normalizes line endings cleanly");
+
+   check(!DiagnosticsReportSanitizer.isValidDiagnosticsReport(null)
+       && !DiagnosticsReportSanitizer.isValidDiagnosticsReport("")
+       && !DiagnosticsReportSanitizer.isValidDiagnosticsReport("Device: Pixel\\nAndroid: 16")
+       && !DiagnosticsReportSanitizer.isValidDiagnosticsReport("=== NowBarColor Diagnostics ==="),
+     "isValidDiagnosticsReport rejects null, empty, or incomplete reports");
+
+   StringBuilder longReport = new StringBuilder("=== NowBarColor Diagnostics ===\\nDevice: samsung\\nAndroid: 16\\n");
+   while (longReport.length() <= DiagnosticsReportSanitizer.MAX_REPORT_CHARS + 500) {
+    longReport.append("1234567890");
+   }
+   check(DiagnosticsReportSanitizer.sanitizeReport(longReport.toString()).length() == DiagnosticsReportSanitizer.MAX_REPORT_CHARS,
+     "sanitizeReport truncates reports exceeding MAX_REPORT_CHARS");
+
+   StringBuilder longNote = new StringBuilder();
+   for (int i = 0; i < 600; i++) longNote.append('x');
+   String sanNote = DiagnosticsReportSanitizer.sanitizeNote("  Line1\\n\\n\\n\\nLine2 " + longNote + "  ");
+   check(DiagnosticsReportSanitizer.MAX_NOTE_CHARS == 500
+       && sanNote.length() == DiagnosticsReportSanitizer.MAX_NOTE_CHARS
+       && !sanNote.contains("\\n\\n\\n"),
+     "sanitizeNote collapses excessive newlines and caps at MAX_NOTE_CHARS (500)");
+
+   String trickyPayload = DiagnosticsReportSanitizer.buildJsonPayload(
+     "=== NowBarColor Diagnostics ===\\nDevice: \\"Test\\"\\\\Path\\tTab\\u0007\\nAndroid: 16",
+     "Capsule \\"Media\\"\\\\fail",
+     "3.1.0");
+   check(trickyPayload.contains("\\\\\\\"Test\\\\\\\"\\\\\\\\Path\\\\tTab\\\\u0007"),
+     "buildJsonPayload escapes quotes, backslashes, tabs, and control chars");
+   org.json.JSONObject parsedPayload = new org.json.JSONObject(trickyPayload);
+   check(parsedPayload.optString("appVersion", "").equals("3.1.0")
+       && parsedPayload.optString("note", "").equals("Capsule \\"Media\\"\\\\fail")
+       && parsedPayload.optString("report", "").contains("Device: \\"Test\\"\\\\Path"),
+     "buildJsonPayload produces strict valid JSON round-trippable back to fields");
+
+   check("https://nowbar-diag.tavataan.workers.dev/report".equals(DiagnosticsUploader.DIAGNOSTICS_ENDPOINT_URL)
+       && DiagnosticsUploader.isEndpointConfigured(DiagnosticsUploader.DIAGNOSTICS_ENDPOINT_URL)
+       && !DiagnosticsUploader.isEndpointConfigured("https://TU-WORKER.workers.dev/report")
+       && !DiagnosticsUploader.isEndpointConfigured(""),
+     "DiagnosticsUploader configures real Worker URL and rejects placeholder/empty URLs");
+
+   check(DiagnosticsUploader.COOLDOWN_MS == 21_600_000L,
+     "DiagnosticsUploader enforces a 6-hour cooldown between successful uploads");
+
+   final long[] upNow = new long[]{50_000L}; // Simulates uptime < 120s right after boot
+   final long[] upWall = new long[]{1_700_000_000_000L};
+   final int[] upCalls = new int[]{0};
+   final int[] upRespCode = new int[]{200};
+   final String[] upRetryAfter = new String[]{null};
+   final boolean[] upThrow = new boolean[]{false};
+   final boolean[] upThrowTimeout = new boolean[]{false};
+   final String[] lastSentBody = new String[]{""};
+   final String[] lastSentUa = new String[]{""};
+   DiagnosticsUploader.Clock fakeUpClock = new DiagnosticsUploader.Clock() {
+    @Override public long elapsedRealtime() { return upNow[0]; }
+    @Override public long currentTimeMillis() { return upWall[0]; }
+   };
+   DiagnosticsUploader.HttpTransport fakeUpTransport = new DiagnosticsUploader.HttpTransport() {
+    @Override public DiagnosticsUploader.HttpResponse postJson(String url, String body, String ua) throws Exception {
+     upCalls[0]++;
+     lastSentBody[0] = body;
+     lastSentUa[0] = ua;
+     if (upThrowTimeout[0]) throw new java.net.SocketTimeoutException("read timed out");
+     if (upThrow[0]) throw new java.io.IOException("offline");
+     return new DiagnosticsUploader.HttpResponse(upRespCode[0], upRetryAfter[0], "{}");
+    }
+   };
+   try {
+    DiagnosticsUploader.resetForTests(fakeUpClock, fakeUpTransport);
+
+    check(DiagnosticsUploader.getCooldownRemainingSeconds() == 0,
+      "No cooldown active before first upload even when uptime < 120s");
+
+    DiagnosticsUploader.UploadResult rPlaceholder = DiagnosticsUploader.uploadBlocking(
+      "https://TU-WORKER.workers.dev/report", cleaned, "note", "3.1.0", "UA");
+    check(rPlaceholder.status == DiagnosticsUploader.Status.NOT_CONFIGURED && upCalls[0] == 0,
+      "Placeholder endpoint rejected locally without network call");
+
+    DiagnosticsUploader.UploadResult rBad = DiagnosticsUploader.uploadBlocking(
+      DiagnosticsUploader.DIAGNOSTICS_ENDPOINT_URL, "bad report", "", "3.1.0", "UA");
+    check(rBad.status == DiagnosticsUploader.Status.INVALID_REPORT && upCalls[0] == 0,
+      "Invalid report rejected locally without network call");
+
+    DiagnosticsUploader.UploadResult rSuccess = DiagnosticsUploader.uploadBlocking(
+      DiagnosticsUploader.DIAGNOSTICS_ENDPOINT_URL, cleaned, "Media broken", "3.1.0",
+      "NowBarColor/3.1.0 (https://github.com/TAVATAAN/OneUI-Now-Bar-Color)");
+    check(rSuccess.status == DiagnosticsUploader.Status.SUCCESS
+        && upCalls[0] == 1
+        && !DiagnosticsUploader.isInFlight()
+        && lastSentUa[0].startsWith("NowBarColor/3.1.0")
+        && lastSentBody[0].contains("Media broken")
+        && !lastSentBody[0].contains("pid=16325"),
+      "First upload succeeds, sends sanitized payload + User-Agent, and clears inFlight");
+
+    upNow[0] += 30_000L; // +30s -> 21570s remaining (6h - 30s)
+    upWall[0] += 30_000L;
+    DiagnosticsUploader.UploadResult rCool = DiagnosticsUploader.uploadBlocking(
+      DiagnosticsUploader.DIAGNOSTICS_ENDPOINT_URL, cleaned, "", "3.1.0", "UA");
+    check(rCool.status == DiagnosticsUploader.Status.COOLDOWN
+        && rCool.remainingCooldownSeconds == 21_570L
+        && DiagnosticsUploader.getCooldownRemainingSeconds() == 21_570
+        && upCalls[0] == 1,
+      "DiagnosticsUploader blocks repeat upload before 6h with exact remaining cooldown");
+
+    upNow[0] += 21_570_000L; // total 6h elapsed -> cooldown cleared
+    upWall[0] += 21_570_000L;
+    upRespCode[0] = 429;
+    upRetryAfter[0] = "45";
+    DiagnosticsUploader.UploadResult r429 = DiagnosticsUploader.uploadBlocking(
+      DiagnosticsUploader.DIAGNOSTICS_ENDPOINT_URL, cleaned, "", "3.1.0", "UA");
+    check(r429.status == DiagnosticsUploader.Status.RATE_LIMITED
+        && r429.remainingCooldownSeconds == 45L
+        && upCalls[0] == 2,
+      "HTTP 429 after 6h cooldown returns RATE_LIMITED and parses Retry-After");
+
+    upNow[0] += 45_000L;
+    upWall[0] += 45_000L;
+    upThrow[0] = true;
+    DiagnosticsUploader.UploadResult rNet = DiagnosticsUploader.uploadBlocking(
+      DiagnosticsUploader.DIAGNOSTICS_ENDPOINT_URL, cleaned, "", "3.1.0", "UA");
+    check(rNet.status == DiagnosticsUploader.Status.NETWORK_ERROR
+        && !DiagnosticsUploader.isInFlight()
+        && DiagnosticsUploader.getCooldownRemainingSeconds() == 0
+        && upCalls[0] == 3,
+      "Offline IOException returns NETWORK_ERROR with 0s cooldown so retry works once online");
+
+    upThrow[0] = false;
+    upThrowTimeout[0] = true;
+    DiagnosticsUploader.UploadResult rTimeout = DiagnosticsUploader.uploadBlocking(
+      DiagnosticsUploader.DIAGNOSTICS_ENDPOINT_URL, cleaned, "", "3.1.0", "UA");
+    check(rTimeout.status == DiagnosticsUploader.Status.NETWORK_ERROR
+        && !DiagnosticsUploader.isInFlight()
+        && DiagnosticsUploader.getCooldownRemainingSeconds() == 30
+        && upCalls[0] == 4,
+      "SocketTimeoutException applies 30s anti-spam cooldown");
+
+    check("6h".equals(DiagnosticsUploader.formatCooldownRemaining(21_600L))
+        && "5h 59m".equals(DiagnosticsUploader.formatCooldownRemaining(21_540L))
+        && "45m".equals(DiagnosticsUploader.formatCooldownRemaining(2_700L))
+        && "12s".equals(DiagnosticsUploader.formatCooldownRemaining(12L))
+        && "1s".equals(DiagnosticsUploader.formatCooldownRemaining(0L)),
+      "formatCooldownRemaining formats hours, minutes, and seconds cleanly");
+   } finally {
+    DiagnosticsUploader.resetForTests(null, null);
+   }
+
+   check(DiagnosticsReportSanitizer.sanitizeReport(rawReport).contains("One UI:") == false,
+     "Sanitized sample starts clean");
+   check("8.5 (oneui=80500)".equals(DiagnosticsReportSanitizer.formatOneUiVersionSummary("80500", 170500))
+       && "9.0 (oneui=90000)".equals(DiagnosticsReportSanitizer.formatOneUiVersionSummary("90000", 0))
+       && "6.1.1 (oneui=60101)".equals(DiagnosticsReportSanitizer.formatOneUiVersionSummary("60101", 0))
+       && "8.5 (oneui=8.5)".equals(DiagnosticsReportSanitizer.formatOneUiVersionSummary("8.5", 0))
+       && "8.5 (sem=170500)".equals(DiagnosticsReportSanitizer.formatOneUiVersionSummary("", 170500))
+       && "<unavailable>".equals(DiagnosticsReportSanitizer.formatOneUiVersionSummary("", 0)),
+     "formatOneUiVersionSummary decodes ro.build.version.oneui and SEM_PLATFORM_INT accurately");
+
+   String[] diagSendKeys = new String[]{
+     "diag_send_btn", "diag_send_dialog_title", "diag_send_privacy_body",
+     "diag_send_note_hint", "diag_send_confirm", "diag_send_sending",
+     "diag_send_success", "diag_send_cooldown", "diag_send_rate_limited",
+     "diag_send_network_error", "diag_send_invalid", "diag_send_not_configured"
+   };
+   String[] diagLangs = new String[]{I18n.LANG_EN, I18n.LANG_ES, I18n.LANG_PT};
+   for (String lang : diagLangs) {
+    I18n.setLanguage(null, lang);
+    for (String k : diagSendKeys) {
+     String v = I18n.get(null, k);
+     check(v != null && !v.isEmpty() && !k.equals(v),
+       "I18n[" + lang + "] provides translation for " + k);
+    }
+   }
+  }
+
+  // 23. ClockPack tablet support: ProcessRestartGuard, NowBarApp scope evaluation & HookMap target matching
+  {
+   check(ProcessRestartGuard.isAodOrClockPackPackage(ProcessRestartGuard.PKG_AOD_SERVICE)
+       && ProcessRestartGuard.isAodOrClockPackPackage(ProcessRestartGuard.PKG_CLOCKPACK)
+       && ProcessRestartGuard.isSupportedTargetPackage(ProcessRestartGuard.PKG_CLOCKPACK),
+     "ProcessRestartGuard accepts com.samsung.android.app.clockpack as supported target");
+   AtomicBoolean guardCp = new AtomicBoolean(false);
+   check(ProcessRestartGuard.validate(
+       ProcessRestartGuard.ACTION_RESTART_PROCESS,
+       ProcessRestartGuard.PKG_CLOCKPACK, ProcessRestartGuard.PKG_CLOCKPACK,
+       ProcessRestartGuard.MODULE_PACKAGE, 10245, 10245,
+       19_850L, 20_000L, 10_000L, guardCp).allowed && guardCp.get(),
+     "ProcessRestartGuard authorizes valid restart for ClockPack target");
+
+   check(!NowBarApp.hasRequiredScopesForEnvironment(null, true)
+       && !NowBarApp.hasRequiredScopesForEnvironment(Arrays.asList(ProcessRestartGuard.PKG_AOD_SERVICE), true)
+       && !NowBarApp.hasRequiredScopesForEnvironment(Arrays.asList(ProcessRestartGuard.PKG_SYSTEMUI), true)
+       && NowBarApp.hasRequiredScopesForEnvironment(Arrays.asList(ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_AOD_SERVICE), true),
+     "NowBarApp requires SystemUI + AOD on phone builds with AOD_Service installed");
+   check(NowBarApp.hasRequiredScopesForEnvironment(Arrays.asList(ProcessRestartGuard.PKG_SYSTEMUI), false)
+       && NowBarApp.hasRequiredScopesForEnvironment(Arrays.asList(ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_CLOCKPACK), false)
+       && !NowBarApp.hasRequiredScopesForEnvironment(Arrays.asList(ProcessRestartGuard.PKG_CLOCKPACK), false),
+     "NowBarApp treats SystemUI scope as ready on ClockPack-only tablets lacking AOD_Service");
+
+   HookMap cpMap = new HookMap(HookMap.SCHEMA_VERSION, AodScanner.CLOCKPACK_PKG, 896597100L, "8.9.65.97", 555L,
+     "Base", "bind", "blur", "color", "Stack", "refresh",
+     "shape", "prog", "state", "exp", "setExp", "dark", "clear", "aodDrw",
+     "lockF", "dozF", "expF",
+     "Media", "fg", "blk", "Brief", "brBg", "brRst", "Grad", "gHide",
+     "SettingsHelper", "A", null);
+   HookMap cpRt = HookMap.fromJson(cpMap.toJson());
+   check(cpRt != null && cpRt.matchesTarget(AodScanner.CLOCKPACK_PKG, 896597100L, 555L)
+       && !cpRt.matchesTarget(AodScanner.AOD_PKG, 896597100L, 555L),
+     "HookMap matches ClockPack targetPkg strictly across JSON round-trip");
+   HookMap staleV14 = new HookMap(14, AodScanner.CLOCKPACK_PKG, 896597100L, "8.9.65.97", 555L,
+     "Base", "bind", "blur", "color", "Stack", "refresh",
+     "shape", "prog", "state", "exp", "setExp", "dark", "clear", "aodDrw",
+     "lockF", "dozF", "expF",
+     "Media", "fg", "blk", "Brief", "brBg", "brRst", "Grad", "gHide",
+     "SettingsHelper", null, null);
+   check(!staleV14.matchesTarget(AodScanner.CLOCKPACK_PKG, 896597100L, 555L),
+     "Old HookMap schema v14 cache invalidates cleanly for v15 rescan");
+
+   for (String lang : new String[]{I18n.LANG_EN, I18n.LANG_ES, I18n.LANG_PT}) {
+    I18n.setLanguage(null, lang);
+    String warn = I18n.get(null, "scope_missing_warn");
+    check(warn != null && warn.contains("ClockPack"),
+      "I18n[" + lang + "] scope_missing_warn mentions ClockPack");
+   }
+  }
+
+  // 24. Neon Border Stack Visibility Evaluator & 3-state NeonBorderController
+  {
+   // 24a. 6 stacked capsules at rest: #0 ANIMATING, #1..#5 STATIC (never DISABLED)
+   NeonStackVisibilityEvaluator.StackCardInput[] stack6 = new NeonStackVisibilityEvaluator.StackCardInput[6];
+   for (int i = 0; i < 6; i++) {
+    NeonStackVisibilityEvaluator.StackCardInput c = new NeonStackVisibilityEvaluator.StackCardInput();
+    c.childIndex = i;
+    c.featureEnabled = true;
+    c.attachedToWindow = true;
+    c.effectiveVisibility = 1.0f;
+    c.screenOn = true;
+    c.windowVisible = true;
+    c.viewVisible = true;
+    c.alpha = 1.0f;
+    float scale = (i == 0) ? 1.0f : (i == 1 ? 0.92f : 0.80f);
+    float ty = (i == 0) ? 0f : (i == 1 ? 10f : 14f);
+    c.setVisualBounds(0f, 0f, 600f, 160f, 0f, ty, scale, scale);
+    c.translationZ = (i == 0) ? 2.0f : (i == 1 ? 1.0f : 0.0f);
+    c.reportedTopCard = (i == 0);
+    stack6[i] = c;
+   }
+   NeonStackVisibilityEvaluator.evaluateStack(stack6, false);
+   check(stack6[0].resolvedDepth == 0
+       && stack6[0].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING,
+     "Resting 6-card stack puts front card in ANIMATING");
+   for (int i = 1; i < 6; i++) {
+    check(stack6[i].resolvedDepth >= 1
+        && stack6[i].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+      "Resting 6-card stack puts buried card #" + i + " in STATIC (not DISABLED)");
+   }
+   check(stack6[1].resolvedDepth == 1
+       && stack6[5].resolvedDepth == 2
+       && stack6[2].resolvedDepth == 5,
+     "Equal translationZ breaks ties by FrameLayout childIndex descending (#5 ahead of #2)");
+
+   // 24b. Rotate stack: card #3 moves to front (reportedTopCard + tz=2f), card #0 moves to back
+   stack6[0].reportedTopCard = false;
+   stack6[0].translationZ = 0.0f;
+   stack6[0].setVisualBounds(0f, 0f, 600f, 160f, 0f, 14f, 0.80f, 0.80f);
+   stack6[3].reportedTopCard = true;
+   stack6[3].translationZ = 2.0f;
+   stack6[3].setVisualBounds(0f, 0f, 600f, 160f, 0f, 0f, 1.0f, 1.0f);
+   NeonStackVisibilityEvaluator.evaluateStack(stack6, false);
+   check(stack6[3].resolvedDepth == 0
+       && stack6[3].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+       && stack6[0].resolvedDepth > 0
+       && stack6[0].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+     "Rotating card #3 to front switches #3 STATIC->ANIMATING and #0 ANIMATING->STATIC");
+
+   // 24c. Active swipe transition exposing #1 below dragged #0 while #2..#5 stay occluded
+   NeonStackVisibilityEvaluator.StackCardInput[] swipe6 = new NeonStackVisibilityEvaluator.StackCardInput[6];
+   for (int i = 0; i < 6; i++) {
+    swipe6[i] = new NeonStackVisibilityEvaluator.StackCardInput();
+    swipe6[i].childIndex = i;
+    swipe6[i].featureEnabled = true;
+    swipe6[i].attachedToWindow = true;
+    swipe6[i].effectiveVisibility = 1.0f;
+    swipe6[i].screenOn = true;
+    swipe6[i].windowVisible = true;
+    swipe6[i].viewVisible = true;
+    swipe6[i].alpha = 1.0f;
+   }
+   swipe6[0].reportedTopCard = true;
+   swipe6[0].translationZ = 2.0f;
+   swipe6[0].setVisualBounds(0f, 0f, 600f, 160f, 0f, -80f, 1.0f, 1.0f); // y = [-80 .. 80]
+   swipe6[1].translationZ = 1.0f;
+   swipe6[1].setVisualBounds(0f, 0f, 600f, 160f, 0f, 10f, 0.94f, 0.94f); // uncovered [80 .. 165]
+   for (int i = 2; i < 6; i++) {
+    swipe6[i].translationZ = 0.0f;
+    swipe6[i].setVisualBounds(30f, 10f, 570f, 150f, 0f, 0f, 0.90f, 0.90f); // fully covered by #0 U #1
+   }
+   NeonStackVisibilityEvaluator.evaluateStack(swipe6, true);
+   check(swipe6[0].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+       && swipe6[1].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING,
+     "Active swipe wakes both #0 and partially uncovered #1 to ANIMATING");
+   for (int i = 2; i < 6; i++) {
+    check(swipe6[i].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+      "Active swipe keeps covered card #" + i + " in STATIC");
+   }
+
+   // 24c2. Active swipe with depth 2 uncovered stays STATIC, and ACTION_UP swap freezes demoted card immediately
+   NeonStackVisibilityEvaluator.StackCardInput[] drag3 = new NeonStackVisibilityEvaluator.StackCardInput[3];
+   for (int i = 0; i < 3; i++) {
+    drag3[i] = new NeonStackVisibilityEvaluator.StackCardInput();
+    drag3[i].childIndex = i;
+    drag3[i].featureEnabled = true;
+    drag3[i].attachedToWindow = true;
+    drag3[i].effectiveVisibility = 1.0f;
+    drag3[i].screenOn = true;
+    drag3[i].windowVisible = true;
+    drag3[i].viewVisible = true;
+    drag3[i].alpha = 1.0f;
+   }
+   drag3[0].reportedTopCard = true;
+   drag3[0].translationZ = 2.0f;
+   drag3[0].setVisualBounds(0f, 0f, 600f, 160f, 0f, -120f, 1.0f, 1.0f);
+   drag3[1].translationZ = 1.0f;
+   drag3[1].setVisualBounds(0f, 0f, 600f, 160f, 0f, -20f, 0.94f, 0.94f);
+   drag3[2].translationZ = 0.0f;
+   drag3[2].setVisualBounds(0f, 0f, 600f, 160f, 0f, 90f, 0.80f, 0.80f);
+   NeonStackVisibilityEvaluator.evaluateStack(drag3, true);
+   check(drag3[0].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+       && drag3[1].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+       && drag3[2].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+     "Active drag wakes depth 0 and exposed depth 1 only; depth 2 back card always stays STATIC");
+
+   // Simulate ACTION_UP swapTopItemToBottomByTouch: #1 becomes depth 0, #2 becomes depth 1, old #0 becomes depth 2 (still uncovered)
+   drag3[0].reportedTopCard = false;
+   drag3[0].translationZ = 0.0f;
+   drag3[1].reportedTopCard = true;
+   drag3[1].translationZ = 2.0f;
+   drag3[2].translationZ = 1.0f;
+   NeonStackVisibilityEvaluator.evaluateStack(drag3, false);
+   check(drag3[1].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+       && drag3[2].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.STATIC
+       && drag3[0].resolvedState == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+     "ACTION_UP release freezes demoted depth 2 card to STATIC immediately even while uncovered mid-flight");
+   check(NeonStackVisibilityEvaluator.resolveCapsuleState(
+       true, false, true, 1.0f, false, false, true, false, true, true,
+       1.0f, 600, 160, 2, true, true) == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+     "Direct depth 2 query never resolves to ANIMATING even if marked exposed during transition");
+
+   // 24d. Alpha == 0f or viewVisibility != VISIBLE forced to STATIC
+   check(NeonStackVisibilityEvaluator.resolveCapsuleState(
+       true, false, true, 1.0f, false, false, true, false, true, true,
+       0.0f, 600, 160, 0, false, true) == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+     "Capsule with alpha==0f is forced to STATIC");
+   check(NeonStackVisibilityEvaluator.resolveCapsuleState(
+       true, false, true, 1.0f, false, false, true, false, true, false,
+       1.0f, 600, 160, 0, false, true) == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+     "Capsule with visibility!=VISIBLE is forced to STATIC");
+   check(NeonStackVisibilityEvaluator.resolveCapsuleState(
+       true, false, true, 1.0f, false, false, true, false, true, true,
+       1.0f, 0, 0, 0, false, true) == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+     "Capsule not yet laid out starts in ATTACHED_STATIC");
+
+   // 24e. SCREEN_OFF, AOD (hideOnAod=true/false), expanded, and detached states
+   check(NeonStackVisibilityEvaluator.resolveCapsuleState(
+       true, false, true, 1.0f, false, false, false, false, true, true,
+       1.0f, 600, 160, 0, false, true) == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+     "SCREEN_OFF forces ANIMATING card to STATIC");
+   check(NeonStackVisibilityEvaluator.resolveCapsuleState(
+       true, false, true, 1.0f, true, false, false, false, true, true,
+       1.0f, 600, 160, 0, false, true) == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+     "AOD with hideOnAod=false keeps Neon frozen in STATIC");
+   check(NeonStackVisibilityEvaluator.resolveCapsuleState(
+       true, false, true, 1.0f, true, true, false, false, true, true,
+       1.0f, 600, 160, 0, false, true) == NeonStackVisibilityEvaluator.NeonRenderState.DISABLED,
+     "AOD with hideOnAod=true disables Neon cleanly");
+   check(NeonStackVisibilityEvaluator.resolveCapsuleState(
+       true, true, true, 1.0f, false, false, true, false, true, true,
+       1.0f, 600, 160, 0, false, true) == NeonStackVisibilityEvaluator.NeonRenderState.DISABLED,
+     "Expanded capsule puts Neon in DISABLED");
+   check(NeonStackVisibilityEvaluator.resolveCapsuleState(
+       true, false, false, 1.0f, false, false, true, false, true, true,
+       1.0f, 600, 160, 0, false, true) == NeonStackVisibilityEvaluator.NeonRenderState.DISABLED,
+     "Detached capsule puts Neon in DISABLED");
+
+   // 24e2. shouldAnimateInStack for GIF backgrounds (works even when Neon Border featureEnabled=false)
+   NeonStackVisibilityEvaluator.StackCardInput[] gif3 = new NeonStackVisibilityEvaluator.StackCardInput[3];
+   for (int i = 0; i < 3; i++) {
+    gif3[i] = new NeonStackVisibilityEvaluator.StackCardInput();
+    gif3[i].childIndex = 2 - i;
+    gif3[i].translationZ = (2 - i) * 4.0f;
+    gif3[i].reportedTopCard = (i == 0);
+    gif3[i].featureEnabled = false;
+    gif3[i].attachedToWindow = true;
+    gif3[i].effectiveVisibility = 1.0f;
+    gif3[i].screenOn = true;
+    gif3[i].windowVisible = true;
+    gif3[i].viewVisible = true;
+    gif3[i].alpha = 1.0f;
+    gif3[i].setBounds(0f, i * 16f, 600f, 160f);
+   }
+   NeonStackVisibilityEvaluator.evaluateStack(gif3, false);
+   check(NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[0], true, false)
+       && !NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[1], true, false)
+       && !NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[2], true, false),
+     "At rest only frontmost GIF capsule animates even when Neon is disabled");
+   gif3[0].setBounds(0f, -110f, 600f, 160f);
+   NeonStackVisibilityEvaluator.evaluateStack(gif3, true);
+   check(NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[0], true, true)
+       && NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[1], true, true)
+       && !NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[2], true, true),
+     "During drag exposed 2nd GIF capsule animates while 3rd stays frozen");
+   gif3[0].setBounds(0f, 0f, 600f, 160f);
+   NeonStackVisibilityEvaluator.evaluateStack(gif3, false);
+   check(NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[0], true, false)
+       && !NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[1], true, false)
+       && !NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[2], true, false),
+     "After finger release 2nd GIF capsule stops animating immediately");
+   gif3[0].dozing = true;
+   NeonStackVisibilityEvaluator.evaluateStack(gif3, false);
+   check(!NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[0], true, false),
+     "GIF capsule freezes on AOD/dozing");
+   gif3[0].dozing = false;
+   NeonStackVisibilityEvaluator.evaluateStack(gif3, false);
+   check(!NeonStackVisibilityEvaluator.shouldAnimateInStack(gif3[0], false, false),
+     "shouldAnimateInStack returns false when gifFeatureEnabled is false");
+
+   // 24e3. shouldHideBuriedCardContent prevents bleed-through behind transparent front capsule
+   NeonStackVisibilityEvaluator.evaluateStack(gif3, false);
+   check(!NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[0], true, false)
+       && NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[1], true, false)
+       && NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[2], true, false),
+     "At rest behind transparent front card, depth 1 and depth 2 content are hidden while depth 0 stays visible");
+   gif3[0].setBounds(0f, -110f, 600f, 160f);
+   NeonStackVisibilityEvaluator.evaluateStack(gif3, true);
+   check(!NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[0], true, true)
+       && !NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[1], true, true)
+       && NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[2], true, true),
+     "During drag, incoming 2nd card content restores immediately while 3rd stays hidden");
+   gif3[0].setBounds(0f, 0f, 600f, 160f);
+   NeonStackVisibilityEvaluator.evaluateStack(gif3, false);
+   check(NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[1], true, false)
+       && NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[2], true, false),
+     "After release, buried cards hide content again");
+   gif3[0].dozing = true;
+   gif3[1].dozing = true;
+   check(!NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[0], true, false)
+       && NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[1], true, false),
+     "Buried card stays hidden on AOD/dozing while front card stays visible");
+   gif3[0].dozing = false;
+   gif3[1].dozing = false;
+   gif3[1].expanded = true;
+   check(!NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[1], true, false),
+     "Expanded card never hides content");
+   gif3[1].expanded = false;
+   check(!NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[0], false, false)
+       && !NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[1], false, false)
+       && !NeonStackVisibilityEvaluator.shouldHideBuriedCardContent(gif3[2], false, false),
+     "Opaque front card never hides buried card content");
+
+   // 24e4. OneUiThemePalette semantic tokens and theme resolution
+   check(OneUiThemePalette.resolveDarkTheme(OneUiThemePalette.THEME_SYSTEM, true)
+       && !OneUiThemePalette.resolveDarkTheme(OneUiThemePalette.THEME_SYSTEM, false)
+       && !OneUiThemePalette.resolveDarkTheme(OneUiThemePalette.THEME_LIGHT, true)
+       && OneUiThemePalette.resolveDarkTheme(OneUiThemePalette.THEME_DARK, false),
+     "OneUiThemePalette.resolveDarkTheme handles SYSTEM, LIGHT, and DARK modes");
+   OneUiThemePalette darkPal = OneUiThemePalette.dark();
+   OneUiThemePalette lightPal = OneUiThemePalette.light();
+   check(darkPal.isDark
+       && darkPal.windowBackground == 0xFF000000
+       && darkPal.cardSurface == 0xFF17171A
+       && darkPal.textPrimary == 0xFFFFFFFF,
+     "OneUiThemePalette.dark() preserves original dark mode tokens verbatim");
+   check(!lightPal.isDark
+       && lightPal.windowBackground == 0xFFF6F6F8
+       && lightPal.cardSurface == 0xFFFFFFFF
+       && lightPal.windowBackground != lightPal.cardSurface
+       && lightPal.textPrimary == 0xFF010102
+       && (lightPal.topScrimStart & 0x00FFFFFF) == 0x00F6F6F8
+       && (lightPal.topScrimEnd & 0x00FFFFFF) == 0x00F6F6F8
+       && lightPal.codeViewerBg != darkPal.codeViewerBg
+       && lightPal.winterSnowColor != 0xFFFFFFFF,
+     "OneUiThemePalette.light() defines One UI 8.5 light tokens and legible winter/code surfaces");
+   int sysBarMask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+       | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+   check(OneUiThemePalette.computeSystemBarsAppearance(true, sysBarMask) == 0
+       && OneUiThemePalette.computeSystemBarsAppearance(false, sysBarMask) == sysBarMask,
+     "OneUiThemePalette.computeSystemBarsAppearance sets light bars in Light Mode and clears in Dark Mode");
+
+   // 24e5. OneUiWindowLayoutSpec responsive breakpoints, pane metrics, height modes & I18n parity
+   OneUiWindowLayoutSpec phone = OneUiWindowLayoutSpec.fromDp(390, 844);
+   check(phone.sizeClass == OneUiWindowLayoutSpec.WindowSizeClass.COMPACT
+       && !phone.useNavigationRail
+       && !phone.alwaysExtendedRail
+       && !phone.showRailToggle
+       && phone.railWidthDp == 0
+       && phone.showBottomFloatingBar
+       && !phone.useTwoColumnGlobal
+       && !phone.useCatalogListDetail
+       && phone.singleColumnMaxWidthDp == 0
+       && phone.capsulePreviewMaxWidthDp == 0
+       && phone.dialogMaxWidthDp == 0
+       && !phone.useCompactHeaderOnly,
+     "390x844 phone resolves COMPACT with bottom floating bar and full header");
+
+   OneUiWindowLayoutSpec maxCompact = OneUiWindowLayoutSpec.fromDp(599, 900);
+   check(maxCompact.sizeClass == OneUiWindowLayoutSpec.WindowSizeClass.COMPACT
+       && !maxCompact.useNavigationRail
+       && maxCompact.showBottomFloatingBar,
+     "599x900 remains COMPACT at upper boundary");
+
+   OneUiWindowLayoutSpec minMedium = OneUiWindowLayoutSpec.fromDp(600, 900);
+   check(minMedium.sizeClass == OneUiWindowLayoutSpec.WindowSizeClass.MEDIUM
+       && minMedium.useNavigationRail
+       && minMedium.alwaysExtendedRail
+       && !minMedium.showRailToggle
+       && !minMedium.showBottomFloatingBar
+       && !minMedium.useTwoColumnGlobal
+       && !minMedium.useCatalogListDetail
+       && minMedium.railWidthDp == 148
+       && minMedium.singleColumnMaxWidthDp == 680
+       && minMedium.capsulePreviewMaxWidthDp >= 380 && minMedium.capsulePreviewMaxWidthDp <= 400
+       && minMedium.dialogMaxWidthDp == 460
+       && !minMedium.useCompactHeaderOnly,
+     "600x900 enters MEDIUM with compact always-extended Rail, single-column cap, capsule cap, and dialog cap");
+
+   OneUiWindowLayoutSpec maxMedium = OneUiWindowLayoutSpec.fromDp(839, 1100);
+   check(maxMedium.sizeClass == OneUiWindowLayoutSpec.WindowSizeClass.MEDIUM
+       && maxMedium.useNavigationRail
+       && maxMedium.alwaysExtendedRail
+       && !maxMedium.useTwoColumnGlobal
+       && !maxMedium.useCatalogListDetail,
+     "839x1100 portrait tablet remains MEDIUM");
+
+   OneUiWindowLayoutSpec minExpanded = OneUiWindowLayoutSpec.fromDp(840, 800);
+   OneUiWindowLayoutSpec dexWide = OneUiWindowLayoutSpec.fromDp(1280, 800);
+   check(minExpanded.sizeClass == OneUiWindowLayoutSpec.WindowSizeClass.EXPANDED
+       && minExpanded.useNavigationRail
+       && minExpanded.alwaysExtendedRail
+       && !minExpanded.showRailToggle
+       && !minExpanded.showBottomFloatingBar
+       && minExpanded.useTwoColumnGlobal
+       && minExpanded.useCatalogListDetail
+       && minExpanded.globalLeftPaneWidthDp >= 320 && minExpanded.globalLeftPaneWidthDp <= 400
+       && minExpanded.catalogListPaneWidthDp >= 300 && minExpanded.catalogListPaneWidthDp <= 360
+       && dexWide.sizeClass == OneUiWindowLayoutSpec.WindowSizeClass.EXPANDED
+       && dexWide.globalLeftPaneWidthDp >= 320 && dexWide.globalLeftPaneWidthDp <= 400
+       && dexWide.catalogListPaneWidthDp >= 300 && dexWide.catalogListPaneWidthDp <= 360
+       && !dexWide.useCompactHeaderOnly
+       && dexWide.expandedHeaderHeightDp >= 190 && dexWide.expandedHeaderHeightDp <= 290,
+     "840x800 and 1280x800 enter EXPANDED 2-col/list-detail with bounded pane and header metrics");
+
+   OneUiWindowLayoutSpec phoneLand = OneUiWindowLayoutSpec.fromDp(844, 390);
+   OneUiWindowLayoutSpec dexShort = OneUiWindowLayoutSpec.fromDp(700, 460);
+   OneUiWindowLayoutSpec medHeight = OneUiWindowLayoutSpec.fromDp(700, 550);
+   check(phoneLand.sizeClass == OneUiWindowLayoutSpec.WindowSizeClass.EXPANDED
+       && phoneLand.useCompactHeaderOnly
+       && phoneLand.headerMode == OneUiWindowLayoutSpec.HeaderMode.COMPACT_ONLY
+       && phoneLand.expandedHeaderHeightDp == 56
+       && dexShort.sizeClass == OneUiWindowLayoutSpec.WindowSizeClass.MEDIUM
+       && dexShort.useCompactHeaderOnly
+       && dexShort.expandedHeaderHeightDp == 56
+       && !medHeight.useCompactHeaderOnly
+       && medHeight.headerMode == OneUiWindowLayoutSpec.HeaderMode.REDUCED
+       && medHeight.expandedHeaderHeightDp >= 120 && medHeight.expandedHeaderHeightDp <= 160,
+     "Short landscape windows enforce compact-only header while 500-599dp uses reduced header");
+
+   check(!dexWide.differsStructurallyFrom(minExpanded)
+       && dexWide.differsStructurallyFrom(maxMedium)
+       && dexWide.differsStructurallyFrom(phoneLand),
+     "Structural resize detection distinguishes intra-class resize from class or compact-header flips");
+
+   String[] adaptiveKeys = new String[]{
+       "nav_tab_global", "nav_tab_capsules",
+       "tab_media_style", "tab_media_lyrics",
+       "enable_title", "sec_neon_border", "neon_enable_title", "finish_blur_desc",
+       "grad_info", "grad_info_vertical", "grad_color_start", "grad_color_end", "grad_rotate_cd"
+   };
+   String[] adaptiveLangs = new String[]{ I18n.LANG_EN, I18n.LANG_ES, I18n.LANG_PT };
+   String savedLangForAdaptive = I18n.getLanguage(null);
+   try {
+    for (String lang : adaptiveLangs) {
+     I18n.setLanguage(null, lang);
+     for (String k : adaptiveKeys) {
+      String val = I18n.get(null, k);
+      check(val != null && !val.isEmpty() && !val.equals(k),
+        "I18n key present for " + lang + ": " + k);
+     }
+     String blurDesc = I18n.get(null, "finish_blur_desc");
+     check(!blurDesc.contains("16px") && !blurDesc.contains("100px"),
+       "finish_blur_desc removes pixel range for " + lang);
+     String gStart = I18n.get(null, "grad_color_start");
+     String gEnd = I18n.get(null, "grad_color_end");
+     check(!gStart.contains("Gradient") && !gStart.contains("Degradado") && !gStart.contains("Gradiente")
+         && !gEnd.contains("Gradient") && !gEnd.contains("Degradado") && !gEnd.contains("Gradiente"),
+       "Gradient Start/End button labels omit 'Gradient' word in " + lang);
+    }
+   } finally {
+    I18n.setLanguage(null, savedLangForAdaptive);
+   }
+
+   // 24e6. Vertical vs Horizontal gradient config, JSON persistence, and CapsuleStyle orientation
+   ConfigManager.Config gradCfg = new ConfigManager.Config();
+   check(!gradCfg.gradientVertical, "gradientVertical defaults to false (horizontal)");
+   gradCfg.colorMode = ConfigManager.MODE_GRADIENT;
+   gradCfg.gradientVertical = true;
+   ConfigManager.CategoryConfig timerCat = gradCfg.getCategory(ConfigManager.CAT_TIMER_CLOCK);
+   timerCat.useCustomColor = true;
+   timerCat.customColorMode = ConfigManager.MODE_GRADIENT;
+   timerCat.customGradientVertical = false;
+   check(gradCfg.resolveGradientVerticalForCategory(ConfigManager.CAT_MEDIA)
+       && !gradCfg.resolveGradientVerticalForCategory(ConfigManager.CAT_TIMER_CLOCK),
+     "resolveGradientVerticalForCategory inherits global vertical and allows per-category horizontal override");
+
+   ConfigManager.Config gradRt = ConfigManager.Config.fromJsonString(gradCfg.toJsonString());
+   check(gradRt.gradientVertical
+       && !gradRt.getCategory(ConfigManager.CAT_TIMER_CLOCK).customGradientVertical,
+     "gradientVertical and customGradientVertical survive JSON round-trip");
+
+   View gradHorizView = new View();
+   CapsuleStyle.gradient(gradHorizView, 0xFF1477FF, 0xFF9D4EDD, false, 32f);
+   check(((GradientDrawable) gradHorizView.getBackground()).getOrientation() == GradientDrawable.Orientation.LEFT_RIGHT,
+     "Horizontal gradient configures LEFT_RIGHT orientation");
+
+   View gradVertView = new View();
+   CapsuleStyle.gradient(gradVertView, 0xFF1477FF, 0xFF9D4EDD, true, 32f);
+   GradientDrawable vertDrawable = (GradientDrawable) gradVertView.getBackground();
+   check(vertDrawable.getOrientation() == GradientDrawable.Orientation.TOP_BOTTOM,
+     "Vertical gradient configures TOP_BOTTOM orientation (Start Color on top, End Color on bottom)");
+   vertDrawable.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+   check(CapsuleStyle.needsGradientRepair(gradVertView), "CapsuleGradient detects external orientation mutation");
+   CapsuleStyle.gradient(gradVertView, 0xFF1477FF, 0xFF9D4EDD, true, 32f);
+   check(vertDrawable.getOrientation() == GradientDrawable.Orientation.TOP_BOTTOM
+       && !CapsuleStyle.needsGradientRepair(gradVertView),
+     "CapsuleStyle repairs orientation back to TOP_BOTTOM cleanly");
+
+   View gradBlurVertView = new View();
+   CapsuleStyle.glass(gradBlurVertView, 0x991477FF, 0x999D4EDD, true, 66, 32f, 1.0f, true);
+   check(gradBlurVertView.getForeground() instanceof GradientDrawable
+       && ((GradientDrawable) gradBlurVertView.getForeground()).getOrientation() == GradientDrawable.Orientation.TOP_BOTTOM,
+     "Color Blur 2-stop vertical gradient configures TOP_BOTTOM foreground orientation");
+
+   // 24e7. AppUpdateChecker parsing, semver comparison & I18n parity
+   AppUpdateChecker.UpdateInfo parsedUpd = AppUpdateChecker.parseLatestReleaseJson(
+     "{\\\"tag_name\\\":\\\"10-3.3.0\\\",\\\"name\\\":\\\"v3.3.0\\\",\\\"draft\\\":false,\\\"prerelease\\\":false,"
+     + "\\\"html_url\\\":\\\"https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/tag/10-3.3.0\\\"}");
+   check(parsedUpd != null
+       && "10-3.3.0".equals(parsedUpd.tagName)
+       && "3.3.0".equals(parsedUpd.versionName)
+       && parsedUpd.remoteVersionCode == 10
+       && parsedUpd.htmlUrl.endsWith("/tag/10-3.3.0"),
+     "AppUpdateChecker parses tag_name, versionName, remoteVersionCode, and trusted html_url");
+
+   AppUpdateChecker.UpdateInfo badUrlUpd = AppUpdateChecker.parseLatestReleaseJson(
+     "{\\\"tag_name\\\":\\\"10-3.3.0\\\",\\\"html_url\\\":\\\"https://evil.example.com/phish\\\"}");
+   check(badUrlUpd != null && AppUpdateChecker.FALLBACK_RELEASES_URL.equals(badUrlUpd.htmlUrl),
+     "AppUpdateChecker sanitizes untrusted html_url back to official releases URL");
+
+   check(AppUpdateChecker.parseLatestReleaseJson("{\\\"tag_name\\\":\\\"10-3.3.0\\\",\\\"draft\\\":true}") == null
+       && AppUpdateChecker.parseLatestReleaseJson("{\\\"tag_name\\\":\\\"10-3.3.0\\\",\\\"prerelease\\\":true}") == null,
+     "AppUpdateChecker ignores draft and prerelease entries");
+
+   check(AppUpdateChecker.isRemoteNewer(9, "3.2.0", parsedUpd)
+       && !AppUpdateChecker.isRemoteNewer(10, "3.3.0", parsedUpd)
+       && !AppUpdateChecker.isRemoteNewer(11, "3.4.0", parsedUpd)
+       && AppUpdateChecker.isRemoteNewer(9, "3.3.0", parsedUpd),
+     "AppUpdateChecker.isRemoteNewer compares semver first and falls back to versionCode on equal semver");
+
+   String[] updateKeys = new String[]{
+       "update_btn_cd", "update_dialog_title", "update_dialog_msg", "update_dialog_confirm"
+   };
+   String savedLangUpd = I18n.getLanguage(null);
+   try {
+    for (String lang : new String[]{ I18n.LANG_EN, I18n.LANG_ES, I18n.LANG_PT }) {
+     I18n.setLanguage(null, lang);
+     for (String k : updateKeys) {
+      String val = I18n.get(null, k);
+      check(val != null && !val.isEmpty() && !val.equals(k),
+        "Update I18n key present for " + lang + ": " + k);
+     }
+    }
+   } finally {
+    I18n.setLanguage(null, savedLangUpd);
+   }
+
+   // 24f. Integration: NowBarHook.refreshStackNeonVisibility + NeonBorderController + Choreographer + mFrozenPhase
+   Field fCfg = hookField("sConfig");
+   Field fScreen = hookField("sScreenOn");
+   Field fUser = hookField("sUserPresent");
+   Object prevCfg = fCfg.get(null);
+   boolean prevScreen = fScreen.getBoolean(null);
+   boolean prevUser = fUser.getBoolean(null);
+   Choreographer choreo = Choreographer.getInstance();
+   choreo.callbacks.clear();
+
+   try {
+    ConfigManager.Config nCfg = new ConfigManager.Config();
+    nCfg.masterEnabled = true;
+    nCfg.neonEnabled = true;
+    nCfg.neonFps = NeonBorderSpec.FPS_30;
+    nCfg.neonSpeed = 1.0f;
+    fCfg.set(null, nCfg);
+    fScreen.setBoolean(null, true);
+    fUser.setBoolean(null, false);
+
+    com.samsung.android.app.facewidget.utils.NowBarCardStackView stackView =
+      new com.samsung.android.app.facewidget.utils.NowBarCardStackView();
+    stackView.layout(0, 0, 600, 200);
+
+    com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView c0 =
+      new com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView();
+    c0.layout(0, 0, 600, 160);
+    c0.setTranslationZ(2.0f);
+
+    com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView c1 =
+      new com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView();
+    c1.layout(0, 0, 600, 160);
+    c1.setTranslationZ(1.0f);
+    c1.setTranslationY(10f);
+    c1.setScaleX(0.92f);
+    c1.setScaleY(0.92f);
+
+    com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView c2 =
+      new com.samsung.android.app.facewidget.presentation.NowBarOngoingCardView();
+    c2.layout(0, 0, 600, 160);
+    c2.setTranslationZ(0.0f);
+    c2.setTranslationY(14f);
+    c2.setScaleX(0.80f);
+    c2.setScaleY(0.80f);
+
+    stackView.addView(c0);
+    stackView.addView(c1);
+    stackView.addView(c2);
+    stackView.topCardOverride = c0;
+
+    InstanceTags.set(c0, "nb_last_category", ConfigManager.CAT_OTHER_ONGOING);
+    InstanceTags.set(c1, "nb_last_category", ConfigManager.CAT_OTHER_ONGOING);
+    InstanceTags.set(c2, "nb_last_category", ConfigManager.CAT_OTHER_ONGOING);
+    InstanceTags.set(c0, "nb_neon_surface", c0);
+    InstanceTags.set(c1, "nb_neon_surface", c1);
+    InstanceTags.set(c2, "nb_neon_surface", c2);
+
+    int[] nColors = new int[]{0xFF00E5FF, 0xFF2979FF};
+    NeonBorderController ctrl0 = NeonBorderController.attachOrUpdateWithResolver(
+      c0, false, 48f, -1, 0, 0, nColors, 1.0f, 6f, 65, 100, 110, 30, 1.0f, NowBarHook.getNeonStateResolver());
+    NeonBorderController ctrl1 = NeonBorderController.attachOrUpdateWithResolver(
+      c1, false, 48f, -1, 0, 0, nColors, 1.0f, 6f, 65, 100, 110, 30, 1.0f, NowBarHook.getNeonStateResolver());
+    NeonBorderController ctrl2 = NeonBorderController.attachOrUpdateWithResolver(
+      c2, false, 48f, -1, 0, 0, nColors, 1.0f, 6f, 65, 100, 110, 30, 1.0f, NowBarHook.getNeonStateResolver());
+
+    NowBarHook.refreshStackNeonVisibility(stackView);
+    check(ctrl0.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+        && ctrl0.isCallbackScheduled()
+        && ctrl1.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.STATIC
+        && !ctrl1.isCallbackScheduled()
+        && ctrl2.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.STATIC
+        && !ctrl2.isCallbackScheduled(),
+      "Front card runs ANIMATING with Choreographer; buried stack cards spawn in ATTACHED_STATIC");
+    check(ctrl1.getDrawable().isVisible() && ctrl1.getDrawable().getAlpha() == 255
+        && c1.getOverlay().contains(ctrl1.getDrawable())
+        && ctrl2.getDrawable().isVisible() && ctrl2.getDrawable().getAlpha() == 255
+        && c2.getOverlay().contains(ctrl2.getDrawable()),
+      "Buried stack cards retain visible attached NeonBorderDrawable in STATIC state");
+    check(choreo.pendingCount() == 1,
+      "Only 1 Choreographer frame callback pending for front card (expected 1, got " + choreo.pendingCount() + ")");
+
+    int c1InvBefore = c1.invalidations;
+    NowBarHook.refreshStackNeonVisibility(stackView);
+    check(c1.invalidations == c1InvBefore,
+      "Steady STATIC refresh triggers 0 redundant View invalidations");
+
+    long tNs = System.nanoTime();
+    choreo.dispatchNextFrame(tNs);
+    choreo.dispatchNextFrame(tNs + 40_000_000L);
+    choreo.dispatchNextFrame(tNs + 80_000_000L);
+    float frozenP = ctrl0.getFrozenPhase();
+    check(frozenP > 0.01f && Math.abs(ctrl1.getFrozenPhase()) < 0.0001f,
+      "Animating front card advances phase (" + frozenP + ") while STATIC card stays frozen");
+
+    // Rotate stack so c1 moves to depth 0 and c0 moves behind in STATIC
+    stackView.topCardOverride = c1;
+    c1.setTranslationZ(2.0f); c1.setTranslationY(0f); c1.setScaleX(1.0f); c1.setScaleY(1.0f);
+    c0.setTranslationZ(0.0f); c0.setTranslationY(14f); c0.setScaleX(0.80f); c0.setScaleY(0.80f);
+    NowBarHook.refreshStackNeonVisibility(stackView);
+    check(ctrl0.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.STATIC
+        && !ctrl0.isCallbackScheduled()
+        && Math.abs(ctrl0.getFrozenPhase() - frozenP) < 0.0001f
+        && ctrl0.getDrawable().getAlpha() == 255
+        && ctrl1.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+        && ctrl1.isCallbackScheduled()
+        && choreo.pendingCount() == 1,
+      "Swapping cards preserves c0 mFrozenPhase + visible static border and wakes c1 to ANIMATING");
+
+    // Promote c0 back after 5s gap: must resume from frozenP without phase jump
+    stackView.topCardOverride = c0;
+    c0.setTranslationZ(2.0f); c0.setTranslationY(0f); c0.setScaleX(1.0f); c0.setScaleY(1.0f);
+    c1.setTranslationZ(1.0f); c1.setTranslationY(10f); c1.setScaleX(0.92f); c1.setScaleY(0.92f);
+    NowBarHook.refreshStackNeonVisibility(stackView);
+    check(Math.abs(ctrl0.getDrawable().getPhase() - frozenP) < 0.001f,
+      "Resuming c0 starts cleanly from saved mFrozenPhase");
+    long resumeT = System.nanoTime() + 5_000_000_000L;
+    choreo.dispatchNextFrame(resumeT); // rebase first mismatched frame without jumping
+    check(Math.abs(ctrl0.getDrawable().getPhase() - frozenP) < 0.001f,
+      "First frame after long idle pause causes 0 phase jump");
+    choreo.dispatchNextFrame(resumeT + 40_000_000L);
+    float deltaAfter40Ms = (ctrl0.getDrawable().getPhase() - frozenP + 1.0f) % 1.0f;
+    check(deltaAfter40Ms > 0.005f && deltaAfter40Ms < 0.03f,
+      "Subsequent frame advances smoothly from mFrozenPhase (delta=" + deltaAfter40Ms + ")");
+
+    // 24g. Full swipe gesture (ACTION_MOVE drag -> ACTION_UP swapTopItemToBottomByTouch -> spring settle)
+    stackView.topCardOverride = c0;
+    c0.setTranslationZ(2.0f); c0.setTranslationY(0f); c0.setScaleX(1.0f); c0.setScaleY(1.0f);
+    c1.setTranslationZ(1.0f); c1.setTranslationY(10f); c1.setScaleX(0.92f); c1.setScaleY(0.92f);
+    c2.setTranslationZ(0.0f); c2.setTranslationY(14f); c2.setScaleX(0.80f); c2.setScaleY(0.80f);
+    NowBarHook.markStackTransitionActive(stackView, false);
+    NowBarHook.refreshStackNeonVisibility(stackView);
+
+    // Drag c0 upward uncovering c1 >10% and c2 >10%
+    NowBarHook.markStackTransitionActive(stackView, true);
+    c0.setTranslationY(-120f);
+    c1.setTranslationY(-20f);
+    c2.setTranslationY(95f);
+    NowBarHook.refreshStackNeonVisibility(stackView);
+    check(ctrl0.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+        && ctrl1.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+        && ctrl2.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.STATIC,
+      "During ACTION_MOVE drag, c0 & exposed c1 animate while 3rd card c2 stays STATIC");
+
+    choreo.dispatchNextFrame(resumeT + 80_000_000L);
+    choreo.dispatchNextFrame(resumeT + 120_000_000L);
+    float c0DragPhase = ctrl0.getFrozenPhase();
+    float c1DragPhase = ctrl1.getFrozenPhase();
+
+    // ACTION_UP swap: c1 promoted to depth 0, c2 to depth 1, c0 demoted to depth 2 while STILL above c1
+    stackView.topCardOverride = c1;
+    c1.setTranslationZ(2.0f);
+    c2.setTranslationZ(1.0f);
+    c0.setTranslationZ(0.0f);
+    NowBarHook.markStackTransitionSettling(stackView);
+    NowBarHook.refreshStackNeonVisibility(stackView);
+    check(ctrl1.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+        && Math.abs(ctrl1.getFrozenPhase() - c1DragPhase) < 0.0001f
+        && ctrl2.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.STATIC
+        && ctrl0.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.STATIC
+        && !ctrl0.isCallbackScheduled()
+        && Math.abs(ctrl0.getFrozenPhase() - c0DragPhase) < 0.0001f
+        && ctrl0.getDrawable().getAlpha() == 255
+        && c0.getOverlay().contains(ctrl0.getDrawable()),
+      "ACTION_UP immediately freezes demoted c0 at exact drag phase before traveling to 3rd slot while keeping c1 ANIMATING");
+
+    // Simulate underdamped spring overshoot & landing into 3rd slot: c0 must never flicker or re-invalidate
+    int c0StaticInvs = c0.invalidations;
+    c0.setTranslationY(-40f); c0.setScaleX(0.90f); c0.setScaleY(0.90f);
+    c1.setTranslationY(-5f); c1.setScaleX(0.98f); c1.setScaleY(0.98f);
+    c2.setTranslationY(10f); c2.setScaleX(0.92f); c2.setScaleY(0.92f);
+    NowBarHook.refreshStackNeonVisibility(stackView);
+    c0.setTranslationY(35f); c0.setScaleX(0.80f); c0.setScaleY(0.80f);
+    NowBarHook.refreshStackNeonVisibility(stackView);
+    c0.setTranslationY(14f);
+    c1.setTranslationY(0f); c1.setScaleX(1.0f); c1.setScaleY(1.0f);
+    NowBarHook.markStackTransitionActive(stackView, false);
+    NowBarHook.refreshStackNeonVisibility(stackView);
+    check(c0.invalidations == c0StaticInvs
+        && ctrl0.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.STATIC
+        && ctrl1.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING
+        && choreo.pendingCount() == 1,
+      "Spring bounce & landing in 3rd slot produce 0 STATIC<->ANIMATING flips and 0 extra invalidations");
+
+    // SCREEN_OFF stops all Choreographer callbacks (0 callbacks/sec)
+    fScreen.setBoolean(null, false);
+    NowBarHook.refreshStackNeonVisibility(stackView);
+    check(ctrl0.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.STATIC
+        && ctrl1.getRenderState() == NeonStackVisibilityEvaluator.NeonRenderState.STATIC
+        && choreo.pendingCount() == 0,
+      "SCREEN_OFF freezes all stack capsules to STATIC with 0 pending Choreographer callbacks");
+
+    // Detach cleans up controller & overlay completely
+    c0.detach();
+    NeonBorderController.detach(c0);
+    NeonBorderController.detach(c1);
+    NeonBorderController.detach(c2);
+    check(c0.getOverlay().size() == 0 && !ctrl0.isCallbackScheduled()
+        && NeonBorderController.getController(c0) == null,
+      "Detach & dispose clear ViewOverlay and Choreographer callbacks with 0 retained references");
+   } finally {
+    choreo.callbacks.clear();
+    fCfg.set(null, prevCfg);
+    fScreen.setBoolean(null, prevScreen);
+    fUser.setBoolean(null, prevUser);
+   }
+  }
  }
 }'''
 }
@@ -2687,6 +5098,175 @@ System.out.println("PASS missing Samsung blur API: 101 assertions");}}
 """)
         run(javac + ['-source','17','-target','17','-cp',str(output)+':'+cp,'-d',output,view_file,smoke])
         run(['java','-cp',str(output)+':'+cp,'io.github.tavataan.nowbarcolor.NoBlurTest'])
+
+        d8_bin = shutil.which('d8')
+        if not d8_bin:
+            sdk_root = os.environ.get('ANDROID_SDK_ROOT') or os.environ.get('ANDROID_HOME')
+            candidates = list((Path(sdk_root) / 'build-tools').glob('*/d8')) if sdk_root else []
+            if not candidates:
+                candidates = list(Path('/data/user/0/com.agy/files/android-sdk/build-tools').glob('*/d8'))
+            if candidates:
+                d8_bin = str(max(candidates, key=lambda p: p.parent.name))
+        dexkit_so = args.source_root / 'libs' / 'jni' / 'arm64-v8a' / 'libdexkit.so'
+        if d8_bin and platform.machine() == 'aarch64' and dexkit_so.is_file():
+            run_dexkit_clockpack_test(temp, args.source_root, jar, production, lib_jars, javac, d8_bin, dexkit_so)
+
+
+def run_dexkit_clockpack_test(temp, source_root, android_jar, production, lib_jars, javac, d8_bin, dexkit_so):
+    """Compiles real DEX fixtures with d8 and verifies AodScanner.resolveShowNotiLockscreenMethod via DexKit."""
+    def build_apk(name, sources):
+        fx = temp / name
+        src_dir = fx / 'src'
+        cls_dir = fx / 'cls'
+        dex_dir = fx / 'dex'
+        cls_dir.mkdir(parents=True)
+        dex_dir.mkdir(parents=True)
+        for rel, body in sources.items():
+            f = src_dir / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(body)
+        run(javac + ['-encoding', 'UTF-8', '-source', '17', '-target', '17',
+                     '-cp', str(android_jar), '-d', str(cls_dir)] + sorted(src_dir.rglob('*.java')))
+        run([d8_bin, '--min-api', '31', '--lib', str(android_jar), '--output', str(dex_dir)]
+            + sorted(cls_dir.rglob('*.class')))
+        apk = fx / (name + '.apk')
+        with zipfile.ZipFile(apk, 'w') as zf:
+            zf.write(dex_dir / 'classes.dex', 'classes.dex')
+        return apk
+
+    shared_support = {
+        'aod/i55.java': '''package aod;
+public final class i55 {
+    private static i55 s;
+    public String e, g, h;
+    public static synchronized i55 y() {
+        if (s == null) { s = new i55(); s.w(); }
+        return s;
+    }
+    public final void w() {
+        e = "LOCK_SCREEN_SHOW_NOTIFICATIONS".toLowerCase();
+        g = "USER_SETUP_COMPLETE".toLowerCase();
+        h = "ACCESSIBILITY_HIGH_TEXT_CONTRAST_ENABLED".toLowerCase();
+    }
+}''',
+        'aod/o55.java': '''package aod;
+public final class o55 {
+    private static o55 s;
+    public String e = "notification_panel";
+    public static synchronized o55 y() { if (s == null) s = new o55(); return s; }
+}''',
+        'aod/ep5.java': 'package aod; public class ep5 { public xt5 u(String k) { return new xt5(); } }',
+        'aod/xt5.java': 'package aod; public class xt5 { public int a() { return 1; } }',
+    }
+
+    cp1 = dict(shared_support)
+    cp1['com/samsung/android/app/aodservice/common/utils/settings/SettingsHelper.java'] = '''package com.samsung.android.app.aodservice.common.utils.settings;
+import aod.*;
+public class SettingsHelper {
+    public static final String m = i55.y().g;
+    public static final String n = i55.y().e;
+    public static final String o = o55.y().e;
+    public static final String p = i55.y().h;
+    public final ep5 e = new ep5();
+    public final boolean o() { return e.u("now_bar_aod_enabled").a() == 1; }
+    public final boolean q() { return e.u("remove_animations").a() != 0; }
+    public final boolean r() { return e.u(n).a() == 1; }
+}'''
+    cp1['com/samsung/android/app/facewidget/FaceWidgetViewModel.java'] = '''package com.samsung.android.app.facewidget;
+import com.samsung.android.app.aodservice.common.utils.settings.SettingsHelper;
+public class FaceWidgetViewModel {
+    public boolean start(SettingsHelper sh) {
+        String a = "registerItemUpdateReceiver";
+        String b = "com.samsung.android.intent.action.NOW_BAR_CONTENTS";
+        return a.length() > 0 && b.length() > 0 && sh.o() && sh.e.u(SettingsHelper.n).a() == 1;
+    }
+}'''
+    apk_cp1 = build_apk('dx_cp_inlined', cp1)
+
+    cp2 = dict(cp1)
+    cp2['com/samsung/android/app/aodservice/common/utils/settings/SettingsHelper.java'] = '''package com.samsung.android.app.aodservice.common.utils.settings;
+import aod.*;
+public class SettingsHelper {
+    public static final String m = i55.y().g;
+    public static final String n = i55.y().e;
+    public static final String o = o55.y().e;
+    public static final String p = i55.y().h;
+    public final ep5 e = new ep5();
+    public final boolean o() { return e.u("now_bar_aod_enabled").a() == 1; }
+    public final boolean r() { return e.u(n).a() == 1; }
+    public final boolean u() { return e.u(p).a() == 1; }
+}'''
+    cp2['com/samsung/android/app/facewidget/utils/KeyguardClockProvider.java'] = '''package com.samsung.android.app.facewidget.utils;
+import com.samsung.android.app.aodservice.common.utils.settings.SettingsHelper;
+public class KeyguardClockProvider {
+    public boolean calculateIsClockBlurEffectEnabled(SettingsHelper sh) { return !sh.u(); }
+}'''
+    apk_cp2 = build_apk('dx_cp_contrast', cp2)
+
+    aod_dual = dict(shared_support)
+    aod_dual['com/samsung/android/app/aodservice/common/utils/settings/SettingsHelper.java'] = '''package com.samsung.android.app.aodservice.common.utils.settings;
+import aod.*;
+public class SettingsHelper {
+    public static final String m = i55.y().e;
+    public static final String p = i55.y().h;
+    public final ep5 e = new ep5();
+    public final boolean A() { return e.u(m).a() == 1; }
+    public final boolean C() { return e.u(m).a() == 1; }
+    public final boolean u() { return e.u(p).a() == 1; }
+}'''
+    aod_dual['aod/AODCommonUtils.java'] = '''package aod;
+import com.samsung.android.app.aodservice.common.utils.settings.SettingsHelper;
+public class AODCommonUtils {
+    public boolean isAodNoti(SettingsHelper sh) { return "isAODNotificationEnabled: AOD - ".length() > 0 && sh.A(); }
+}'''
+    aod_dual['com/samsung/android/app/facewidget/nio/FaceWidgetKeyguardNIOController.java'] = '''package com.samsung.android.app.facewidget.nio;
+import com.samsung.android.app.aodservice.common.utils.settings.SettingsHelper;
+public class FaceWidgetKeyguardNIOController {
+    public boolean updateIconContainerVisibility(SettingsHelper sh) { return sh.C(); }
+}'''
+    apk_aod_dual = build_apk('dx_aod_dual', aod_dual)
+
+    harness = temp / 'dx_runner'
+    harness.mkdir()
+    runner_java = harness / 'io/github/tavataan/nowbarcolor/DexKitClockPackTest.java'
+    runner_java.parent.mkdir(parents=True)
+    runner_java.write_text('''package io.github.tavataan.nowbarcolor;
+import org.luckypray.dexkit.DexKitBridge;
+import org.luckypray.dexkit.query.FindClass;
+import org.luckypray.dexkit.query.enums.StringMatchType;
+import org.luckypray.dexkit.query.matchers.ClassMatcher;
+import org.luckypray.dexkit.result.ClassData;
+import org.luckypray.dexkit.result.ClassDataList;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public class DexKitClockPackTest {
+    public static void main(String[] args) {
+        System.load(args[0]);
+        String[][] cases = { { args[1], "r" }, { args[2], "r" }, { args[3], "A" } };
+        int passed = 0;
+        for (String[] tc : cases) {
+            try (DexKitBridge bridge = DexKitBridge.create(tc[0])) {
+                ClassDataList list = bridge.findClass(FindClass.create()
+                    .searchPackages("com.samsung.android.app")
+                    .matcher(new ClassMatcher().className(".SettingsHelper", StringMatchType.EndsWith, false)));
+                if (list == null || list.size() != 1) throw new AssertionError("SettingsHelper missing in " + tc[0]);
+                ClassData sh = list.get(0);
+                Map<String, String> st = new LinkedHashMap<>();
+                String actual = AodScanner.resolveShowNotiLockscreenMethod(bridge, sh, sh.getName(), st);
+                if (!tc[1].equals(actual) || !"OK".equals(st.get("showNotiLockscreenMethod"))) {
+                    throw new AssertionError("Expected " + tc[1] + " (OK) for " + tc[0] + " but got " + actual + " (" + st.get("showNotiLockscreenMethod") + ")");
+                }
+                passed += 2;
+            }
+        }
+        System.out.println("PASS real DexKit ClockPack/AOD slot resolution: " + passed + " assertions");
+    }
+}''')
+    cp = ':'.join([str(production)] + lib_jars + [str(android_jar)])
+    run(javac + ['-encoding', 'UTF-8', '-source', '17', '-target', '17', '-cp', cp, '-d', str(harness), str(runner_java)])
+    run(['java', '-cp', str(harness) + ':' + cp, 'io.github.tavataan.nowbarcolor.DexKitClockPackTest',
+         str(dexkit_so), str(apk_cp1), str(apk_cp2), str(apk_aod_dual)])
 
 
 if __name__ == '__main__':
