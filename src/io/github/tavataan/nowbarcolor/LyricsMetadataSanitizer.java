@@ -84,14 +84,15 @@ public final class LyricsMetadataSanitizer {
     private static final Pattern SEPARATOR_PATTERN = Pattern.compile(
             "\\s+(?:[-\\u2013\\u2014|:]|//)\\s+");
 
-    private static final Pattern PAREN_FEAT_OR_WITH = Pattern.compile(
-            "(?i)\\s*[\\[(\\u3010]\\s*(?:feat\\.?|ft\\.?|featuring|with|con)\\b[^\\])\\u3011]*[\\])\\u3011]");
-    private static final Pattern TRAILING_FEAT = Pattern.compile(
-            "(?i)\\s+(?:feat\\.?|ft\\.?|featuring)\\b.*$");
-    private static final Pattern RELAXED_VERSION_PARENS = Pattern.compile(
-            "(?i)\\s*[\\[(\\u3010]\\s*(?:[^\\])\\u3011]*\\b)?(?:acoustic|ac[uú]stic[oa]|remix|live|en\\s+vivo|ao\\s+vivo|slowed(?:\\s*\\+?\\s*reverb)?|sped\\s+up|nightcore|unplugged|session|vers(?:ion|i[oó]n|ao))\\b[^\\])\\u3011]*[\\])\\u3011]");
-    private static final Pattern RELAXED_VERSION_DASH = Pattern.compile(
-            "(?i)\\s+[-\\u2013\\u2014]\\s+(?:.*\\b)?(?:acoustic|remix|live|slowed|reverb|sped\\s+up|nightcore|unplugged)\\b.*$");
+    private static final Set<String> RELAXED_PAREN_VERSION_TOKENS = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "acoustic", "acustico", "acustica", "remix", "live", "slowed",
+                    "nightcore", "unplugged", "session", "version", "versao"
+            )));
+    private static final Set<String> RELAXED_DASH_VERSION_TOKENS = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "acoustic", "remix", "live", "slowed", "reverb", "nightcore", "unplugged"
+            )));
 
     private static final Set<String> PURE_NOISE_TOKENS = Collections.unmodifiableSet(
             new HashSet<>(Arrays.asList(
@@ -378,8 +379,8 @@ public final class LyricsMetadataSanitizer {
         if (cleanTitle == null || cleanTitle.isEmpty()) {
             return "";
         }
-        String core = PAREN_FEAT_OR_WITH.matcher(cleanTitle).replaceAll(" ");
-        core = TRAILING_FEAT.matcher(core).replaceFirst("");
+        String core = stripParenFeatOrWith(cleanTitle);
+        core = stripTrailingFeat(core);
         core = MULTI_SPACE.matcher(core).replaceAll(" ").trim();
         core = stripVersionParensOnly(core);
         return core.trim();
@@ -389,9 +390,179 @@ public final class LyricsMetadataSanitizer {
         if (text == null || text.isEmpty()) {
             return "";
         }
-        String out = RELAXED_VERSION_PARENS.matcher(text).replaceAll(" ");
-        out = RELAXED_VERSION_DASH.matcher(out).replaceFirst("");
+        String out = stripRelaxedVersionParens(text);
+        out = stripRelaxedVersionDash(out);
         return MULTI_SPACE.matcher(out).replaceAll(" ").trim();
+    }
+
+    private static boolean isOpenBracket(char ch) {
+        return ch == '(' || ch == '[' || ch == '\u3010';
+    }
+
+    private static boolean isCloseBracket(char ch) {
+        return ch == ')' || ch == ']' || ch == '\u3011';
+    }
+
+    private static boolean isWordChar(char ch) {
+        return Character.isLetterOrDigit(ch) || ch == '_';
+    }
+
+    private static boolean startsWithKeywordBoundary(String text, int start, String keyword) {
+        int kwLen = keyword.length();
+        if (start + kwLen > text.length()) {
+            return false;
+        }
+        if (!text.regionMatches(true, start, keyword, 0, kwLen)) {
+            return false;
+        }
+        int after = start + kwLen;
+        return after == text.length() || !isWordChar(text.charAt(after));
+    }
+
+    private static String stripParenFeatOrWith(String text) {
+        int len = text.length();
+        StringBuilder sb = new StringBuilder(len);
+        int i = 0;
+        while (i < len) {
+            char ch = text.charAt(i);
+            if (isOpenBracket(ch)) {
+                int closeIdx = -1;
+                for (int j = i + 1; j < len; j++) {
+                    if (isCloseBracket(text.charAt(j))) {
+                        closeIdx = j;
+                        break;
+                    }
+                }
+                if (closeIdx != -1) {
+                    String inner = text.substring(i + 1, closeIdx).trim();
+                    if (startsWithKeywordBoundary(inner, 0, "featuring")
+                            || startsWithKeywordBoundary(inner, 0, "feat")
+                            || startsWithKeywordBoundary(inner, 0, "with")
+                            || startsWithKeywordBoundary(inner, 0, "con")
+                            || startsWithKeywordBoundary(inner, 0, "ft")) {
+                        sb.append(' ');
+                        i = closeIdx + 1;
+                        continue;
+                    }
+                    sb.append(text, i, closeIdx + 1);
+                    i = closeIdx + 1;
+                    continue;
+                }
+            }
+            sb.append(ch);
+            i++;
+        }
+        return sb.toString();
+    }
+
+    private static String stripTrailingFeat(String text) {
+        int len = text.length();
+        for (int i = 1; i < len; i++) {
+            if (!Character.isWhitespace(text.charAt(i)) && Character.isWhitespace(text.charAt(i - 1))) {
+                if (startsWithKeywordBoundary(text, i, "featuring")
+                        || startsWithKeywordBoundary(text, i, "feat")
+                        || startsWithKeywordBoundary(text, i, "ft")) {
+                    int wsStart = i - 1;
+                    while (wsStart > 0 && Character.isWhitespace(text.charAt(wsStart - 1))) {
+                        wsStart--;
+                    }
+                    return text.substring(0, wsStart);
+                }
+            }
+        }
+        return text;
+    }
+
+    private static boolean hasRelaxedParenVersionKeyword(String inner) {
+        String norm = normalizeForMatch(inner);
+        if (norm.isEmpty()) {
+            return false;
+        }
+        String[] tokens = norm.split(" ");
+        for (int i = 0; i < tokens.length; i++) {
+            String tok = tokens[i];
+            if (RELAXED_PAREN_VERSION_TOKENS.contains(tok)) {
+                return true;
+            }
+            if (i + 1 < tokens.length) {
+                String next = tokens[i + 1];
+                if (("en".equals(tok) && "vivo".equals(next))
+                        || ("ao".equals(tok) && "vivo".equals(next))
+                        || ("sped".equals(tok) && "up".equals(next))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String stripRelaxedVersionParens(String text) {
+        int len = text.length();
+        StringBuilder sb = new StringBuilder(len);
+        int i = 0;
+        while (i < len) {
+            char ch = text.charAt(i);
+            if (isOpenBracket(ch)) {
+                int closeIdx = -1;
+                for (int j = i + 1; j < len; j++) {
+                    if (isCloseBracket(text.charAt(j))) {
+                        closeIdx = j;
+                        break;
+                    }
+                }
+                if (closeIdx != -1) {
+                    String inner = text.substring(i + 1, closeIdx);
+                    if (hasRelaxedParenVersionKeyword(inner)) {
+                        sb.append(' ');
+                    } else {
+                        sb.append(text, i, closeIdx + 1);
+                    }
+                    i = closeIdx + 1;
+                    continue;
+                }
+            }
+            sb.append(ch);
+            i++;
+        }
+        return sb.toString();
+    }
+
+    private static boolean hasRelaxedDashVersionKeyword(String suffix) {
+        String norm = normalizeForMatch(suffix);
+        if (norm.isEmpty()) {
+            return false;
+        }
+        String[] tokens = norm.split(" ");
+        for (int i = 0; i < tokens.length; i++) {
+            String tok = tokens[i];
+            if (RELAXED_DASH_VERSION_TOKENS.contains(tok)) {
+                return true;
+            }
+            if (i + 1 < tokens.length && "sped".equals(tok) && "up".equals(tokens[i + 1])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String stripRelaxedVersionDash(String text) {
+        int len = text.length();
+        for (int i = 1; i < len - 1; i++) {
+            char ch = text.charAt(i);
+            if ((ch == '-' || ch == '\u2013' || ch == '\u2014')
+                    && Character.isWhitespace(text.charAt(i - 1))
+                    && Character.isWhitespace(text.charAt(i + 1))) {
+                int wsStart = i - 1;
+                while (wsStart > 0 && Character.isWhitespace(text.charAt(wsStart - 1))) {
+                    wsStart--;
+                }
+                if (hasRelaxedDashVersionKeyword(text.substring(i + 1))) {
+                    return text.substring(0, wsStart);
+                }
+                return text;
+            }
+        }
+        return text;
     }
 
     static boolean isPureNoiseSegment(String rawInner) {

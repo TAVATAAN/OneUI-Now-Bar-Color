@@ -4045,6 +4045,31 @@ public class HostTests {
        && "Hymn For The Weekend".equals(qAcoustic.coreTitle),
      "STRUCTURED_AUDIO preserves clean Spotify titles and keeps (Acoustic) in cleanTitle");
 
+   // Linear-time coreTitle / version / feat stripping & ReDoS regression checks
+   check("Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight (feat. Someone)"))
+       && "Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight [with Guest]"))
+       && "Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight (con Artista)"))
+       && "Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight ft. Artist"))
+       && "Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight featuring Artist"))
+       && "Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight (Acoustic)"))
+       && "Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight [Slowed + Reverb]"))
+       && "Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight (En Vivo)"))
+       && "Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight (Versão Acústica)"))
+       && "Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight - Acoustic"))
+       && "Midnight".equals(LyricsMetadataSanitizer.buildCoreTitle("Midnight - Sped Up Version")),
+     "buildCoreTitle strips feat/with/con and paren/dash version suffixes cleanly");
+
+   StringBuilder redosSpaces = new StringBuilder(10050);
+   for (int r = 0; r < 10000; r++) redosSpaces.append(' ');
+   String redosParen = "Track (" + redosSpaces + "remix";
+   String redosDash = "Track" + redosSpaces + " - " + redosSpaces + "a";
+   long redosStartMs = System.currentTimeMillis();
+   String redosOut1 = LyricsMetadataSanitizer.buildCoreTitle(redosParen);
+   String redosOut2 = LyricsMetadataSanitizer.buildCoreTitle(redosDash);
+   long redosElapsedMs = System.currentTimeMillis() - redosStartMs;
+   check(redosElapsedMs < 200L && redosOut1.startsWith("Track") && redosOut2.startsWith("Track"),
+     "buildCoreTitle handles 10k-char adversarial ReDoS inputs in linear time (" + redosElapsedMs + "ms)");
+
    // LrclibClient.selectBestCandidate ranking & anti-false-positive verification
    org.json.JSONArray cands = new org.json.JSONArray(
      "[{\\\"trackName\\\":\\\"Blinding Lights\\\",\\\"artistName\\\":\\\"The Weeknd\\\",\\\"duration\\\":200,\\\"instrumental\\\":false,\\\"syncedLyrics\\\":\\\"\\\",\\\"plainLyrics\\\":\\\"Ooh I'm blinded by the lights\\\\nNo I can't sleep\\\"},"
