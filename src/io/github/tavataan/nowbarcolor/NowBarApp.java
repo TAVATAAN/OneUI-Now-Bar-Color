@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.UserManager;
 import android.util.Log;
 
@@ -27,14 +28,19 @@ public class NowBarApp extends Application implements XposedServiceHelper.OnServ
         void onServiceStateChanged(XposedService service);
     }
 
+    public static final long SERVICE_BIND_GRACE_MS = 1800L;
+
     private static volatile XposedService sService;
     private static volatile Context sAppContext;
+    private static volatile long sAppStartElapsedMs = 0L;
+    private static volatile boolean sServiceEverBound = false;
     private static final CopyOnWriteArraySet<ServiceStateListener> LISTENERS = new CopyOnWriteArraySet<>();
 
     @Override
     public void onCreate() {
         super.onCreate();
         sAppContext = getApplicationContext();
+        sAppStartElapsedMs = SystemClock.elapsedRealtime();
         try {
             XposedServiceHelper.registerListener(this);
         } catch (Throwable t) {
@@ -44,6 +50,7 @@ public class NowBarApp extends Application implements XposedServiceHelper.OnServ
 
     @Override
     public void onServiceBind(XposedService service) {
+        sServiceEverBound = true;
         sService = service;
         notifyListeners(service);
         if (isUserUnlocked(this)) {
@@ -65,6 +72,26 @@ public class NowBarApp extends Application implements XposedServiceHelper.OnServ
 
     public static boolean isServiceConnected() {
         return sService != null;
+    }
+
+    static boolean isWithinBindGraceWindow(
+            boolean serviceConnected, boolean serviceEverBound, long startElapsedMs, long nowElapsedMs) {
+        if (serviceConnected || serviceEverBound || startElapsedMs <= 0L) {
+            return false;
+        }
+        long elapsed = nowElapsedMs - startElapsedMs;
+        return elapsed >= 0L && elapsed < SERVICE_BIND_GRACE_MS;
+    }
+
+    public static boolean isAwaitingInitialServiceBind() {
+        return isWithinBindGraceWindow(
+                sService != null, sServiceEverBound, sAppStartElapsedMs, SystemClock.elapsedRealtime());
+    }
+
+    public static long getRemainingBindGraceMs() {
+        if (!isAwaitingInitialServiceBind()) return 0L;
+        long remaining = SERVICE_BIND_GRACE_MS - (SystemClock.elapsedRealtime() - sAppStartElapsedMs);
+        return Math.max(0L, remaining);
     }
 
     public static boolean isUserUnlocked(Context context) {

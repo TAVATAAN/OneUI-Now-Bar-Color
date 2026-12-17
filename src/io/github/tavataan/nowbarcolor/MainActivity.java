@@ -253,6 +253,12 @@ public class MainActivity extends Activity {
 
     private final ExecutorService mScanExecutor = Executors.newSingleThreadExecutor();
     private final Handler mUiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mBindGraceTimeoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            updateStatusBadge();
+        }
+    };
     private TextView mStatusBadge;
     private static final String LSPOSED_COMPATIBLE_URL = "https://github.com/LSPosed/LSPosed";
     private View mLsposedInactiveBanner;
@@ -944,6 +950,7 @@ public class MainActivity extends Activity {
             mUiHandler.removeCallbacks(mRebootCooldownResetRunnable);
             mRebootCooldownResetRunnable = null;
         }
+        mUiHandler.removeCallbacks(mBindGraceTimeoutRunnable);
         NowBarApp.removeServiceStateListener(mServiceListener);
         super.onDestroy();
     }
@@ -1443,7 +1450,7 @@ public class MainActivity extends Activity {
         card.addView(cta, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
 
-        boolean inactive = (NowBarApp.getService() == null && !isModuleActiveInLsposed());
+        boolean inactive = (NowBarApp.getService() == null && !NowBarApp.isAwaitingInitialServiceBind());
         card.setVisibility(inactive ? View.VISIBLE : View.GONE);
         return card;
     }
@@ -3011,6 +3018,7 @@ public class MainActivity extends Activity {
 
     private void updateStatusBadge() {
         if (mStatusBadge == null) return;
+        mUiHandler.removeCallbacks(mBindGraceTimeoutRunnable);
         String effLang = I18n.getEffectiveLanguage(this);
         XposedService service = NowBarApp.getService();
         String badgeText;
@@ -3018,6 +3026,7 @@ public class MainActivity extends Activity {
         int bgColor;
         int strokeColor;
         if (service != null) {
+            mStatusBadge.setVisibility(View.VISIBLE);
             String fw = "API 102";
             try {
                 String name = service.getFrameworkName();
@@ -3036,7 +3045,16 @@ public class MainActivity extends Activity {
                 bgColor = mTheme.warningPillBg;
                 strokeColor = mTheme.isDark ? 0x55FFD54F : 0x3392400E;
             }
+        } else if (NowBarApp.isAwaitingInitialServiceBind()) {
+            mStatusBadge.setVisibility(View.INVISIBLE);
+            if (mLsposedInactiveBanner != null) {
+                mLsposedInactiveBanner.setVisibility(View.GONE);
+            }
+            mUiHandler.postDelayed(mBindGraceTimeoutRunnable, NowBarApp.getRemainingBindGraceMs() + 50L);
+            updateRebootButtonState();
+            return;
         } else {
+            mStatusBadge.setVisibility(View.VISIBLE);
             badgeText = I18n.get(this, "lsposed_inactive_badge");
             textColor = mTheme.dangerPillText;
             bgColor = mTheme.dangerPillBg;
@@ -3046,7 +3064,7 @@ public class MainActivity extends Activity {
         mStatusBadge.setTextColor(textColor);
         mStatusBadge.setBackground(roundRect(bgColor, dp(20), 1, strokeColor));
         if (mLsposedInactiveBanner != null) {
-            boolean inactive = (service == null && !isModuleActiveInLsposed());
+            boolean inactive = (service == null && !NowBarApp.isAwaitingInitialServiceBind());
             mLsposedInactiveBanner.setVisibility(inactive ? View.VISIBLE : View.GONE);
         }
         updateRebootButtonState();

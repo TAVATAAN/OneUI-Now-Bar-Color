@@ -4482,6 +4482,11 @@ public class HostTests {
        && NowBarApp.hasRequiredScopesForEnvironment(Arrays.asList(ProcessRestartGuard.PKG_SYSTEMUI, ProcessRestartGuard.PKG_CLOCKPACK), false)
        && !NowBarApp.hasRequiredScopesForEnvironment(Arrays.asList(ProcessRestartGuard.PKG_CLOCKPACK), false),
      "NowBarApp treats SystemUI scope as ready on ClockPack-only tablets lacking AOD_Service");
+   check(NowBarApp.isWithinBindGraceWindow(false, false, 1000L, 1500L)
+       && !NowBarApp.isWithinBindGraceWindow(false, false, 1000L, 2800L)
+       && !NowBarApp.isWithinBindGraceWindow(true, false, 1000L, 1200L)
+       && !NowBarApp.isWithinBindGraceWindow(false, true, 1000L, 1200L),
+     "isWithinBindGraceWindow suppresses cold-start inactive flash for 1800ms until bound or expired");
 
    HookMap cpMap = new HookMap(HookMap.SCHEMA_VERSION, AodScanner.CLOCKPACK_PKG, 896597100L, "8.9.65.97", 555L,
      "Base", "bind", "blur", "color", "Stack", "refresh",
