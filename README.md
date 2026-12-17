@@ -40,13 +40,13 @@ The module ships as a single all-in-one APK (`arm64-v8a`) for all supported One 
 
 ### Lock Screen & AOD
 
-<div align="center">
-
-| Media & Now Brief Gradients | Flashlight, Health & Media Blur | Red Gradient, Dark Pill & Translucent Blur |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/example1.png" width="260" alt="Now Media & Brief Gradient Examples" /> | <img src="docs/screenshots/example2.png" width="260" alt="Flashlight, Workout & Media Blur Examples" /> | <img src="docs/screenshots/example3.png" width="260" alt="Solid Dark Pill & Translucent Blur Examples" /> |
-
-</div>
+<p align="center">
+  <img src="docs/screenshots/example1.png" width="260" alt="Now Media & Brief Gradient Examples" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/example2.png" width="260" alt="Flashlight, Workout & Media Blur Examples" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/example3.png" width="260" alt="Solid Dark Pill & Translucent Blur Examples" />
+</p>
 
 ### Companion App
 
