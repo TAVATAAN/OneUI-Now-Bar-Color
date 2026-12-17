@@ -40,8 +40,6 @@ The module ships as a single all-in-one APK (`arm64-v8a`) for all supported One 
 
 ### Lock Screen & AOD
 
-*(Captures from `v1.x`; see the [`6-2.1.0` release notes](https://github.com/TAVATAAN/OneUI-Now-Bar-Color/releases/tag/6-2.1.0) for live **Image Mode** previews.)*
-
 <div align="center">
 
 | Media & Now Brief Gradients | Flashlight, Health & Media Blur | Red Gradient, Dark Pill & Translucent Blur |
@@ -52,13 +50,11 @@ The module ships as a single all-in-one APK (`arm64-v8a`) for all supported One 
 
 ### Companion App
 
-<div align="center">
-
-| Global Finish & Image Mode | Per-Category Capsule Catalog |
-| :---: | :---: |
-| <img src="docs/screenshots/Interface1.jpg" width="280" alt="Companion App - Global Settings & Image Mode" /> | <img src="docs/screenshots/Interface2.jpg" width="280" alt="Companion App - 10-Category Capsule Catalog" /> |
-
-</div>
+<p align="center">
+  <img src="docs/screenshots/Interface1.jpg" width="280" alt="Companion App - Global Settings" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/Interface2.jpg" width="280" alt="Companion App - Capsule Catalog" />
+</p>
 
 ---
 
