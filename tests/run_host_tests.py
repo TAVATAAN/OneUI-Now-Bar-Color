@@ -1673,6 +1673,21 @@ public class HostTests {
    check((gradScrimContrast & 0xFF) > (uniScrimContrast & 0xFF), "reading gradient computes lighter average darkening factor than uniform scrim");
    check(OneUiBlurSpec.blendRgb(0xFF000000, 0xFFFFFFFF, 0.5f) == 0xFF808080, "blendRgb mid-point blends RGB channels cleanly");
    check(OneUiBlurSpec.createTintedSpecularBorderShader(0f, 0f, 400f, 100f, 0xFFFF5500, 1.0f) != null, "createTintedSpecularBorderShader builds gradient cleanly");
+   check(OneUiBlurSpec.resolveGenUiForceWhiteText("SECURE_SUGGESTION_EXPAND", true, true, false, 1.0f, false, 0xFF000000, false, 0xFFFF4081, 0xFF3949AB) == null, "resolveGenUiForceWhiteText ignores non-collapse GenUI types");
+   check(OneUiBlurSpec.resolveGenUiForceWhiteText(null, true, true, false, 1.0f, false, 0xFF000000, false, 0xFFFF4081, 0xFF3949AB) == null, "resolveGenUiForceWhiteText ignores null GenUI type");
+   check(OneUiBlurSpec.resolveGenUiForceWhiteText("SECURE_SUGGESTION_COLLAPSE", false, true, false, 1.0f, false, 0xFF000000, false, 0xFFFF4081, 0xFF3949AB) == null, "resolveGenUiForceWhiteText skips when brief customization disabled");
+   check(OneUiBlurSpec.resolveGenUiForceWhiteText("SECURE_SUGGESTION_COLLAPSE", true, false, false, 1.0f, false, 0xFF000000, false, 0xFFFF4081, 0xFF3949AB) == null, "resolveGenUiForceWhiteText skips when no brief card collapsed");
+   check(OneUiBlurSpec.resolveGenUiForceWhiteText("SECURE_SUGGESTION_COLLAPSE", true, true, true, 0.0f, false, 0xFF000000, false, 0xFFFF4081, 0xFF3949AB) == null, "resolveGenUiForceWhiteText skips when hidden on AOD");
+   check(Boolean.TRUE.equals(OneUiBlurSpec.resolveGenUiForceWhiteText("SECURE_SUGGESTION_COLLAPSE", true, true, false, 1.0f, false, 0xFF000000, false, 0xFFFF4081, 0xFF3949AB)), "resolveGenUiForceWhiteText forces white text on reported #FFFF4081->#FF3949AB gradient");
+   check(Boolean.FALSE.equals(OneUiBlurSpec.resolveGenUiForceWhiteText("SECURE_SUGGESTION_COLLAPSE", true, true, false, 1.0f, false, 0xFF000000, false, 0xFFFFFFFF, 0xFFFFFFFF)), "resolveGenUiForceWhiteText allows dark text on bright white solid background");
+   check(Boolean.TRUE.equals(OneUiBlurSpec.resolveGenUiForceWhiteText("SECURE_SUGGESTION_COLLAPSE", true, true, false, 1.0f, false, 0xFF000000, true, 0x801A1A2E, 0x801A1A2E)), "resolveGenUiForceWhiteText forces white text on dark blur tint");
+   check(Boolean.FALSE.equals(OneUiBlurSpec.resolveGenUiForceWhiteText("SECURE_SUGGESTION_COLLAPSE", true, true, false, 1.0f, false, 0xFF000000, true, 0xD9FFFFFF, 0xD9FFFFFF)), "resolveGenUiForceWhiteText allows dark text on very bright blur tint");
+   check(Boolean.TRUE.equals(OneUiBlurSpec.resolveGenUiForceWhiteText("SECURE_SUGGESTION_COLLAPSE", true, true, false, 1.0f, true, 0xFF000000, false, 0xFFFFFFFF, 0xFFFFFFFF)), "resolveGenUiForceWhiteText uses dark image contrastArgb for Image/Shorts mode");
+   check(Boolean.FALSE.equals(OneUiBlurSpec.resolveGenUiForceWhiteText("SECURE_SUGGESTION_COLLAPSE", true, true, false, 1.0f, true, 0xFFF2F2F2, false, 0xFF000000, 0xFF000000)), "resolveGenUiForceWhiteText uses bright image contrastArgb for Image/Shorts mode");
+   check(OneUiBlurSpec.isSurfaceEffectivelyVisible(true, 0, 1.0f), "isSurfaceEffectivelyVisible returns true for attached visible surface");
+   check(!OneUiBlurSpec.isSurfaceEffectivelyVisible(false, 0, 1.0f), "isSurfaceEffectivelyVisible returns false when detached");
+   check(!OneUiBlurSpec.isSurfaceEffectivelyVisible(true, 4, 1.0f) && !OneUiBlurSpec.isSurfaceEffectivelyVisible(true, 8, 1.0f), "isSurfaceEffectivelyVisible returns false when INVISIBLE or GONE");
+   check(!OneUiBlurSpec.isSurfaceEffectivelyVisible(true, 0, 0.0f) && !OneUiBlurSpec.isSurfaceEffectivelyVisible(true, 0, 0.01f), "isSurfaceEffectivelyVisible returns false when alpha is zero or near-zero");
 
    check("global".equals(CapsuleImageProcessor.sanitizeSlot("global")), "sanitizeSlot allows global");
    check("cat_media".equals(CapsuleImageProcessor.sanitizeSlot("  CAT_media ")), "sanitizeSlot normalizes valid category slot");
@@ -2908,6 +2923,10 @@ public class HostTests {
    int firstBattIdx = BatteryCapsulePolicy.findPersistentIndexAndDuplicates(stackKeys, dupIdx);
    check(firstBattIdx == 1 && dupIdx.size() == 1 && dupIdx.get(0) == 3,
      "findPersistentIndexAndDuplicates locates primary entry and descending duplicate indices");
+   check(!BatteryCapsulePolicy.shouldKeepChargingCapsule(battCfg, false, false)
+       && NowBarHook.class.getDeclaredMethod("hasPersistentBatteryInItemManager") != null
+       && NowBarHook.class.getDeclaredMethod("refreshPluggedStateFromSticky") != null,
+     "NowBarHook exposes sticky/itemManager unplug cleanup guards");
 
    check(HookMap.SCHEMA_VERSION == 16, "HookMap SCHEMA_VERSION bumped to 16");
    java.util.Map<String, String> battSlots = new java.util.LinkedHashMap<>();
@@ -3201,6 +3220,17 @@ public class HostTests {
     segTs, new String[]{"Hello world", "Midnight glow"}, enhAll, 0, 2200L, true);
   check("world".equals(enhSnap.currentChunk) && "Hello".equals(enhSnap.prevChunk),
     "Enhanced LRC word segments merge cleanly into whole words");
+  check(!LyricsBackgroundRenderer.isTransitionSettled(LyricsBackgroundRenderer.PRESET_APPLE_BLUR_FLOW, 0.20f)
+      && LyricsBackgroundRenderer.isTransitionSettled(LyricsBackgroundRenderer.PRESET_APPLE_BLUR_FLOW, 0.50f),
+    "Apple Blur Flow settles Choreographer after intro spring completes");
+  check(!LyricsBackgroundRenderer.isTransitionSettled(LyricsBackgroundRenderer.PRESET_MINIMAL_AMBIENT, 0.20f)
+      && LyricsBackgroundRenderer.isTransitionSettled(LyricsBackgroundRenderer.PRESET_MINIMAL_AMBIENT, 0.40f),
+    "Minimal Ambient settles Choreographer after fade-in completes");
+  check(!LyricsBackgroundRenderer.isTransitionSettled(LyricsBackgroundRenderer.PRESET_KINETIC_3D_TUNNEL, 0.80f)
+      && !LyricsBackgroundRenderer.isTransitionSettled(LyricsBackgroundRenderer.PRESET_EDITORIAL_MARQUEE, 0.80f)
+      && !LyricsBackgroundRenderer.isTransitionSettled(LyricsBackgroundRenderer.PRESET_KARAOKE_AMBIENT, 0.80f)
+      && !LyricsBackgroundRenderer.isTransitionSettled(LyricsBackgroundRenderer.PRESET_NEON_PULSE, 0.80f),
+    "Continuous animation presets remain animated across chunk progress");
 
   // 3. LyricsCache SHA-256 key safety
   String hex = LyricsCache.buildCacheKeyHex("../../Evil Artist/", "Track\\\\Name..", 180);
@@ -4333,12 +4363,25 @@ public class HostTests {
        && "8.5 (sem=170500)".equals(DiagnosticsReportSanitizer.formatOneUiVersionSummary("", 170500))
        && "<unavailable>".equals(DiagnosticsReportSanitizer.formatOneUiVersionSummary("", 0)),
      "formatOneUiVersionSummary decodes ro.build.version.oneui and SEM_PLATFORM_INT accurately");
+   check(DiagnosticsReportSanitizer.resolveOneUiVersionInt("80500", 170500) == 80500
+       && DiagnosticsReportSanitizer.resolveOneUiVersionInt("", 160000) == 70000
+       && DiagnosticsReportSanitizer.resolveOneUiVersionInt("", 0) == 0,
+     "resolveOneUiVersionInt resolves encoded One UI version from prop or SEM_PLATFORM_INT");
+   check(DiagnosticsReportSanitizer.shouldBlockInactiveDiagnosticsUpload(false, 0, 80000)
+       && DiagnosticsReportSanitizer.shouldBlockInactiveDiagnosticsUpload(false, 0, 90000)
+       && !DiagnosticsReportSanitizer.shouldBlockInactiveDiagnosticsUpload(true, 0, 90000)
+       && !DiagnosticsReportSanitizer.shouldBlockInactiveDiagnosticsUpload(false, 1, 90000)
+       && !DiagnosticsReportSanitizer.shouldBlockInactiveDiagnosticsUpload(false, 0, 70000)
+       && !DiagnosticsReportSanitizer.shouldBlockInactiveDiagnosticsUpload(false, 0, 0),
+     "shouldBlockInactiveDiagnosticsUpload blocks only inactive + 0 DexKit failures + One UI >= 8.0");
 
    String[] diagSendKeys = new String[]{
      "diag_send_btn", "diag_send_dialog_title", "diag_send_privacy_body",
      "diag_send_note_hint", "diag_send_confirm", "diag_send_sending",
      "diag_send_success", "diag_send_cooldown", "diag_send_rate_limited",
-     "diag_send_network_error", "diag_send_invalid", "diag_send_not_configured"
+     "diag_send_network_error", "diag_send_invalid", "diag_send_not_configured",
+     "lsposed_inactive_badge", "lsposed_banner_title", "lsposed_banner_body",
+     "lsposed_banner_btn", "diag_send_inactive_title", "diag_send_inactive_body"
    };
    String[] diagLangs = new String[]{I18n.LANG_EN, I18n.LANG_ES, I18n.LANG_PT};
    for (String lang : diagLangs) {
@@ -4349,6 +4392,71 @@ public class HostTests {
        "I18n[" + lang + "] provides translation for " + k);
     }
    }
+
+   // DiagnosticsTelemetryHelper: WarningRingBuffer, formatConfigSummary, formatMethodCandidate, formatAge, formatDeviceBuildInfo
+   DiagnosticsTelemetryHelper.WarningRingBuffer ring = new DiagnosticsTelemetryHelper.WarningRingBuffer(10);
+   check("<none>".equals(ring.formatLines(10_000L)), "Empty WarningRingBuffer formats as <none>");
+   ring.record("fail at /data/user/0/com.secret/file.webp", 1000L);
+   ring.record("fail at /data/user/0/com.secret/file.webp", 4000L);
+   ring.record("uri err content://com.spotify.music/track/123", 5000L);
+   for (int i = 0; i < 10; i++) {
+    ring.record("msg-" + i, 6000L + i * 100L);
+   }
+   check(ring.size() == 10, "WarningRingBuffer caps at capacity 10");
+   String ringText = ring.formatLines(10_000L);
+   check(!ringText.contains("/data/user/0") && !ringText.contains("content://com.spotify"),
+     "WarningRingBuffer redacts filesystem paths and content URIs");
+
+   DiagnosticsTelemetryHelper.WarningRingBuffer dedupRing = new DiagnosticsTelemetryHelper.WarningRingBuffer(4);
+   dedupRing.record("dup warn", 1000L);
+   dedupRing.record("dup warn", 5000L);
+   String dedupText = dedupRing.formatLines(8000L);
+   check(dedupRing.size() == 1 && dedupText.contains("[x2, 3s ago] dup warn"),
+     "WarningRingBuffer deduplicates identical messages with count and age");
+
+   ConfigManager.Config diagCfg = new ConfigManager.Config();
+   diagCfg.colorMode = ConfigManager.MODE_SHORTS;
+   diagCfg.styleMode = ConfigManager.STYLE_BLUR;
+   diagCfg.neonEnabled = true;
+   diagCfg.lyricsEnabled = true;
+   diagCfg.ignoredLyricsPackages.add("com.secret.private.player");
+   diagCfg.getCategory(ConfigManager.CAT_MEDIA).useCustomColor = true;
+   diagCfg.getCategory(ConfigManager.CAT_MEDIA).customColorMode = ConfigManager.MODE_GRADIENT;
+   diagCfg.getCategory(ConfigManager.CAT_BATTERY).keepChargingCapsuleVisible = true;
+   String cfgOut = DiagnosticsTelemetryHelper.formatConfigSummary(diagCfg);
+   check(cfgOut.contains("mode=SHORTS")
+       && cfgOut.contains("finish=BLUR")
+       && cfgOut.contains("neon=true")
+       && cfgOut.contains("lyrics=true(ignored=" + diagCfg.ignoredLyricsPackages.size() + ")")
+       && cfgOut.contains("battery=true")
+       && cfgOut.contains("media:GRADIENT")
+       && !cfgOut.contains("com.secret.private.player"),
+     "formatConfigSummary includes flags and hides third-party package names");
+
+   String cand = DiagnosticsTelemetryHelper.formatMethodCandidate(
+     "foo",
+     java.util.Arrays.asList("com.android.systemui.plugins.NowBarItem", "int[]"),
+     "java.lang.String");
+   check("foo(NowBarItem,int[])->String".equals(cand) && !cand.contains("|") && !cand.contains("="),
+     "formatMethodCandidate formats simple types without HookMap delimiters");
+   Map<String, String> testStatuses = new java.util.LinkedHashMap<>();
+   testStatuses.put("baseColorMethod", "AMBIGUOUS(2: " + cand + ", bar()->void)");
+   HookMap roundTripMap = new HookMap(
+     16, "com.samsung.android.app.aodservice", 100L, "8.9", 0L,
+     null, null, null, null, null, null,
+     null, null, null, null, null, null, null, null, null, null, null,
+     null, null, null, null, null, null, null, null, null, null, testStatuses);
+   HookMap decodedMap = HookMap.fromJson(roundTripMap.toJson());
+   check(decodedMap != null && decodedMap.formatDiagnosticsLines().contains(cand),
+     "HookMap JSON round-trip preserves formatted AMBIGUOUS method signatures");
+
+   check("0s ago".equals(DiagnosticsTelemetryHelper.formatAge(1000L, 1500L))
+       && "2m ago".equals(DiagnosticsTelemetryHelper.formatAge(1000L, 121_000L))
+       && "unknown".equals(DiagnosticsTelemetryHelper.formatAge(0L, 1000L)),
+     "formatAge formats relative durations accurately");
+   String bInfo = DiagnosticsTelemetryHelper.formatDeviceBuildInfo("DISP1", "S938BXXU1", "2026-12-01", 170500);
+   check(bInfo.contains("S938BXXU1") && bInfo.contains("Patch: 2026-12-01") && bInfo.contains("SEM: 170500"),
+     "formatDeviceBuildInfo formats PDA, security patch, and SEM_PLATFORM_INT");
   }
 
   // 23. ClockPack tablet support: ProcessRestartGuard, NowBarApp scope evaluation & HookMap target matching
@@ -4858,6 +4966,92 @@ public class HostTests {
     }
    } finally {
     I18n.setLanguage(null, savedLangUpd);
+   }
+
+   // 24e8. CapsuleVideoSpec, MODE_SHORTS ConfigManager, sanitizeSlot & I18n parity
+   check(CapsuleVideoSpec.clampFps(10) == CapsuleVideoSpec.FPS_STANDARD
+       && CapsuleVideoSpec.clampFps(19) == CapsuleVideoSpec.FPS_SMOOTH
+       && CapsuleVideoSpec.clampFps(60) == CapsuleVideoSpec.FPS_MAX
+       && CapsuleVideoSpec.frameDelayMsForFps(15) == 67
+       && CapsuleVideoSpec.frameDelayMsForFps(20) == 50
+       && CapsuleVideoSpec.frameDelayMsForFps(24) == 42
+       && CapsuleVideoSpec.fallbackFps(24) == 20
+       && CapsuleVideoSpec.fallbackFps(20) == 15
+       && CapsuleVideoSpec.fallbackFps(15) == 15,
+     "CapsuleVideoSpec clamps FPS, delays, and fallback ladder");
+
+   long[] trimDef = CapsuleVideoSpec.clampTrimRange(0L, 0L, 25000L);
+   long[] trimMax = CapsuleVideoSpec.clampTrimRange(5000L, 22000L, 25000L);
+   long[] trimMin = CapsuleVideoSpec.clampTrimRange(19800L, 19900L, 20000L);
+   check(trimDef[0] == 0L && trimDef[1] == 6000L
+       && trimMax[0] == 5000L && trimMax[1] == 15000L
+       && (trimMin[1] - trimMin[0]) == 1000L,
+     "CapsuleVideoSpec.clampTrimRange enforces 1s-10s bounds and 6s default");
+
+   float[] uvWide = CapsuleVideoSpec.computeCenterCropUvRect(1920, 1080, 1.0f, 0.5f, 0.5f);
+   check(uvWide[0] >= 0f && uvWide[1] >= 0f && uvWide[2] <= 1f && uvWide[3] <= 1f
+       && uvWide[2] > uvWide[0] && uvWide[3] > uvWide[1],
+     "CapsuleVideoSpec.computeCenterCropUvRect produces valid normalized UV bounds");
+
+   check("short_global".equals(CapsuleImageProcessor.sanitizeSlot("SHORT_GLOBAL"))
+       && "short_cat_media".equals(CapsuleImageProcessor.sanitizeSlot("short_cat_media"))
+       && "short_cat_battery".equals(CapsuleImageProcessor.sanitizeSlot("short_cat_battery"))
+       && CapsuleImageProcessor.sanitizeSlot("short_cat_unknown") == null,
+     "CapsuleImageProcessor.sanitizeSlot allows valid short slots and rejects unknown");
+
+   ConfigManager.Config shortCfg = new ConfigManager.Config();
+   shortCfg.colorMode = ConfigManager.MODE_SHORTS;
+   shortCfg.shortRev = 123456L;
+   shortCfg.shortDomColor = 0xFF224466;
+   shortCfg.shortLuma = 90;
+   shortCfg.shortScrimPercent = 55;
+   shortCfg.shortFps = 20;
+   shortCfg.shortDurationMs = 7500L;
+   shortCfg.shortStartMs = 1000L;
+   shortCfg.shortEndMs = 8500L;
+   shortCfg.shortCropZoom = 2.0f;
+   shortCfg.shortCropPanX = 0.25f;
+   shortCfg.shortCropPanY = 0.75f;
+   shortCfg.shortSourceUri = "content://media/external/video/42";
+   ConfigManager.CategoryConfig mediaShortCc = shortCfg.getCategory(ConfigManager.CAT_MEDIA);
+   mediaShortCc.useCustomColor = true;
+   mediaShortCc.customColorMode = ConfigManager.MODE_SHORTS;
+   mediaShortCc.customShortRev = 789012L;
+   mediaShortCc.customShortScrimPercent = 35;
+   mediaShortCc.customShortFps = 24;
+   mediaShortCc.customShortDurationMs = 5000L;
+   ConfigManager.Config shortRt = ConfigManager.Config.fromJsonString(shortCfg.toJsonString());
+   check(shortRt.colorMode == ConfigManager.MODE_SHORTS
+       && shortRt.shortRev == 123456L
+       && shortRt.shortScrimPercent == 55
+       && shortRt.shortFps == 20
+       && shortRt.shortDurationMs == 7500L
+       && "content://media/external/video/42".equals(shortRt.shortSourceUri)
+       && "short_global".equals(shortRt.resolveImageSlotForCategory(ConfigManager.CAT_TIMER_CLOCK))
+       && "short_cat_media".equals(shortRt.resolveImageSlotForCategory(ConfigManager.CAT_MEDIA))
+       && shortRt.resolveImageStyleForCategory(ConfigManager.CAT_MEDIA) == ConfigManager.IMG_STYLE_ORIGINAL
+       && shortRt.resolveImageScrimPercentForCategory(ConfigManager.CAT_MEDIA) == 35
+       && shortRt.isImageAnimatedForCategory(ConfigManager.CAT_MEDIA),
+     "ConfigManager serializes MODE_SHORTS and resolves global/category slots without filters");
+
+   String[] shortKeys = new String[]{
+       "tab_shorts", "shorts_desc", "shorts_pick_btn", "shorts_reedit_btn",
+       "shorts_darken_label", "shorts_editor_title", "shorts_fps_label",
+       "shorts_baking_progress", "shorts_error_decode", "shorts_source_missing",
+       "shorts_badge_fmt", "shorts_trim_hint"
+   };
+   String savedLangShort = I18n.getLanguage(null);
+   try {
+    for (String lang : new String[]{ I18n.LANG_EN, I18n.LANG_ES, I18n.LANG_PT }) {
+     I18n.setLanguage(null, lang);
+     for (String k : shortKeys) {
+      String val = I18n.get(null, k);
+      check(val != null && !val.isEmpty() && !val.equals(k),
+        "Shorts I18n key present for " + lang + ": " + k);
+     }
+    }
+   } finally {
+    I18n.setLanguage(null, savedLangShort);
    }
 
    // 24f. Integration: NowBarHook.refreshStackNeonVisibility + NeonBorderController + Choreographer + mFrozenPhase

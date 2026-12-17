@@ -84,6 +84,39 @@ public final class DiagnosticsReportSanitizer {
         return "<unavailable>";
     }
 
+    /**
+     * Resolves the encoded Samsung One UI version integer (e.g., 70000 = 7.0, 80000 = 8.0, 90000 = 9.0)
+     * from {@code ro.build.version.oneui} or {@code Build.VERSION.SEM_PLATFORM_INT}, or 0 if unavailable.
+     */
+    public static int resolveOneUiVersionInt(String rawOneUiProp, int semPlatformInt) {
+        String prop = rawOneUiProp != null ? rawOneUiProp.trim() : "";
+        if (!prop.isEmpty() && prop.matches("^\\d+$")) {
+            try {
+                int val = Integer.parseInt(prop);
+                if (val >= 10_000) {
+                    return val;
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+        if (semPlatformInt >= 100_000) {
+            int encoded = semPlatformInt - 90_000;
+            if (encoded >= 10_000) {
+                return encoded;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Blocks redundant "not bound" diagnostics uploads when the device is already fully compatible
+     * (DexKit 0 missing slots on One UI 8.0+) and the module is simply not linked to libxposed API 102.
+     * Still allows uploads when DexKit reports missing slots or on One UI 7 / unknown versions.
+     */
+    public static boolean shouldBlockInactiveDiagnosticsUpload(
+            boolean moduleActive, int dexKitMissingCount, int oneUiVersionInt) {
+        return !moduleActive && dexKitMissingCount == 0 && oneUiVersionInt >= 80_000;
+    }
+
     private static String formatEncodedVersion(int encoded) {
         int major = encoded / 10_000;
         int minor = (encoded % 10_000) / 100;

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.tavataan.nowbarcolor"
-    android:versionCode="9"
-    android:versionName="3.2.0">
+    android:versionCode="10"
+    android:versionName="3.3.0">
 
     <uses-sdk
         android:minSdkVersion="35"
@@ -14,6 +14,7 @@
         <package android:name="com.samsung.android.app.aodservice" />
         <package android:name="com.samsung.android.app.clockpack" />
         <package android:name="com.android.systemui" />
+        <package android:name="com.sec.android.gallery3d" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

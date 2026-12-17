@@ -5,10 +5,12 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.os.Build;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.util.AttributeSet;
 import android.util.TypedValue;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.SoundEffectConstants;
 import android.view.View;
@@ -102,6 +104,7 @@ public class OneUISwitch extends View implements Checkable {
     private float mStartY;
     private float mStartProgress;
     private boolean mIsDragging = false;
+    private boolean mDragCrossedState = false;
 
     public OneUISwitch(Context context) {
         super(context);
@@ -136,6 +139,7 @@ public class OneUISwitch extends View implements Checkable {
         mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setFocusable(true);
         setClickable(true);
+        setHapticFeedbackEnabled(true);
     }
 
     public void setOnCheckedChangeListener(OnCheckedChangeListener listener) {
@@ -158,14 +162,22 @@ public class OneUISwitch extends View implements Checkable {
     }
 
     public void setChecked(boolean checked, boolean animate) {
-        setCheckedInternal(checked, animate, false);
+        setCheckedInternal(checked, animate, false, false);
     }
 
     public void toggleFromUser() {
-        setCheckedInternal(!mChecked, true, true);
+        setCheckedInternal(!mChecked, true, true, true);
+        playSoundEffect(SoundEffectConstants.CLICK);
     }
 
-    private void setCheckedInternal(boolean checked, boolean animate, boolean notifyListener) {
+    private void performSwitchHaptic(boolean targetOn) {
+        int effect = (Build.VERSION.SDK_INT >= 34)
+                ? (targetOn ? HapticFeedbackConstants.TOGGLE_ON : HapticFeedbackConstants.TOGGLE_OFF)
+                : HapticFeedbackConstants.CLOCK_TICK;
+        performHapticFeedback(effect);
+    }
+
+    private void setCheckedInternal(boolean checked, boolean animate, boolean notifyListener, boolean haptic) {
         boolean changed = (mChecked != checked);
         mChecked = checked;
         float targetProgress = checked ? 1.0f : 0.0f;
@@ -178,6 +190,10 @@ public class OneUISwitch extends View implements Checkable {
             }
             mProgress = targetProgress;
             invalidate();
+        }
+
+        if (changed && haptic) {
+            performSwitchHaptic(mChecked);
         }
 
         if (changed && notifyListener && mListener != null) {
@@ -300,6 +316,7 @@ public class OneUISwitch extends View implements Checkable {
                 mStartY = event.getY();
                 mStartProgress = mProgress;
                 mIsDragging = false;
+                mDragCrossedState = mChecked;
                 animateStretch(1.0f);
                 if (getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(true);
@@ -333,6 +350,11 @@ public class OneUISwitch extends View implements Checkable {
                     if (travel > 0) {
                         float newProgress = mStartProgress + (dx / travel);
                         mProgress = Math.max(0f, Math.min(1f, newProgress));
+                        boolean nowOn = mProgress >= 0.5f;
+                        if (nowOn != mDragCrossedState) {
+                            mDragCrossedState = nowOn;
+                            performSwitchHaptic(nowOn);
+                        }
                         invalidate();
                     }
                     return true;
@@ -344,10 +366,10 @@ public class OneUISwitch extends View implements Checkable {
                 animateStretch(0.0f);
                 if (mIsDragging) {
                     boolean targetState = mProgress >= 0.5f;
-                    setCheckedInternal(targetState, true, true);
+                    setCheckedInternal(targetState, true, true, false);
                 } else {
                     // Instant Tap
-                    setCheckedInternal(!mChecked, true, true);
+                    setCheckedInternal(!mChecked, true, true, true);
                     playSoundEffect(SoundEffectConstants.CLICK);
                     performClick();
                 }

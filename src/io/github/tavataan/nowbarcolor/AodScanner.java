@@ -1060,7 +1060,9 @@ public final class AodScanner {
         } else {
             String[] names = new String[Math.min(count, 4)];
             for (int i = 0; i < names.length; i++) {
-                names[i] = list.get(i).getMethodName();
+                MethodData md = list.get(i);
+                names[i] = DiagnosticsTelemetryHelper.formatMethodCandidate(
+                        md.getMethodName(), md.getParamTypeNames(), md.getReturnTypeName());
             }
             statuses.put(slotKey, "AMBIGUOUS(" + count + ": " + joinSamples(names, count) + ")");
             return null;

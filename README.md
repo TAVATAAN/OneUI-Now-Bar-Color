@@ -30,7 +30,7 @@
 
 > **Note on One UI 7 (Android 15):** The APK intentionally targets `minSdk 35` so interested users on One UI 7 can install it and submit diagnostics from the app to help evaluate future support. One UI 7 is currently **untested and unsupported**.
 
-It lets you customize the collapsed Lock Screen and Always On Display (AOD) Now Bar capsule backgrounds using solid colors, horizontal/vertical gradients, One UI 8.5-style frosted glass blur, wallpaper-adaptive palettes, cropped custom photos or animated GIFs/WebPs, neon edge borders, and real-time synced media lyrics—while keeping native icons, album art, text contrast, and animations intact.
+It lets you customize the collapsed Lock Screen and Always On Display (AOD) Now Bar capsule backgrounds using solid colors, horizontal/vertical gradients, One UI 8.5-style frosted glass blur, wallpaper-adaptive palettes, cropped custom photos, animated GIFs/WebPs, trimmed **Shorts** video clips, neon edge borders, and real-time synced media lyrics—while keeping native icons, album art, text contrast, and animations intact.
 
 The module ships as a single all-in-one APK (`arm64-v8a`) for all supported One UI versions and form factors. It uses **DexKit** on-device to dynamically scan your installed `SystemUI` and `AOD_Service` (or `ClockPack` on IPS/LCD tablets), so no separate patched `AOD_Service` APK or root flashable ZIP is needed. It supports Hot Reload, Direct Boot, and works on **RootTemporal** setups (temporary root with a locked bootloader).
 
@@ -67,7 +67,8 @@ The module ships as a single all-in-one APK (`arm64-v8a`) for all supported One 
 ### Visual Modes
 All visual modes can be applied **globally** or **individually per Now Bar category**:
 
-- **Custom Photo & Animated GIF / WebP (Image Mode):** Pick any photo, GIF (up to 30 MB), or animated WebP via Android's Photo Picker and frame it with an in-app pan-and-zoom pill cropper. Includes 6 visual filters (**Original**, **Glass Blur**, **Duotone** with 8 high-contrast presets + Monet, **Noir**, **Pixel**, and **Cinema** vignette), adjustable darkening scrim, tinted 1dp border, automatic text/icon contrast, and 45% AOD dimming (or option to hide on AOD).
+- **Custom Photo & Animated GIF / WebP (Image/GIF Mode):** Pick any photo, GIF (up to 30 MB), or animated WebP via Android's Photo Picker and frame it with an in-app pan-and-zoom pill cropper. Includes 6 visual filters (**Original**, **Glass Blur**, **Duotone** with 8 high-contrast presets + Monet, **Noir**, **Pixel**, and **Cinema** vignette), adjustable darkening scrim, tinted 1dp border, automatic text/icon contrast, and 45% AOD dimming (or option to hide on AOD).
+- **Shorts (Video Clips):** Select MP4 videos (prioritizing Samsung Gallery) and trim them (`1–10s`, `15/20/24 fps`) with an interactive 4:1 pan-and-zoom video editor into smooth animated WebP capsule loops, with a darkening slider and automatic playback pause when hidden in the stack or on AOD.
 - **Pure Solid Color:** Crisp solid backgrounds with accurate transparency across lock screen states, stacked cards, and media expand/collapse transitions.
 - **Two-Stop Gradients (Horizontal & Vertical):** Smooth linear gradients with a one-tap **Rotate** toggle between horizontal (left → right) and vertical (top → bottom) orientations.
 - **Glass Color Blur:** One UI 8.5-style frosted blur (`16px–100px`) with independent tint opacity (`25%–85%`), vivid color saturation, and a subtle diagonal glass rim.
@@ -137,7 +138,7 @@ This project is actively evolving. Because ported ROMs often bundle newer flagsh
 
 ### Setup Steps
 
-1. Make sure an Xposed manager supporting **libxposed API 102** (such as **Vector** or a compatible modern **LSPosed** fork) is active on your One UI 8.0, 8.5, 9.0, or 9.5+ device. *(Legacy LSPosed v1.9.2 / API 93 is not supported.)*
+1. Make sure an Xposed manager supporting **libxposed API 102** (such as **[LSPosed 2.2+](https://github.com/LSPosed/LSPosed)** or **Vector 2.2+**) is active on your One UI 8.0, 8.5, 9.0, or 9.5+ device. *(Legacy LSPosed v1.9.2 / API 82–100 is not supported.)*
 2. Install `NowBarColor.apk` from GitHub Releases or the LSPosed / Vector Repository.
 3. Enable **Now Bar Color** in your manager and check both recommended scopes:
    - **System UI** (`com.android.systemui`)
@@ -187,6 +188,7 @@ Do **not** flash legacy `v1.x` ZIPs on `v2.0.0+` (archived in [`4-1.3.0`](https:
 The repo uses a standalone Python build script (`build.py`) that works on Linux, desktop OSes, and Android (**Termux**).
 
 ### Requirements
+- **Xposed Framework:** **[LSPosed 2.2+](https://github.com/LSPosed/LSPosed)** or **Vector 2.2+** (`libxposed` API 102)
 - **Target Device:** Android 15+ (`minSdk 35`) — officially supported on One UI 8.0+ (Android 16+)
 - **Python 3** (`python3`)
 - **JDK 8+** (`javac`, `keytool`) *(JDK 17+ recommended when using Build Tools `35.0.0+`)*

@@ -120,10 +120,13 @@ public class MainActivity extends Activity {
     private Button mBtnWallpaperMode;
     private Button mBtnGradientMode;
     private Button mBtnImageMode;
+    private Button mBtnShortsMode;
     private LinearLayout mFixedPaletteContainer;
     private LinearLayout mWallpaperModeContainer;
     private LinearLayout mGradientModeContainer;
     private LinearLayout mImageModeContainer;
+    private LinearLayout mShortsModeContainer;
+    private CapsuleShortsPanelHelper.PanelHandles mGlobalShortsPanel;
     private CapsuleImagePanelHelper.PanelController mGlobalImagePanel;
     private final List<View> mPaletteSwatchViews = new ArrayList<>();
     private final List<View> mGradientPaletteSwatchViews = new ArrayList<>();
@@ -146,6 +149,7 @@ public class MainActivity extends Activity {
     private boolean mGlobalGradAnimatePending = false;
 
     private TextView mFinishCardTitle;
+    private View mFinishCardDivider;
     private LinearLayout mColorFinishControlsContainer;
     private LinearLayout mImageFinishControlsContainer;
     private Button mBtnStyleSolid;
@@ -166,12 +170,22 @@ public class MainActivity extends Activity {
     private LyricsPanelHelper mLyricsPanel;
 
     private static final int REQ_PICK_CAPSULE_IMAGE = 7001;
+    private static final int REQ_PICK_CAPSULE_VIDEO = 7002;
     private final Map<String, Bitmap> mUiImageBitmaps = new HashMap<>();
     private final List<String> mUiImageLoadsInFlight = new ArrayList<>();
     private final Map<String, AnimatedImageDrawable> mUiAnimDrawables = new HashMap<>();
     private final List<String> mUiAnimLoadsInFlight = new ArrayList<>();
     private String mPendingPickSlot;
     private CapsuleImagePanelHelper.HostCallbacks mPendingPickCallbacks;
+    private String mPendingVideoSlot;
+    private long mPendingVideoStartMs;
+    private long mPendingVideoEndMs;
+    private int mPendingVideoFps = CapsuleVideoSpec.DEFAULT_FPS;
+    private float mPendingVideoZoom = 1.0f;
+    private float mPendingVideoPanX = 0.5f;
+    private float mPendingVideoPanY = 0.5f;
+    private String mLastPickedVideoUri = "";
+    private CapsuleVideoTrimDialog.Callback mPendingVideoCallback;
 
     private static final int TAB_GLOBAL = 0;
     private static final int TAB_INDIVIDUALS = 1;
@@ -240,6 +254,8 @@ public class MainActivity extends Activity {
     private final ExecutorService mScanExecutor = Executors.newSingleThreadExecutor();
     private final Handler mUiHandler = new Handler(Looper.getMainLooper());
     private TextView mStatusBadge;
+    private static final String LSPOSED_COMPATIBLE_URL = "https://github.com/LSPosed/LSPosed";
+    private View mLsposedInactiveBanner;
     private FrameLayout mRebootBtn;
     private ImageView mRebootBtnIcon;
     private FrameLayout mUpdateBtn;
@@ -430,14 +446,7 @@ public class MainActivity extends Activity {
     }
 
     public boolean isModuleActiveInLsposed() {
-        if (NowBarApp.isServiceConnected() && NowBarApp.hasRequiredScopes()) {
-            return true;
-        }
-        try {
-            return android.provider.Settings.System.getInt(getContentResolver(), "nowbar_color_hook_active", 0) == 1;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return NowBarApp.isServiceConnected();
     }
 
     @Override
@@ -998,6 +1007,75 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void launchVideoPicker(
+            String slot,
+            long startMs, long endMs, int fps, float zoom, float panX, float panY,
+            CapsuleVideoTrimDialog.Callback cb) {
+        mPendingVideoSlot = slot;
+        mPendingVideoStartMs = startMs;
+        mPendingVideoEndMs = endMs;
+        mPendingVideoFps = fps;
+        mPendingVideoZoom = zoom;
+        mPendingVideoPanX = panX;
+        mPendingVideoPanY = panY;
+        mPendingVideoCallback = cb;
+
+        Intent samsungGallery = new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
+        samsungGallery.setType("video/*");
+        samsungGallery.setPackage("com.sec.android.gallery3d");
+        samsungGallery.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(samsungGallery, REQ_PICK_CAPSULE_VIDEO);
+            return;
+        } catch (Throwable ignored) {}
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            Intent photoPicker = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            photoPicker.setType("video/*");
+            try {
+                startActivityForResult(photoPicker, REQ_PICK_CAPSULE_VIDEO);
+                return;
+            } catch (Throwable ignored) {}
+        }
+
+        Intent docIntent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        docIntent.addCategory(Intent.CATEGORY_OPENABLE);
+        docIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        docIntent.setType("video/*");
+        docIntent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/mp4", "video/*"});
+        try {
+            startActivityForResult(docIntent, REQ_PICK_CAPSULE_VIDEO);
+        } catch (Throwable ignored) {
+            Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+            fallback.addCategory(Intent.CATEGORY_OPENABLE);
+            fallback.setType("video/*");
+            try {
+                startActivityForResult(fallback, REQ_PICK_CAPSULE_VIDEO);
+            } catch (Throwable t) {
+                Toast.makeText(this, I18n.get(this, "shorts_error_decode"), Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private void openVideoTrimOrPicker(
+            String uriStr, String slot,
+            long startMs, long endMs, int fps, float zoom, float panX, float panY,
+            CapsuleVideoTrimDialog.Callback cb) {
+        if (uriStr != null && !uriStr.trim().isEmpty()) {
+            try {
+                Uri u = Uri.parse(uriStr);
+                CapsuleVideoProcessor.VideoProbe probe = CapsuleVideoProcessor.probeVideo(this, u);
+                if (probe.valid) {
+                    CapsuleVideoTrimDialog.showForUri(
+                            this, u, slot, startMs, endMs, fps, zoom, panX, panY, mScanExecutor, cb);
+                    return;
+                }
+            } catch (Throwable ignored) {}
+            Toast.makeText(this, I18n.get(this, "shorts_source_missing"), Toast.LENGTH_SHORT).show();
+        }
+        launchVideoPicker(slot, startMs, endMs, fps, zoom, panX, panY, cb);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -1015,6 +1093,33 @@ public class MainActivity extends Activity {
                         @Override
                         public void onBaked(CapsuleImageProcessor.BakeResult result) {
                             cb.onBaked(result);
+                        }
+                    });
+        } else if (requestCode == REQ_PICK_CAPSULE_VIDEO && resultCode == RESULT_OK
+                && data != null && data.getData() != null && mPendingVideoCallback != null) {
+            final Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Throwable ignored) {}
+            final String slot = mPendingVideoSlot != null
+                    ? mPendingVideoSlot : CapsuleImageProcessor.slotForGlobalShort();
+            final CapsuleVideoTrimDialog.Callback cb = mPendingVideoCallback;
+            mLastPickedVideoUri = uri.toString();
+            CapsuleVideoTrimDialog.showForUri(
+                    this, uri, slot,
+                    mPendingVideoStartMs, mPendingVideoEndMs, mPendingVideoFps,
+                    mPendingVideoZoom, mPendingVideoPanX, mPendingVideoPanY,
+                    mScanExecutor,
+                    new CapsuleVideoTrimDialog.Callback() {
+                        @Override
+                        public void onBaked(CapsuleVideoProcessor.ShortBakeResult result) {
+                            if (result != null) {
+                                if (CapsuleImageProcessor.slotForGlobalShort().equals(slot)) {
+                                    mConfig.shortSourceUri = uri.toString();
+                                }
+                                cb.onBaked(result);
+                            }
                         }
                     });
         }
@@ -1190,6 +1295,8 @@ public class MainActivity extends Activity {
                 View masterCard = buildMasterSwitchCard();
                 WinterThemeManager.applyFrostToFirstIsland(masterCard, dp(26));
                 mGlobalCol.addView(masterCard);
+                mLsposedInactiveBanner = buildLsposedInactiveBanner();
+                mGlobalCol.addView(mLsposedInactiveBanner);
                 mGlobalCol.addView(buildCompatibilityCard());
                 mGlobalCol.addView(buildLivePreviewCard());
                 mGlobalCol.addView(buildColorSelectionCard());
@@ -1205,6 +1312,8 @@ public class MainActivity extends Activity {
                 View masterCard = buildMasterSwitchCard();
                 WinterThemeManager.applyFrostToFirstIsland(masterCard, dp(26));
                 mExpandedGlobalLeftCol.addView(masterCard);
+                mLsposedInactiveBanner = buildLsposedInactiveBanner();
+                mExpandedGlobalLeftCol.addView(mLsposedInactiveBanner);
                 mExpandedGlobalLeftCol.addView(buildCompatibilityCard());
                 mExpandedGlobalLeftCol.addView(buildLivePreviewCard());
 
@@ -1279,6 +1388,64 @@ public class MainActivity extends Activity {
         actionsScroll.addView(actionsRow);
         header.addView(actionsScroll, scrollLp);
         return header;
+    }
+
+    private void openLsposedCompatibleUrl() {
+        try {
+            Intent browserIntent = new Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(LSPOSED_COMPATIBLE_URL));
+            startActivity(browserIntent);
+        } catch (Throwable ignored) {}
+    }
+
+    private View buildLsposedInactiveBanner() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setBackground(roundRect(
+                mTheme.warningPillBg,
+                dp(26),
+                1,
+                mTheme.isDark ? 0x55FFD54F : 0x3392400E));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(12);
+        card.setLayoutParams(lp);
+
+        TextView title = new TextView(this);
+        title.setText(I18n.get(this, "lsposed_banner_title"));
+        title.setTextColor(mTheme.warningPillText);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        card.addView(title);
+
+        TextView body = new TextView(this);
+        body.setText(I18n.get(this, "lsposed_banner_body"));
+        body.setTextColor(mTheme.textSecondary);
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        body.setLineSpacing(dp(2), 1f);
+        body.setPadding(0, dp(4), 0, dp(10));
+        card.addView(body);
+
+        TextView cta = buildDiagRowButton(
+                I18n.get(this, "lsposed_banner_btn"),
+                0xFFFFFFFF,
+                0xFF1477FF,
+                0xFF3E91FF,
+                0x33FFFFFF);
+        cta.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openLsposedCompatibleUrl();
+            }
+        });
+        card.addView(cta, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
+
+        boolean inactive = (NowBarApp.getService() == null && !isModuleActiveInLsposed());
+        card.setVisibility(inactive ? View.VISIBLE : View.GONE);
+        return card;
     }
 
     private View buildCompatibilityCard() {
@@ -1602,6 +1769,17 @@ public class MainActivity extends Activity {
                             Toast.LENGTH_SHORT).show();
                     return;
                 }
+                boolean moduleActive = NowBarApp.getService() != null || isModuleActiveInLsposed();
+                HookMap currentMap = mCachedHookMap != null ? mCachedHookMap : HookMap.loadFromApp(MainActivity.this);
+                int missingSlots = (mLastScanError != null || currentMap == null)
+                        ? 1
+                        : Math.max(0, currentMap.totalSlotCount() - currentMap.countResolvedSlots());
+                int oneUiInt = DiagnosticsReportSanitizer.resolveOneUiVersionInt(
+                        readSystemProperty("ro.build.version.oneui"), readSemPlatformInt());
+                if (DiagnosticsReportSanitizer.shouldBlockInactiveDiagnosticsUpload(moduleActive, missingSlots, oneUiInt)) {
+                    showLsposedInactiveUploadBlockedDialog();
+                    return;
+                }
                 showSendDiagnosticsConsentDialog(currentReport);
             }
         });
@@ -1646,6 +1824,92 @@ public class MainActivity extends Activity {
                 bg,
                 roundRect(0xFFFFFFFF, dp(20), 0, 0)));
         return tv;
+    }
+
+    private void showLsposedInactiveUploadBlockedDialog() {
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundRect(mTheme.elevatedSurface, dp(28), 1, mTheme.elevatedStroke));
+        card.setPadding(dp(22), dp(22), dp(22), dp(14));
+
+        TextView titleView = new TextView(this);
+        titleView.setText(I18n.get(this, "diag_send_inactive_title"));
+        titleView.setTextColor(mTheme.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        titleView.setPadding(0, 0, 0, dp(10));
+        card.addView(titleView);
+
+        TextView bodyView = new TextView(this);
+        bodyView.setText(I18n.get(this, "diag_send_inactive_body"));
+        bodyView.setTextColor(mTheme.textSecondary);
+        bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        bodyView.setLineSpacing(dp(2), 1f);
+        bodyView.setPadding(0, 0, 0, dp(16));
+        card.addView(bodyView);
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        int diagSecText = mTheme.isDark ? 0xFFC6CAD6 : mTheme.textPrimary;
+        int diagSecBg = mTheme.isDark ? 0xFF26262C : mTheme.secondarySurface;
+        int diagSecStroke = mTheme.isDark ? 0xFF34343B : mTheme.secondaryStroke;
+        TextView cancelBtn = buildDiagRowButton(
+                I18n.get(this, "cancel"),
+                diagSecText,
+                diagSecBg,
+                diagSecStroke,
+                mTheme.rippleColor);
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        actionsRow.addView(cancelBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
+
+        TextView openBtn = buildDiagRowButton(
+                I18n.get(this, "lsposed_banner_btn"),
+                0xFFFFFFFF,
+                0xFF1477FF,
+                0xFF3E91FF,
+                0x33FFFFFF);
+        openBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                openLsposedCompatibleUrl();
+            }
+        });
+        LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(
+                0, dp(40), 1f);
+        openLp.leftMargin = dp(8);
+        actionsRow.addView(openBtn, openLp);
+
+        card.addView(actionsRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout wrapper = new FrameLayout(this);
+        wrapper.setPadding(dp(16), dp(16), dp(16), dp(16));
+        wrapper.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog.setContentView(wrapper);
+        dialog.show();
+        if (win != null) {
+            win.setLayout(
+                    OneUiWindowLayoutSpec.resolveDialogWidthPx(this, 0),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            OneUiThemePalette.applyDialogSystemBarAppearance(win, mTheme);
+        }
     }
 
     private void showSendDiagnosticsConsentDialog(final String rawReport) {
@@ -1859,9 +2123,19 @@ public class MainActivity extends Activity {
     private String buildDiagnosticReport() {
         StringBuilder sb = new StringBuilder();
         sb.append("=== NowBarColor Diagnostics ===\n");
+        try {
+            PackageInfo selfPi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            sb.append("App: ").append(selfPi.versionName)
+                    .append(" (").append(selfPi.getLongVersionCode()).append(")\n");
+        } catch (Throwable ignored) {}
         sb.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
         sb.append("Android: ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
         sb.append("One UI: ").append(resolveOneUiVersionSummary()).append('\n');
+        sb.append("Build: ").append(DiagnosticsTelemetryHelper.formatDeviceBuildInfo(
+                Build.DISPLAY,
+                readSystemProperty("ro.build.PDA"),
+                Build.VERSION.SECURITY_PATCH,
+                readSemPlatformInt())).append('\n');
         sb.append("Module Active (API 102): ").append(isModuleActiveInLsposed()).append('\n');
 
         XposedService service = NowBarApp.getService();
@@ -1914,6 +2188,15 @@ public class MainActivity extends Activity {
         sb.append(describePkg("SystemUI", "com.android.systemui"));
         sb.append('\n');
 
+        try {
+            ConfigManager.Config appCfg = mConfig != null ? mConfig : ConfigManager.loadFromAppPrefs(this);
+            sb.append("App Config:\n");
+            for (String line : DiagnosticsTelemetryHelper.formatConfigSummary(appCfg).split("\n")) {
+                sb.append("  ").append(line).append('\n');
+            }
+            sb.append('\n');
+        } catch (Throwable ignored) {}
+
         HookMap map = mCachedHookMap != null ? mCachedHookMap : HookMap.loadFromApp(this);
         if (map != null) {
             sb.append(map.formatDiagnosticsLines());
@@ -1940,15 +2223,20 @@ public class MainActivity extends Activity {
         if (rawProp.isEmpty()) {
             rawProp = readGetProp("ro.build.version.oneui");
         }
-        int semInt = 0;
-        try {
-            java.lang.reflect.Field f = Build.VERSION.class.getDeclaredField("SEM_PLATFORM_INT");
-            semInt = f.getInt(null);
-        } catch (Throwable ignored) {}
+        int semInt = readSemPlatformInt();
 
         String summary = DiagnosticsReportSanitizer.formatOneUiVersionSummary(rawProp, semInt);
         mCachedOneUiVersion = summary;
         return summary;
+    }
+
+    private static int readSemPlatformInt() {
+        try {
+            java.lang.reflect.Field f = Build.VERSION.class.getDeclaredField("SEM_PLATFORM_INT");
+            return f.getInt(null);
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     private static String readSystemProperty(String key) {
@@ -2748,22 +3036,19 @@ public class MainActivity extends Activity {
                 bgColor = mTheme.warningPillBg;
                 strokeColor = mTheme.isDark ? 0x55FFD54F : 0x3392400E;
             }
-        } else if (isModuleActiveInLsposed()) {
-            badgeText = "es".equals(effLang) ? "● Hook Activo"
-                    : ("pt".equals(effLang) ? "● Hook Ativo" : "● Hook Active");
-            textColor = mTheme.successPillText;
-            bgColor = mTheme.successPillBg;
-            strokeColor = mTheme.isDark ? 0x5500E676 : 0x33137333;
         } else {
-            badgeText = "es".equals(effLang) ? "● Sincronización Root Activa"
-                    : ("pt".equals(effLang) ? "● Sincronização Root Ativa" : "● Root Sync Active");
-            textColor = mTheme.isDark ? 0xFF82B1FF : mTheme.accentBlue;
-            bgColor = mTheme.accentBlueSoftBg;
-            strokeColor = mTheme.isDark ? 0x55448AFF : 0x330381FE;
+            badgeText = I18n.get(this, "lsposed_inactive_badge");
+            textColor = mTheme.dangerPillText;
+            bgColor = mTheme.dangerPillBg;
+            strokeColor = mTheme.isDark ? 0x55FF5252 : 0x33B91C1C;
         }
         mStatusBadge.setText(badgeText);
         mStatusBadge.setTextColor(textColor);
         mStatusBadge.setBackground(roundRect(bgColor, dp(20), 1, strokeColor));
+        if (mLsposedInactiveBanner != null) {
+            boolean inactive = (service == null && !isModuleActiveInLsposed());
+            mLsposedInactiveBanner.setVisibility(inactive ? View.VISIBLE : View.GONE);
+        }
         updateRebootButtonState();
     }
 
@@ -2839,14 +3124,21 @@ public class MainActivity extends Activity {
         secTitle.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(secTitle);
 
-        // Top side-by-side buttons: [ Color ] | [ Wallpaper ] | [ Degradado ] | [ Imagen ]
-        LinearLayout modeRow = new LinearLayout(this);
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        modeRow.setBaselineAligned(false);
-        LinearLayout.LayoutParams modeRowLp = new LinearLayout.LayoutParams(
+        // Top 3+2 compact mode grid: [ Solid | Wallpaper | Gradient ] / [ Image | Shorts ]
+        LinearLayout modeRow1 = new LinearLayout(this);
+        modeRow1.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow1.setBaselineAligned(false);
+        LinearLayout.LayoutParams modeRow1Lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        modeRowLp.topMargin = dp(10);
-        modeRowLp.bottomMargin = dp(14);
+        modeRow1Lp.topMargin = dp(10);
+        modeRow1Lp.bottomMargin = dp(6);
+
+        LinearLayout modeRow2 = new LinearLayout(this);
+        modeRow2.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow2.setBaselineAligned(false);
+        LinearLayout.LayoutParams modeRow2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        modeRow2Lp.bottomMargin = dp(14);
 
         boolean isCompact = isCompactScreen();
         float tabSp = isCompact ? 10.5f : 11.5f;
@@ -2923,14 +3215,33 @@ public class MainActivity extends Activity {
             }
         });
 
-        modeRow.addView(mBtnFixedMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        modeRow.addView(spacer1, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
-        modeRow.addView(mBtnWallpaperMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f));
-        modeRow.addView(spacer2, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
-        modeRow.addView(mBtnGradientMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        modeRow.addView(spacer3, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
-        modeRow.addView(mBtnImageMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
-        card.addView(modeRow, modeRowLp);
+        mBtnShortsMode = new Button(this);
+        mBtnShortsMode.setAllCaps(false);
+        mBtnShortsMode.setText(I18n.get(this, "tab_shorts"));
+        mBtnShortsMode.setTextSize(TypedValue.COMPLEX_UNIT_SP, tabSp);
+        mBtnShortsMode.setMinimumHeight(dp(42));
+        mBtnShortsMode.setPadding(dp(3), dp(6), dp(3), dp(6));
+        mBtnShortsMode.setMaxLines(2);
+        mBtnShortsMode.setEllipsize(TextUtils.TruncateAt.END);
+        mBtnShortsMode.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mConfig.colorMode = ConfigManager.MODE_SHORTS;
+                refreshEntireUi(true);
+            }
+        });
+
+        modeRow1.addView(mBtnFixedMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        modeRow1.addView(spacer1, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
+        modeRow1.addView(mBtnWallpaperMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f));
+        modeRow1.addView(spacer2, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
+        modeRow1.addView(mBtnGradientMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        card.addView(modeRow1, modeRow1Lp);
+
+        modeRow2.addView(mBtnImageMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        modeRow2.addView(spacer3, new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT));
+        modeRow2.addView(mBtnShortsMode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        card.addView(modeRow2, modeRow2Lp);
 
         // Container A: Wide Fixed Color Palette Grid + Custom HSV/HEX Picker Button
         mFixedPaletteContainer = new LinearLayout(this);
@@ -3216,7 +3527,73 @@ public class MainActivity extends Activity {
         mImageModeContainer.setVisibility(View.GONE);
         card.addView(mImageModeContainer);
 
+        // Container E: Global Shorts (MP4 -> Animated WebP)
+        mGlobalShortsPanel = CapsuleShortsPanelHelper.buildPanel(
+                this, mTheme, new CapsuleShortsPanelHelper.HostCallbacks() {
+                    @Override public boolean hasShort() { return mConfig.shortRev > 0L; }
+                    @Override public long getDurationMs() { return mConfig.shortDurationMs; }
+                    @Override public int getFps() { return mConfig.shortFps; }
+                    @Override public int getScrimPercent() { return mConfig.shortScrimPercent; }
+                    @Override public void onPickVideoRequested() {
+                        launchVideoPicker(
+                                CapsuleImageProcessor.slotForGlobalShort(),
+                                mConfig.shortStartMs, mConfig.shortEndMs, mConfig.shortFps,
+                                mConfig.shortCropZoom, mConfig.shortCropPanX, mConfig.shortCropPanY,
+                                new CapsuleVideoTrimDialog.Callback() {
+                                    @Override
+                                    public void onBaked(CapsuleVideoProcessor.ShortBakeResult result) {
+                                        applyGlobalShortBakeResult(result);
+                                    }
+                                });
+                    }
+                    @Override public void onReeditVideoRequested() {
+                        openVideoTrimOrPicker(
+                                mConfig.shortSourceUri,
+                                CapsuleImageProcessor.slotForGlobalShort(),
+                                mConfig.shortStartMs, mConfig.shortEndMs, mConfig.shortFps,
+                                mConfig.shortCropZoom, mConfig.shortCropPanX, mConfig.shortCropPanY,
+                                new CapsuleVideoTrimDialog.Callback() {
+                                    @Override
+                                    public void onBaked(CapsuleVideoProcessor.ShortBakeResult result) {
+                                        applyGlobalShortBakeResult(result);
+                                    }
+                                });
+                    }
+                    @Override public void onScrimChanged(int scrimPercent, boolean fromUser) {
+                        mConfig.colorMode = ConfigManager.MODE_SHORTS;
+                        mConfig.shortScrimPercent = ConfigManager.clampImageScrimPercent(scrimPercent);
+                        if (fromUser) {
+                            refreshPreviewOnly();
+                        }
+                    }
+                    @Override public void onScrimStopTracking() {
+                        refreshEntireUi(true);
+                    }
+                });
+        mShortsModeContainer = mGlobalShortsPanel.root;
+        mShortsModeContainer.setVisibility(View.GONE);
+        card.addView(mShortsModeContainer);
+
         return card;
+    }
+
+    private void applyGlobalShortBakeResult(CapsuleVideoProcessor.ShortBakeResult result) {
+        if (result == null) return;
+        String slot = CapsuleImageProcessor.slotForGlobalShort();
+        mConfig.colorMode = ConfigManager.MODE_SHORTS;
+        mConfig.shortRev = result.revision;
+        mConfig.shortDomColor = result.dominantColor;
+        mConfig.shortLuma = result.avgLuma;
+        mConfig.shortFps = result.actualFps;
+        mConfig.shortDurationMs = result.durationMs;
+        mConfig.shortStartMs = result.startMs;
+        mConfig.shortEndMs = result.endMs;
+        mConfig.shortCropZoom = result.cropZoom;
+        mConfig.shortCropPanX = result.cropPanX;
+        mConfig.shortCropPanY = result.cropPanY;
+        invalidateUiAnimatedSlot(slot);
+        cacheBakedBitmapInUi(slot, result.revision, result.frame0Bitmap);
+        refreshEntireUi(true);
     }
 
     private View buildStyleAndOpacityCard() {
@@ -3410,6 +3787,7 @@ public class MainActivity extends Activity {
         card.addView(mImageFinishControlsContainer);
 
         View divider = new View(this);
+        mFinishCardDivider = divider;
         divider.setBackgroundColor(mTheme.divider);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
@@ -3455,12 +3833,9 @@ public class MainActivity extends Activity {
         aodRow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                boolean next = !mConfig.hideBgOnAod;
-                mConfig.hideBgOnAod = next;
                 if (mHideBgAodSwitch != null) {
-                    mHideBgAodSwitch.setChecked(next, true);
+                    mHideBgAodSwitch.toggleFromUser();
                 }
-                refreshEntireUi(true);
             }
         });
 
@@ -3512,12 +3887,9 @@ public class MainActivity extends Activity {
         timeoutRow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                boolean next = !mConfig.extendLockscreenTimeout;
-                mConfig.extendLockscreenTimeout = next;
                 if (mExtendTimeoutSwitch != null) {
-                    mExtendTimeoutSwitch.setChecked(next, true);
+                    mExtendTimeoutSwitch.toggleFromUser();
                 }
-                refreshEntireUi(true);
             }
         });
 
@@ -3566,12 +3938,9 @@ public class MainActivity extends Activity {
         mediaOnlyRow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                boolean next = !mConfig.extendLockscreenTimeoutOnlyWithMedia;
-                mConfig.extendLockscreenTimeoutOnlyWithMedia = next;
                 if (mExtendTimeoutMediaOnlySwitch != null) {
-                    mExtendTimeoutMediaOnlySwitch.setChecked(next, true);
+                    mExtendTimeoutMediaOnlySwitch.toggleFromUser();
                 }
-                refreshEntireUi(true);
             }
         });
 
@@ -4531,9 +4900,10 @@ public class MainActivity extends Activity {
                 : defaultDialogOpacity };
         final int[] currentTab = new int[]{ cc.useCustomColor
                 ? cc.customColorMode
-                : (mConfig.colorMode == ConfigManager.MODE_IMAGE ? 3
-                    : (mConfig.colorMode == ConfigManager.MODE_GRADIENT ? 2
-                        : (mConfig.colorMode == ConfigManager.MODE_LOCK_WALLPAPER ? 1 : 0))) };
+                : (mConfig.colorMode == ConfigManager.MODE_SHORTS ? 4
+                    : (mConfig.colorMode == ConfigManager.MODE_IMAGE ? 3
+                        : (mConfig.colorMode == ConfigManager.MODE_GRADIENT ? 2
+                            : (mConfig.colorMode == ConfigManager.MODE_LOCK_WALLPAPER ? 1 : 0)))) };
 
         // Battery-only independent compact island ("Keep charging capsule visible")
         final LockableCardLayout batteryKeepCard;
@@ -4721,6 +5091,19 @@ public class MainActivity extends Activity {
         final float[] catImgZoom = new float[]{ cc.customImageCropZoom };
         final float[] catImgPanX = new float[]{ cc.customImageCropPanX };
         final float[] catImgPanY = new float[]{ cc.customImageCropPanY };
+        final String catShortSlot = CapsuleImageProcessor.slotForCategoryShort(meta.id);
+        final long[] catShortRev = new long[]{ cc.customShortRev };
+        final int[] catShortDomColor = new int[]{ cc.customShortDomColor };
+        final int[] catShortLuma = new int[]{ cc.customShortLuma };
+        final int[] catShortScrimPct = new int[]{ cc.customShortScrimPercent };
+        final int[] catShortFps = new int[]{ cc.customShortFps };
+        final long[] catShortDurMs = new long[]{ cc.customShortDurationMs };
+        final long[] catShortStartMs = new long[]{ cc.customShortStartMs };
+        final long[] catShortEndMs = new long[]{ cc.customShortEndMs };
+        final float[] catShortZoom = new float[]{ cc.customShortCropZoom };
+        final float[] catShortPanX = new float[]{ cc.customShortCropPanX };
+        final float[] catShortPanY = new float[]{ cc.customShortCropPanY };
+        final String[] catShortSourceUri = new String[]{ cc.customShortSourceUri != null ? cc.customShortSourceUri : "" };
 
         final Runnable[] commitCategoryStateRef = new Runnable[1];
         commitCategoryStateRef[0] = new Runnable() {
@@ -4732,9 +5115,10 @@ public class MainActivity extends Activity {
                     cc.customColorMode = ConfigManager.MODE_FIXED_COLOR;
                 } else {
                     cc.useCustomColor = true;
-                    int finalMode = (currentTab[0] == 3) ? ConfigManager.MODE_IMAGE
-                            : ((currentTab[0] == 2) ? ConfigManager.MODE_GRADIENT
-                                : ((currentTab[0] == 1) ? ConfigManager.MODE_LOCK_WALLPAPER : ConfigManager.MODE_FIXED_COLOR));
+                    int finalMode = (currentTab[0] == 4) ? ConfigManager.MODE_SHORTS
+                            : ((currentTab[0] == 3) ? ConfigManager.MODE_IMAGE
+                                : ((currentTab[0] == 2) ? ConfigManager.MODE_GRADIENT
+                                    : ((currentTab[0] == 1) ? ConfigManager.MODE_LOCK_WALLPAPER : ConfigManager.MODE_FIXED_COLOR)));
                     cc.customColorMode = finalMode;
                     cc.customColor = selectedColor[0];
                     cc.customGradientStart = gradStart[0];
@@ -4753,6 +5137,18 @@ public class MainActivity extends Activity {
                     cc.customImageCropZoom = catImgZoom[0];
                     cc.customImageCropPanX = catImgPanX[0];
                     cc.customImageCropPanY = catImgPanY[0];
+                    cc.customShortRev = catShortRev[0];
+                    cc.customShortDomColor = catShortDomColor[0];
+                    cc.customShortLuma = catShortLuma[0];
+                    cc.customShortScrimPercent = catShortScrimPct[0];
+                    cc.customShortFps = catShortFps[0];
+                    cc.customShortDurationMs = catShortDurMs[0];
+                    cc.customShortStartMs = catShortStartMs[0];
+                    cc.customShortEndMs = catShortEndMs[0];
+                    cc.customShortCropZoom = catShortZoom[0];
+                    cc.customShortCropPanX = catShortPanX[0];
+                    cc.customShortCropPanY = catShortPanY[0];
+                    cc.customShortSourceUri = catShortSourceUri[0];
                     cc.useCustomOpacity = hasCustomOpacity[0];
                     cc.customOpacity = selectedOpacity[0];
                 }
@@ -4762,13 +5158,20 @@ public class MainActivity extends Activity {
             }
         };
 
-        // 4. Mode Row Buttons [ Color ] | [ Wallpaper ] | [ Degradado ] | [ Imagen ]
-        LinearLayout modeRow = new LinearLayout(this);
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        modeRow.setBaselineAligned(false);
-        LinearLayout.LayoutParams modeRowLp = new LinearLayout.LayoutParams(
+        // 4. 3+2 Compact Mode Grid: [ Solid | Wallpaper | Gradient ] / [ Image | Shorts ]
+        LinearLayout modeRow1 = new LinearLayout(this);
+        modeRow1.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow1.setBaselineAligned(false);
+        LinearLayout.LayoutParams modeRow1Lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, rowH);
-        modeRowLp.bottomMargin = dp(12);
+        modeRow1Lp.bottomMargin = dp(6);
+
+        LinearLayout modeRow2 = new LinearLayout(this);
+        modeRow2.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow2.setBaselineAligned(false);
+        LinearLayout.LayoutParams modeRow2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, rowH);
+        modeRow2Lp.bottomMargin = dp(12);
         float mTabSp = isCompact ? 10f : 11f;
 
         final Button btnTabFixed = new Button(this);
@@ -4821,14 +5224,28 @@ public class MainActivity extends Activity {
         btnTabImage.setMaxLines(2);
         btnTabImage.setEllipsize(TextUtils.TruncateAt.END);
 
-        modeRow.addView(btnTabFixed, new LinearLayout.LayoutParams(0, rowH, 1f));
-        modeRow.addView(tabSpacer1, new LinearLayout.LayoutParams(dp(4), rowH));
-        modeRow.addView(btnTabWallpaper, new LinearLayout.LayoutParams(0, rowH, 1.1f));
-        modeRow.addView(tabSpacer2, new LinearLayout.LayoutParams(dp(4), rowH));
-        modeRow.addView(btnTabGradient, new LinearLayout.LayoutParams(0, rowH, 1f));
-        modeRow.addView(tabSpacer3, new LinearLayout.LayoutParams(dp(4), rowH));
-        modeRow.addView(btnTabImage, new LinearLayout.LayoutParams(0, rowH, 0.9f));
-        card.addView(modeRow, modeRowLp);
+        final Button btnTabShorts = new Button(this);
+        btnTabShorts.setAllCaps(false);
+        btnTabShorts.setText(I18n.get(this, "tab_shorts"));
+        btnTabShorts.setTextSize(TypedValue.COMPLEX_UNIT_SP, mTabSp);
+        btnTabShorts.setGravity(Gravity.CENTER);
+        btnTabShorts.setMinHeight(0);
+        btnTabShorts.setMinimumHeight(0);
+        btnTabShorts.setPadding(dp(3), dp(4), dp(3), dp(4));
+        btnTabShorts.setMaxLines(2);
+        btnTabShorts.setEllipsize(TextUtils.TruncateAt.END);
+
+        modeRow1.addView(btnTabFixed, new LinearLayout.LayoutParams(0, rowH, 1f));
+        modeRow1.addView(tabSpacer1, new LinearLayout.LayoutParams(dp(4), rowH));
+        modeRow1.addView(btnTabWallpaper, new LinearLayout.LayoutParams(0, rowH, 1.1f));
+        modeRow1.addView(tabSpacer2, new LinearLayout.LayoutParams(dp(4), rowH));
+        modeRow1.addView(btnTabGradient, new LinearLayout.LayoutParams(0, rowH, 1f));
+        card.addView(modeRow1, modeRow1Lp);
+
+        modeRow2.addView(btnTabImage, new LinearLayout.LayoutParams(0, rowH, 1f));
+        modeRow2.addView(tabSpacer3, new LinearLayout.LayoutParams(dp(4), rowH));
+        modeRow2.addView(btnTabShorts, new LinearLayout.LayoutParams(0, rowH, 1f));
+        card.addView(modeRow2, modeRow2Lp);
 
         // 5. Container A: Fixed Palette Grid
         final LinearLayout palContainer = new LinearLayout(this);
@@ -5141,6 +5558,78 @@ public class MainActivity extends Activity {
         imageContainer.addView(CapsuleImagePanelHelper.buildLegibilitySection(this, catImageCtrlRef[0], false));
         card.addView(imageContainer);
 
+        // Container E: Per-category Shorts (MP4 -> Animated WebP)
+        final CapsuleShortsPanelHelper.PanelHandles[] catShortsPanelRef = new CapsuleShortsPanelHelper.PanelHandles[1];
+        final CapsuleShortsPanelHelper.HostCallbacks catShortsCallbacks = new CapsuleShortsPanelHelper.HostCallbacks() {
+            @Override public boolean hasShort() { return catShortRev[0] > 0L; }
+            @Override public long getDurationMs() { return catShortDurMs[0]; }
+            @Override public int getFps() { return catShortFps[0]; }
+            @Override public int getScrimPercent() { return catShortScrimPct[0]; }
+            private void applyBakedShort(CapsuleVideoProcessor.ShortBakeResult result, String pickedUri) {
+                if (result == null) return;
+                isUsingGlobal[0] = false;
+                selectedMode[0] = ConfigManager.MODE_SHORTS;
+                currentTab[0] = 4;
+                catShortRev[0] = result.revision;
+                catShortDomColor[0] = result.dominantColor;
+                catShortLuma[0] = result.avgLuma;
+                catShortFps[0] = result.actualFps;
+                catShortDurMs[0] = result.durationMs;
+                catShortStartMs[0] = result.startMs;
+                catShortEndMs[0] = result.endMs;
+                catShortZoom[0] = result.cropZoom;
+                catShortPanX[0] = result.cropPanX;
+                catShortPanY[0] = result.cropPanY;
+                if (pickedUri != null) {
+                    catShortSourceUri[0] = pickedUri;
+                }
+                invalidateUiAnimatedSlot(catShortSlot);
+                cacheBakedBitmapInUi(catShortSlot, result.revision, result.frame0Bitmap);
+                if (updateDialogRef[0] != null) updateDialogRef[0].run();
+                commitCategoryStateRef[0].run();
+            }
+            @Override public void onPickVideoRequested() {
+                launchVideoPicker(
+                        catShortSlot,
+                        catShortStartMs[0], catShortEndMs[0], catShortFps[0],
+                        catShortZoom[0], catShortPanX[0], catShortPanY[0],
+                        new CapsuleVideoTrimDialog.Callback() {
+                            @Override
+                            public void onBaked(CapsuleVideoProcessor.ShortBakeResult result) {
+                                applyBakedShort(result, mLastPickedVideoUri);
+                            }
+                        });
+            }
+            @Override public void onReeditVideoRequested() {
+                openVideoTrimOrPicker(
+                        catShortSourceUri[0], catShortSlot,
+                        catShortStartMs[0], catShortEndMs[0], catShortFps[0],
+                        catShortZoom[0], catShortPanX[0], catShortPanY[0],
+                        new CapsuleVideoTrimDialog.Callback() {
+                            @Override
+                            public void onBaked(CapsuleVideoProcessor.ShortBakeResult result) {
+                                applyBakedShort(result, mLastPickedVideoUri);
+                            }
+                        });
+            }
+            @Override public void onScrimChanged(int scrimPercent, boolean fromUser) {
+                isUsingGlobal[0] = false;
+                selectedMode[0] = ConfigManager.MODE_SHORTS;
+                currentTab[0] = 4;
+                catShortScrimPct[0] = ConfigManager.clampImageScrimPercent(scrimPercent);
+                if (fromUser && updateDialogRef[0] != null) {
+                    updateDialogRef[0].run();
+                }
+            }
+            @Override public void onScrimStopTracking() {
+                commitCategoryStateRef[0].run();
+            }
+        };
+        catShortsPanelRef[0] = CapsuleShortsPanelHelper.buildPanel(this, mTheme, catShortsCallbacks);
+        final LinearLayout shortsContainer = catShortsPanelRef[0].root;
+        shortsContainer.setVisibility(View.GONE);
+        card.addView(shortsContainer);
+
         // 8. State Update Runnable
         final Button[] btnAdvancedRef = new Button[1];
         final Runnable updateDialogState = new Runnable() {
@@ -5174,7 +5663,17 @@ public class MainActivity extends Activity {
                         dialogCapsule.setMediaForegroundVisibility(false, false);
                     }
                 } else if (isUsingGlobal[0]) {
-                    if (mConfig.colorMode == ConfigManager.MODE_IMAGE && mConfig.imageRev > 0L) {
+                    if (mConfig.colorMode == ConfigManager.MODE_SHORTS && mConfig.shortRev > 0L) {
+                        String gShortSlot = CapsuleImageProcessor.slotForGlobalShort();
+                        Bitmap gBmp = resolveBakedBitmapForUi(gShortSlot, mConfig.shortRev, dialogSelfRef);
+                        AnimatedImageDrawable gAnim = resolveAnimatedDrawableForUi(gShortSlot, mConfig.shortRev, dialogSelfRef);
+                        dialogCapsule.setCapsuleAnimatedImage(
+                                gBmp, gAnim, mConfig.shortDomColor | 0xFF000000, mConfig.shortLuma,
+                                mConfig.shortScrimPercent, ConfigManager.SCRIM_UNIFORM,
+                                mConfig.shortCropZoom, mConfig.shortCropPanX, mConfig.shortCropPanY,
+                                ConfigManager.IMG_STYLE_ORIGINAL, ConfigManager.DUOTONE_MONET,
+                                activeWallpaperPrimary(), activeWallpaperAccent(), true);
+                    } else if (mConfig.colorMode == ConfigManager.MODE_IMAGE && mConfig.imageRev > 0L) {
                         String gSlot = CapsuleImageProcessor.slotForGlobal();
                         Bitmap gBmp = resolveBakedBitmapForUi(gSlot, mConfig.imageRev, dialogSelfRef);
                         int gDom = mConfig.imageDomColor | 0xFF000000;
@@ -5205,7 +5704,20 @@ public class MainActivity extends Activity {
                         dialogCapsule.setCapsuleColor(finalArgb, isBlur, blurRadiusPx, strokeColor);
                     }
                 } else {
-                    if (selectedMode[0] == ConfigManager.MODE_IMAGE) {
+                    if (selectedMode[0] == ConfigManager.MODE_SHORTS) {
+                        Bitmap cBmp = catShortRev[0] > 0L
+                                ? resolveBakedBitmapForUi(catShortSlot, catShortRev[0], dialogSelfRef)
+                                : null;
+                        AnimatedImageDrawable cAnim = catShortRev[0] > 0L
+                                ? resolveAnimatedDrawableForUi(catShortSlot, catShortRev[0], dialogSelfRef)
+                                : null;
+                        dialogCapsule.setCapsuleAnimatedImage(
+                                cBmp, cAnim, catShortDomColor[0] | 0xFF000000, catShortLuma[0],
+                                catShortScrimPct[0], ConfigManager.SCRIM_UNIFORM,
+                                catShortZoom[0], catShortPanX[0], catShortPanY[0],
+                                ConfigManager.IMG_STYLE_ORIGINAL, ConfigManager.DUOTONE_MONET,
+                                activeWallpaperPrimary(), activeWallpaperAccent(), true);
+                    } else if (selectedMode[0] == ConfigManager.MODE_IMAGE) {
                         Bitmap cBmp = catImgRev[0] > 0L
                                 ? resolveBakedBitmapForUi(catSlot, catImgRev[0], dialogSelfRef)
                                 : null;
@@ -5311,15 +5823,19 @@ public class MainActivity extends Activity {
                 wallContainer.setVisibility(currentTab[0] == 1 ? View.VISIBLE : View.GONE);
                 gradContainer.setVisibility(currentTab[0] == 2 ? View.VISIBLE : View.GONE);
                 imageContainer.setVisibility(currentTab[0] == 3 ? View.VISIBLE : View.GONE);
+                shortsContainer.setVisibility(currentTab[0] == 4 ? View.VISIBLE : View.GONE);
                 styleSelectableButton(btnTabFixed, currentTab[0] == 0);
                 styleSelectableButton(btnTabWallpaper, currentTab[0] == 1);
                 styleSelectableButton(btnTabGradient, currentTab[0] == 2);
                 styleSelectableButton(btnTabImage, currentTab[0] == 3);
+                styleSelectableButton(btnTabShorts, currentTab[0] == 4);
 
                 if (btnAdvancedRef[0] != null) {
-                    btnAdvancedRef[0].setVisibility(currentTab[0] == 3 ? View.GONE : View.VISIBLE);
+                    btnAdvancedRef[0].setVisibility(
+                            (currentTab[0] == 3 || currentTab[0] == 4) ? View.GONE : View.VISIBLE);
                 }
                 catImageCtrlRef[0].refresh();
+                catShortsPanelRef[0].syncFrom(MainActivity.this, catShortsCallbacks);
                 if (isMediaCategory && masterActive) {
                     applyMediaEffectsToDetailPreview(dialogCapsule, meta, cc, liveWall);
                 }
@@ -5482,6 +5998,17 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 currentTab[0] = 3;
                 selectedMode[0] = ConfigManager.MODE_IMAGE;
+                isUsingGlobal[0] = false;
+                updateDialogState.run();
+                commitCategoryStateRef[0].run();
+            }
+        });
+
+        btnTabShorts.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                currentTab[0] = 4;
+                selectedMode[0] = ConfigManager.MODE_SHORTS;
                 isUsingGlobal[0] = false;
                 updateDialogState.run();
                 commitCategoryStateRef[0].run();
@@ -5727,6 +6254,40 @@ public class MainActivity extends Activity {
             return;
         }
 
+        if (mConfig.colorMode == ConfigManager.MODE_SHORTS) {
+            String slot = CapsuleImageProcessor.slotForGlobalShort();
+            Bitmap bmp = mConfig.shortRev > 0L
+                    ? resolveBakedBitmapForUi(slot, mConfig.shortRev, new Runnable() {
+                        @Override
+                        public void run() {
+                            refreshPreviewOnly();
+                        }
+                    })
+                    : null;
+            int dom = mConfig.shortDomColor | 0xFF000000;
+            if (mPreviewMediaCapsule != null) {
+                AnimatedImageDrawable anim = mConfig.shortRev > 0L
+                        ? resolveAnimatedDrawableForUi(slot, mConfig.shortRev, new Runnable() {
+                            @Override
+                            public void run() {
+                                refreshPreviewOnly();
+                            }
+                        })
+                        : null;
+                mPreviewMediaCapsule.setCapsuleAnimatedImage(
+                        bmp, anim, dom, mConfig.shortLuma,
+                        mConfig.shortScrimPercent, ConfigManager.SCRIM_UNIFORM,
+                        mConfig.shortCropZoom, mConfig.shortCropPanX, mConfig.shortCropPanY,
+                        ConfigManager.IMG_STYLE_ORIGINAL, ConfigManager.DUOTONE_MONET,
+                        activeWallpaperPrimary(), activeWallpaperAccent(), true);
+                applyNeonToPreview(dom);
+            }
+            if (mLockscreenStage != null) {
+                mLockscreenStage.invalidate();
+            }
+            return;
+        }
+
         if (mConfig.colorMode == ConfigManager.MODE_IMAGE) {
             String slot = CapsuleImageProcessor.slotForGlobal();
             Bitmap bmp = mConfig.imageRev > 0L
@@ -5804,16 +6365,21 @@ public class MainActivity extends Activity {
         boolean isWall = (mConfig.colorMode == ConfigManager.MODE_LOCK_WALLPAPER);
         boolean isGrad = (mConfig.colorMode == ConfigManager.MODE_GRADIENT);
         boolean isImg = (mConfig.colorMode == ConfigManager.MODE_IMAGE);
+        boolean isShorts = (mConfig.colorMode == ConfigManager.MODE_SHORTS);
         styleSelectableButton(mBtnFixedMode, isFixed);
         styleSelectableButton(mBtnWallpaperMode, isWall);
         styleSelectableButton(mBtnGradientMode, isGrad);
         styleSelectableButton(mBtnImageMode, isImg);
+        styleSelectableButton(mBtnShortsMode, isShorts);
 
         mFixedPaletteContainer.setVisibility(isFixed ? View.VISIBLE : View.GONE);
         mWallpaperModeContainer.setVisibility(isWall ? View.VISIBLE : View.GONE);
         mGradientModeContainer.setVisibility(isGrad ? View.VISIBLE : View.GONE);
         if (mImageModeContainer != null) {
             mImageModeContainer.setVisibility(isImg ? View.VISIBLE : View.GONE);
+        }
+        if (mShortsModeContainer != null) {
+            mShortsModeContainer.setVisibility(isShorts ? View.VISIBLE : View.GONE);
         }
 
         int ringSel = mTheme.isDark ? 0xFFFFFFFF : 0xFF1C1C1E;
@@ -5877,16 +6443,32 @@ public class MainActivity extends Activity {
 
         // 4. Switch Card 2 between Solid/Blur controls vs Image Legibility/Glass Blur controls
         if (mFinishCardTitle != null) {
+            mFinishCardTitle.setVisibility(isShorts ? View.GONE : View.VISIBLE);
             mFinishCardTitle.setText(I18n.get(this, isImg ? "img_sec_legibility" : "sec_finish_opacity"));
         }
+        if (mFinishCardDivider != null) {
+            mFinishCardDivider.setVisibility(isShorts ? View.GONE : View.VISIBLE);
+        }
         if (mColorFinishControlsContainer != null) {
-            mColorFinishControlsContainer.setVisibility(isImg ? View.GONE : View.VISIBLE);
+            mColorFinishControlsContainer.setVisibility((isImg || isShorts) ? View.GONE : View.VISIBLE);
         }
         if (mImageFinishControlsContainer != null) {
             mImageFinishControlsContainer.setVisibility(isImg ? View.VISIBLE : View.GONE);
         }
         if (mGlobalImagePanel != null) {
             mGlobalImagePanel.refresh();
+        }
+        if (mGlobalShortsPanel != null) {
+            mGlobalShortsPanel.syncFrom(this, new CapsuleShortsPanelHelper.HostCallbacks() {
+                @Override public boolean hasShort() { return mConfig.shortRev > 0L; }
+                @Override public long getDurationMs() { return mConfig.shortDurationMs; }
+                @Override public int getFps() { return mConfig.shortFps; }
+                @Override public int getScrimPercent() { return mConfig.shortScrimPercent; }
+                @Override public void onPickVideoRequested() {}
+                @Override public void onReeditVideoRequested() {}
+                @Override public void onScrimChanged(int scrimPercent, boolean fromUser) {}
+                @Override public void onScrimStopTracking() {}
+            });
         }
 
         boolean isBlur = (mConfig.styleMode == ConfigManager.STYLE_BLUR);
@@ -5979,7 +6561,9 @@ public class MainActivity extends Activity {
                 mConfig.neonSaturation,
                 mConfig.neonFps);
         int contrastColor = OneUiBlurSpec.needsDarkForeground(capsuleColor, capsuleColor,
-                mConfig.styleMode == ConfigManager.STYLE_BLUR && mConfig.colorMode != ConfigManager.MODE_IMAGE)
+                mConfig.styleMode == ConfigManager.STYLE_BLUR
+                        && mConfig.colorMode != ConfigManager.MODE_IMAGE
+                        && mConfig.colorMode != ConfigManager.MODE_SHORTS)
                 ? OneUiBlurSpec.DARK_CONTENT_COLOR : android.graphics.Color.WHITE;
         int accent = (mConfig.neonEnabled && palette != null && palette.length > 0)
                 ? LyricsBackgroundRenderer.resolveContrastingNeonTint(palette[0], capsuleColor, contrastColor)

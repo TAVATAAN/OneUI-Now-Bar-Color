@@ -178,6 +178,12 @@ public final class NeonBorderDrawable extends Drawable {
             + "}\n";
 
     private static volatile boolean sShaderCompileFailed = false;
+    private static volatile String sLastBackend = "uninit";
+    private static volatile String sLastShaderError = "none";
+
+    public static String getBackendDiagnosticsSummary() {
+        return "backend=" + sLastBackend + " | shaderErr=" + sLastShaderError;
+    }
 
     private final Paint shaderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF shaderRect = new RectF();
@@ -228,14 +234,20 @@ public final class NeonBorderDrawable extends Drawable {
     }
 
     private void initShaderIfSupported() {
-        if (Build.VERSION.SDK_INT < 33 || sShaderCompileFailed) return;
+        if (Build.VERSION.SDK_INT < 33 || sShaderCompileFailed) {
+            sLastBackend = "Canvas";
+            return;
+        }
         try {
             runtimeShader = new RuntimeShader(AGSL_NEON_SHADER);
             shaderPaint.setShader(runtimeShader);
+            sLastBackend = "AGSL";
         } catch (Throwable t) {
             sShaderCompileFailed = true;
             runtimeShader = null;
             shaderPaint.setShader(null);
+            sLastBackend = "Canvas";
+            sLastShaderError = t.getClass().getSimpleName();
         }
     }
 

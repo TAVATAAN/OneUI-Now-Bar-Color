@@ -96,6 +96,17 @@ public final class LyricsBackgroundRenderer {
         return clampPreset(preset) == PRESET_KINETIC_3D_TUNNEL;
     }
 
+    public static boolean isTransitionSettled(int preset, float chunkProgress) {
+        int p = clampPreset(preset);
+        if (p == PRESET_APPLE_BLUR_FLOW) {
+            return chunkProgress >= 0.45f;
+        }
+        if (p == PRESET_MINIMAL_AMBIENT) {
+            return chunkProgress >= 0.38f;
+        }
+        return false;
+    }
+
     public static String i18nKeyForPreset(int preset) {
         switch (clampPreset(preset)) {
             case PRESET_KINETIC_3D_TUNNEL: return "lyrics_style_kinetic_tunnel";

@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Process-local async loader and bounded LruCache (3 MB) for capsule images fetched over
@@ -57,8 +58,25 @@ final class CapsuleImageCache {
             new LinkedHashMap<>(4, 0.75f, true);
     private static final Set<String> ANIM_IN_FLIGHT = new HashSet<>();
     private static final Map<String, List<Runnable>> ANIM_CALLBACKS = new HashMap<>();
+    private static final AtomicInteger sDecodeErrors = new AtomicInteger(0);
+    private static volatile String sLastDecodeError = "none";
 
     private CapsuleImageCache() {}
+
+    static String getDiagnosticsSummary() {
+        int bitmapKb = -1;
+        int animLive;
+        synchronized (LOCK) {
+            try {
+                bitmapKb = CACHE.size();
+            } catch (Throwable ignored) {}
+            animLive = ANIM_CACHE.size();
+        }
+        return "bitmapKB=" + bitmapKb
+                + " | animLive=" + animLive + "/" + MAX_ANIMATED_LIVE
+                + " | errs=" + sDecodeErrors.get()
+                + " | lastErr=" + sLastDecodeError;
+    }
 
     private static String cacheKey(String slot, long rev) {
         return slot + "@" + rev;
@@ -113,7 +131,10 @@ final class CapsuleImageCache {
                             decoded = BitmapFactory.decodeFileDescriptor(pfd.getFileDescriptor(), null, opts);
                         }
                     }
-                } catch (Throwable ignored) {}
+                } catch (Throwable t) {
+                    sDecodeErrors.incrementAndGet();
+                    sLastDecodeError = "bmp:" + t.getClass().getSimpleName();
+                }
 
                 final Bitmap result = decoded;
                 final List<Runnable> pending;
@@ -199,7 +220,10 @@ final class CapsuleImageCache {
                 try {
                     Uri uri = NowBarConfigProvider.buildAnimatedUri(slot);
                     decoded = CapsuleImageProcessor.decodeAnimatedDrawableFromUri(appCtx, uri);
-                } catch (Throwable ignored) {}
+                } catch (Throwable t) {
+                    sDecodeErrors.incrementAndGet();
+                    sLastDecodeError = "anim:" + t.getClass().getSimpleName();
+                }
 
                 final AnimatedImageDrawable result = decoded;
                 final List<Runnable> pending;

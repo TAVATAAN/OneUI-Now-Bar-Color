@@ -149,6 +149,14 @@ public class NowBarHook extends XposedModule {
     private static volatile boolean sIsChargerPlugged = false;
     private static volatile boolean sPlugStateKnown = false;
     private static volatile BatteryCapsulePolicy.VisualSnapshot sLastBatterySnapshot = null;
+    private static final DiagnosticsTelemetryHelper.WarningRingBuffer WARN_RING =
+            new DiagnosticsTelemetryHelper.WarningRingBuffer(10);
+    private static volatile String sConfigSource = "none";
+    private static volatile long sConfigLoadedWallMs = 0L;
+    private static volatile String sChargingIndicationHookStatus = "not_tried";
+    private static volatile String sGenUiBlurHookStatus = "not_tried";
+    private static volatile String sGenUiForceWhiteHookStatus = "not_tried";
+    private static volatile int sLastBriefImageContrastArgb = Color.BLACK;
     private static final Runnable sPowerConnectedFallbackRunnable = new Runnable() {
         @Override
         public void run() {
@@ -168,6 +176,7 @@ public class NowBarHook extends XposedModule {
     }
 
     private static void logWarn(String msg) {
+        WARN_RING.record(msg, System.currentTimeMillis());
         logPriority(Log.WARN, msg);
     }
 
@@ -307,8 +316,12 @@ public class NowBarHook extends XposedModule {
                     ConfigManager.Config loadedConfig = null;
                     WallpaperColorHelper.PaletteResult loadedPalette = null;
                     try {
-                        loadedConfig = ConfigManager.loadFromRemotePreferences(
-                                getModuleRemotePrefs(ConfigManager.PREFS_NAME), context);
+                        android.content.SharedPreferences remote = getModuleRemotePrefs(ConfigManager.PREFS_NAME);
+                        loadedConfig = ConfigManager.loadFromRemotePreferences(remote, context);
+                        if (loadedConfig != null) {
+                            sConfigSource = (remote != null) ? "RemotePrefs" : "Provider";
+                            sConfigLoadedWallMs = System.currentTimeMillis();
+                        }
                         if (wallpaper) loadedPalette = WallpaperColorHelper.extractLockWallpaperPalette(context, false);
                     } catch (Throwable t) {
                         logWarn("background config load failed: " + t.getMessage());
@@ -496,7 +509,12 @@ public class NowBarHook extends XposedModule {
                 }
             }
             boolean inWakeWatch = isWakeTransitionWatchActive();
-            if (media == null && !inWakeWatch) remove();
+            if (media == null && !inWakeWatch) {
+                remove();
+            } else if (media != null && (!sScreenOn || sUserPresent) && !inWakeWatch && !dirty) {
+                remove();
+                return true;
+            }
 
             boolean changed = false;
             if (media != null) {
@@ -1059,6 +1077,10 @@ public class NowBarHook extends XposedModule {
         Object cfgJson = saved.get("configJson");
         if (cfgJson instanceof String) {
             sConfig = ConfigManager.Config.fromJsonString((String) cfgJson);
+            if (sConfig != null) {
+                sConfigSource = "HotReload";
+                sConfigLoadedWallMs = System.currentTimeMillis();
+            }
         }
         Object clsObj = saved.get("classLoaders");
         if (clsObj instanceof List<?>) {
@@ -2460,16 +2482,41 @@ public class NowBarHook extends XposedModule {
                 hookAllMethods(itemMgrClass, filterMethod, new XposedInterface.Hooker() {
                     @Override
                     public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object self = chain.getThisObject();
+                        if (self != null) {
+                            sItemManagerRef = new WeakReference<>(self);
+                        }
                         Object res = chain.proceed();
-                        if (!(res instanceof CopyOnWriteArrayList) || !shouldKeepPersistentBatteryNow()) {
+                        if (!(res instanceof CopyOnWriteArrayList)) {
                             return res;
                         }
                         @SuppressWarnings("unchecked")
                         CopyOnWriteArrayList<Object> visible = (CopyOnWriteArrayList<Object>) res;
+                        if (!shouldKeepPersistentBatteryNow()) {
+                            boolean removedVisible = false;
+                            for (int i = visible.size() - 1; i >= 0; i--) {
+                                if (BatteryCapsulePolicy.PERSISTENT_BATTERY_KEY.equals(
+                                        getNowBarKeyReflect(visible.get(i)))) {
+                                    visible.remove(i);
+                                    removedVisible = true;
+                                }
+                            }
+                            if (removedVisible || hasPersistentBatteryInItemManager()) {
+                                Handler main = getMainHandler();
+                                if (main != null) {
+                                    main.post(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            removePersistentBatteryCapsule();
+                                        }
+                                    });
+                                }
+                            }
+                            return res;
+                        }
                         if (findPersistentBatteryIndexInList(visible, null) >= 0) {
                             return res;
                         }
-                        Object self = chain.getThisObject();
                         Object rawListObj = ReflectionCache.getFieldValue(self, map.batterySlot("itemManagerListField"));
                         if (rawListObj instanceof List) {
                             @SuppressWarnings("unchecked")
@@ -2494,8 +2541,12 @@ public class NowBarHook extends XposedModule {
         if (sPlugStateKnown) {
             return sIsChargerPlugged;
         }
+        return refreshPluggedStateFromSticky();
+    }
+
+    private static boolean refreshPluggedStateFromSticky() {
         Context ctx = sSysUiContext;
-        if (ctx == null) return false;
+        if (ctx == null) return sIsChargerPlugged;
         try {
             Intent sticky = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             if (sticky != null) {
@@ -2503,6 +2554,21 @@ public class NowBarHook extends XposedModule {
                 sIsChargerPlugged = plugged;
                 sPlugStateKnown = true;
                 return plugged;
+            }
+        } catch (Throwable ignored) {}
+        return sIsChargerPlugged;
+    }
+
+    private static boolean hasPersistentBatteryInItemManager() {
+        Object itemMgr = sItemManagerRef != null ? sItemManagerRef.get() : null;
+        HookMap map = sHookMap;
+        if (itemMgr == null || map == null || !map.isBatteryPersistenceReady()) return false;
+        try {
+            Object rawListObj = ReflectionCache.getFieldValue(itemMgr, map.batterySlot("itemManagerListField"));
+            if (rawListObj instanceof List) {
+                @SuppressWarnings("unchecked")
+                List<Object> backingList = (List<Object>) rawListObj;
+                return findPersistentBatteryIndexInList(backingList, null) >= 0;
             }
         } catch (Throwable ignored) {}
         return false;
@@ -2592,6 +2658,12 @@ public class NowBarHook extends XposedModule {
             Object typeObj = ReflectionCache.callMethod(clonedData, "getBatteryChargingType");
             Object remObj = ReflectionCache.callMethod(clonedData, "getRemainingChargeTime");
             boolean dataPlugged = pluggedObj instanceof Boolean ? (Boolean) pluggedObj : isCurrentlyPlugged();
+            if (!dataPlugged) {
+                sIsChargerPlugged = false;
+                sPlugStateKnown = true;
+                removePersistentBatteryCapsule();
+                return;
+            }
             int level = levelObj instanceof Integer ? (Integer) levelObj : 0;
             int status = statusObj instanceof Integer ? (Integer) statusObj : -1;
             int chargingType = typeObj instanceof Integer ? (Integer) typeObj : 0;
@@ -2692,6 +2764,7 @@ public class NowBarHook extends XposedModule {
                     ReflectionCache.callMethod(itemMgr, map.batterySlot("itemManagerRemovedMethod"),
                             removedItems.get(i));
                 }
+                ReflectionCache.callMethod(itemMgr, map.batterySlot("itemManagerUpdateObserversMethod"));
                 ReflectionCache.callMethod(itemMgr, map.batterySlot("itemManagerForceUpdateMethod"));
             }
         } catch (Throwable t) {
@@ -2713,6 +2786,7 @@ public class NowBarHook extends XposedModule {
             final Class<?> styleBoxClass = ReflectionCache.findClass(
                     "com.samsung.android.genui.kit.nodes.StyleBox", cl);
             if (styleBoxClass != null) {
+                sGenUiBlurHookStatus = "OK";
                 hookAllMethods(styleBoxClass, "updateBlur", new XposedInterface.Hooker() {
                     @Override
                     public Object intercept(XposedInterface.Chain chain) {
@@ -2768,6 +2842,62 @@ public class NowBarHook extends XposedModule {
                 for (String mName : glMethods) {
                     hookAllMethods(guidingLightClass, mName, glHook);
                 }
+            }
+
+            // 6b2. GenUIModifier.getForceWhiteTextColor() ->
+            // On One UI 8.5+ (aodservice 8.9.65.48+), NowBarBriefCardView renders via GenUI nodes
+            // instead of android.widget.TextView. When lightTheme=true and the Brief item transitions
+            // out of ONBOARDING/DEFAULT_TYPE (e.g. on FlashlightChanged), GenUIModifier returns null/false
+            // and GenUIStyleKit applies black text (0xFF010102). Force white/dark contrast to match our background.
+            final Class<?> genUiModifierClass = ReflectionCache.findClass(
+                    "com.samsung.android.genui.model.GenUIModifier", cl);
+            if (genUiModifierClass != null) {
+                int hookedForceWhite = hookAllMethods(genUiModifierClass, "getForceWhiteTextColor", new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object orig = chain.proceed();
+                        Object self = chain.getThisObject();
+                        ConfigManager.Config cfg = sConfig;
+                        if (self == null || cfg == null) {
+                            return orig;
+                        }
+                        Object typeObj = callMethodNoArgs(self, "getType");
+                        String typeStr = typeObj != null ? String.valueOf(typeObj) : null;
+                        if (!"SECURE_SUGGESTION_COLLAPSE".equals(typeStr)) {
+                            return orig;
+                        }
+                        boolean isImageMode = cfg.isImageActiveForCategory(ConfigManager.CAT_BRIEF);
+                        boolean useBlur = !isImageMode && cfg.styleMode == ConfigManager.STYLE_BLUR;
+                        float vis = resolveBriefVisibility(null, isImageMode);
+                        int startArgb = 0;
+                        int endArgb = 0;
+                        if (!isImageMode) {
+                            int[] grad = useBlur
+                                    ? cfg.resolveBlurGradientArgbForCategory(ConfigManager.CAT_BRIEF)
+                                    : cfg.resolveGradientArgbForCategory(ConfigManager.CAT_BRIEF);
+                            int targetArgb = useBlur
+                                    ? resolveBlurTargetArgbForCategory(ConfigManager.CAT_BRIEF)
+                                    : resolveTargetArgbForCategory(ConfigManager.CAT_BRIEF);
+                            startArgb = (grad != null && grad.length >= 2) ? grad[0] : targetArgb;
+                            endArgb = (grad != null && grad.length >= 2) ? grad[1] : targetArgb;
+                        }
+                        Boolean override = OneUiBlurSpec.resolveGenUiForceWhiteText(
+                                typeStr,
+                                shouldCustomizeCatBrief(),
+                                isAnyBriefCardCollapsed(),
+                                cfg.hideBgOnAod,
+                                vis,
+                                isImageMode,
+                                sLastBriefImageContrastArgb,
+                                useBlur,
+                                startArgb,
+                                endArgb);
+                        return override != null ? override : orig;
+                    }
+                });
+                sGenUiForceWhiteHookStatus = hookedForceWhite > 0 ? "OK" : "missing";
+            } else if ("not_tried".equals(sGenUiForceWhiteHookStatus)) {
+                sGenUiForceWhiteHookStatus = "missing";
             }
 
             // 6c. BaseStyle.getBackgroundColor(), getBackgroundDarkColor() & getBackgroundAlpha() ->
@@ -2867,8 +2997,14 @@ public class NowBarHook extends XposedModule {
                 };
                 hookAllMethods(baseStyleClass, "getStrokeColor", strokeColorHook);
                 hookAllMethods(baseStyleClass, "getStrokeDarkColor", strokeColorHook);
+            } else if ("not_tried".equals(sGenUiBlurHookStatus)) {
+                sGenUiBlurHookStatus = "missing";
             }
         } catch (Throwable t) {
+            sGenUiBlurHookStatus = "error:" + t.getClass().getSimpleName();
+            if ("not_tried".equals(sGenUiForceWhiteHookStatus)) {
+                sGenUiForceWhiteHookStatus = "error:" + t.getClass().getSimpleName();
+            }
             logWarn("Error hooking GenUI classes: " + t.getMessage());
         }
     }
@@ -2886,10 +3022,6 @@ public class NowBarHook extends XposedModule {
             sSysUiContext = appCtx;
             sReceiverRegistered = true;
             CapsuleStyle.refreshAccessibility(appCtx);
-
-            try {
-                Settings.System.putInt(appCtx.getContentResolver(), "nowbar_color_hook_active", 1);
-            } catch (Throwable ignored) {}
 
             // Load initial config and wallpaper colors
             reloadConfigAndRefreshAll(appCtx, true);
@@ -2952,8 +3084,14 @@ public class NowBarHook extends XposedModule {
                                 if (Intent.ACTION_BATTERY_CHANGED.equals(action)) {
                                     boolean plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
                                     boolean wasPlugged = sIsChargerPlugged;
+                                    boolean firstKnown = !sPlugStateKnown;
                                     sIsChargerPlugged = plugged;
                                     sPlugStateKnown = true;
+                                    if (!firstKnown && plugged == wasPlugged
+                                            && !BatteryCapsulePolicy.shouldKeepChargingCapsule(
+                                                    sConfig, plugged, sBatteryDismissedByUser)) {
+                                        return;
+                                    }
                                     if (!plugged) {
                                         sBatteryDismissedByUser = false;
                                         sLastBatterySnapshot = null;
@@ -2963,7 +3101,7 @@ public class NowBarHook extends XposedModule {
                                         if (main != null) {
                                             main.removeCallbacks(sPowerConnectedFallbackRunnable);
                                         }
-                                        if (wasPlugged) {
+                                        if (wasPlugged || hasPersistentBatteryInItemManager()) {
                                             removePersistentBatteryCapsule();
                                         }
                                     } else {
@@ -2988,6 +3126,9 @@ public class NowBarHook extends XposedModule {
                                 if (Intent.ACTION_SCREEN_ON.equals(action)) {
                                     sScreenOn = true;
                                     sUserPresent = false;
+                                    if (!refreshPluggedStateFromSticky() && hasPersistentBatteryInItemManager()) {
+                                        removePersistentBatteryCapsule();
+                                    }
                                     armWakeTransitionWatch(2000L);
                                     syncAllCapsuleAnimations();
                                     refreshAllActiveCards();
@@ -3003,6 +3144,10 @@ public class NowBarHook extends XposedModule {
                                     if (json != null && !json.isEmpty()) {
                                         sConfigVersion++;
                                         sConfig = ConfigManager.Config.fromJsonString(json);
+                                        if (sConfig != null) {
+                                            sConfigSource = "Broadcast";
+                                            sConfigLoadedWallMs = System.currentTimeMillis();
+                                        }
                                         if (MediaLyricsController.isInitialized()) {
                                             MediaLyricsController.getInstance().onConfigUpdated(sConfig);
                                         }
@@ -4692,6 +4837,9 @@ public class NowBarHook extends XposedModule {
                 ImageStyleSpec imgSpec = resolveImageStyleForCategory(
                         cfg, ConfigManager.CAT_BRIEF, blurView.getContext(), blurView, true, blurView, shouldAnim);
                 boolean isImageMode = (imgSpec != null);
+                if (isImageMode) {
+                    sLastBriefImageContrastArgb = imgSpec.contrastArgb;
+                }
                 boolean useBlur = !isImageMode && (cfg != null && cfg.styleMode == ConfigManager.STYLE_BLUR);
                 int targetArgb = isImageMode ? imgSpec.domColor
                         : (useBlur ? resolveBlurTargetArgbForCategory(ConfigManager.CAT_BRIEF)
@@ -4785,6 +4933,27 @@ public class NowBarHook extends XposedModule {
 
             @Override
             public void onViewDetachedFromWindow(View v) {
+                if (!isBlurNode) return;
+                Handler h = getMainHandler();
+                if (h == null) return;
+                h.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        List<View> glSnapshot;
+                        synchronized (ACTIVE_GENUI_GUIDING_VIEWS) {
+                            glSnapshot = new ArrayList<>(ACTIVE_GENUI_GUIDING_VIEWS);
+                        }
+                        for (View gv : glSnapshot) {
+                            if (gv != null && gv.isAttachedToWindow()) {
+                                applyOrRestoreGenUiGuidingView(gv);
+                                View card = findEnclosingNowBarCard(gv);
+                                if (card != null) {
+                                    requestCardUpdate(card);
+                                }
+                            }
+                        }
+                    }
+                });
             }
         };
         InstanceTags.set(view, "nb_genui_attach_listener", Boolean.TRUE);
@@ -4817,7 +4986,10 @@ public class NowBarHook extends XposedModule {
             snapshot = new ArrayList<>(trackedViews);
         }
         for (View v : snapshot) {
-            if (v == null || !v.isAttachedToWindow()) continue;
+            if (v == null || !OneUiBlurSpec.isSurfaceEffectivelyVisible(
+                    v.isAttachedToWindow(), v.getVisibility(), v.getAlpha())) {
+                continue;
+            }
             if (rootCard == null || findEnclosingNowBarCard(v) == rootCard) {
                 return true;
             }
@@ -4846,6 +5018,9 @@ public class NowBarHook extends XposedModule {
                 ImageStyleSpec imgSpec = resolveImageStyleForCategory(
                         cfg, ConfigManager.CAT_BRIEF, glView.getContext(), card != null ? card : glView, card == null, glView, shouldAnim);
                 boolean isImageMode = (imgSpec != null);
+                if (isImageMode) {
+                    sLastBriefImageContrastArgb = imgSpec.contrastArgb;
+                }
                 boolean useBlur = !isImageMode && (cfg != null && cfg.styleMode == ConfigManager.STYLE_BLUR);
                 int targetArgb = isImageMode ? imgSpec.domColor
                         : (useBlur ? resolveBlurTargetArgbForCategory(ConfigManager.CAT_BRIEF)
@@ -4880,6 +5055,9 @@ public class NowBarHook extends XposedModule {
                 // When a separate StyleBox.Blur sibling view is attached, blurView handles all modes cleanly.
                 boolean hasBlurSibling = hasActiveGenUiBlurViewForCard(card);
                 if (hasBlurSibling) {
+                    if (card != null && InstanceTags.get(card, "nb_gif_surface") == glView) {
+                        tagCardGifSurface(card, null, null);
+                    }
                     NeonBorderController.detach(glView);
                     glView.setAlpha(0.0f);
                     CapsuleStyle.transparent(glView);
@@ -5855,11 +6033,13 @@ public class NowBarHook extends XposedModule {
 
             if (hAdd != null) {
                 sChargingIndicationHooked = true;
+                sChargingIndicationHookStatus = "OK";
                 logInfo("Lockscreen.chargingIndicationHook: OK");
             }
         } catch (ClassNotFoundException ignored) {
             // ClassLoader without SystemUI keyguard classes (e.g. plugin sub-loader)
         } catch (Throwable t) {
+            sChargingIndicationHookStatus = "failed:" + t.getClass().getSimpleName();
             logWarn("Lockscreen.chargingIndicationHook failed: " + t.getMessage());
         }
     }
@@ -6652,6 +6832,55 @@ public class NowBarHook extends XposedModule {
         sb.append("lastAod: ").append((sLastAodSummary != null && !sLastAodSummary.isEmpty()) ? sLastAodSummary : "<none>")
           .append(" | aodLeak=").append(sLastAodLeak)
           .append(" | expandedLeak=").append(sLastExpandedLeak).append('\n');
+
+        long nowWallMs = System.currentTimeMillis();
+        long procUptimeSec = Math.max(0L, SystemClock.elapsedRealtime() / 1000L);
+        long hookAgeSec = sProcessHookInitElapsedMs > 0L
+                ? Math.max(0L, (SystemClock.elapsedRealtime() - sProcessHookInitElapsedMs) / 1000L)
+                : -1L;
+        java.text.SimpleDateFormat utcFmt = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+        utcFmt.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        sb.append("dumpMeta: time=").append(utcFmt.format(new java.util.Date(nowWallMs))).append(" UTC")
+          .append(" | procUptime=").append(procUptimeSec).append('s')
+          .append(" | hookAge=").append(hookAgeSec >= 0L ? (hookAgeSec + "s") : "unknown").append('\n');
+        sb.append("configSync: source=").append(sConfigSource)
+          .append(" | age=").append(DiagnosticsTelemetryHelper.formatAge(sConfigLoadedWallMs, nowWallMs)).append('\n');
+        sb.append("activeConfig:\n");
+        String cfgSummary = DiagnosticsTelemetryHelper.formatConfigSummary(sConfig);
+        for (String line : cfgSummary.split("\n")) {
+            sb.append("  ").append(line).append('\n');
+        }
+
+        int neonAnim = 0;
+        int neonStatic = 0;
+        int neonOff = 0;
+        synchronized (ACTIVE_CARDS) {
+            for (View c : ACTIVE_CARDS) {
+                if (c == null) continue;
+                Object st = InstanceTags.get(c, "nb_neon_state");
+                if (st == NeonStackVisibilityEvaluator.NeonRenderState.ANIMATING) {
+                    neonAnim++;
+                } else if (st == NeonStackVisibilityEvaluator.NeonRenderState.STATIC) {
+                    neonStatic++;
+                } else {
+                    neonOff++;
+                }
+            }
+        }
+        sb.append("subsystems:\n");
+        sb.append("  imageCache: ").append(CapsuleImageCache.getDiagnosticsSummary()).append('\n');
+        sb.append("  neon: ").append(NeonBorderDrawable.getBackendDiagnosticsSummary())
+          .append(" | cards(anim=").append(neonAnim)
+          .append(",static=").append(neonStatic)
+          .append(",off=").append(neonOff).append(")\n");
+        sb.append("  lyrics: ").append(MediaLyricsController.getDiagnosticsSummary()).append('\n');
+        sb.append("  batteryAndGenUi: hooks=").append(!BATTERY_HOOK_CLASSLOADERS.isEmpty())
+          .append(" | plugged=").append(sPlugStateKnown ? String.valueOf(sIsChargerPlugged) : "unknown")
+          .append(" | itemMgr=").append(sItemManagerRef != null && sItemManagerRef.get() != null)
+          .append(" | chargeHideHook=").append(sChargingIndicationHookStatus)
+          .append(" | genUiBlurHook=").append(sGenUiBlurHookStatus)
+          .append(" | genUiForceWhiteHook=").append(sGenUiForceWhiteHookStatus).append('\n');
+        sb.append("recentWarnings:\n").append(WARN_RING.formatLines(nowWallMs)).append('\n');
     }
 
     private static String inspectAodSurfaceLeak(View card) {

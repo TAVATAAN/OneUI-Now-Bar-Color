@@ -29,6 +29,7 @@ public class ConfigManager {
     public static final int MODE_LOCK_WALLPAPER = 1;
     public static final int MODE_GRADIENT = 2;
     public static final int MODE_IMAGE = 3;
+    public static final int MODE_SHORTS = 4;
 
     public static final int IMG_STYLE_ORIGINAL = 0;
     public static final int IMG_STYLE_BLUR = 1;
@@ -260,6 +261,18 @@ public class ConfigManager {
         public float customImageCropZoom = 1.0f;
         public float customImageCropPanX = 0.5f;
         public float customImageCropPanY = 0.5f;
+        public long customShortRev = 0L;
+        public int customShortDomColor = 0xFF1A1D24;
+        public int customShortLuma = 64;
+        public int customShortScrimPercent = DEFAULT_IMAGE_SCRIM;
+        public int customShortFps = CapsuleVideoSpec.DEFAULT_FPS;
+        public long customShortDurationMs = 0L;
+        public long customShortStartMs = 0L;
+        public long customShortEndMs = 0L;
+        public float customShortCropZoom = 1.0f;
+        public float customShortCropPanX = 0.5f;
+        public float customShortCropPanY = 0.5f;
+        public String customShortSourceUri = "";
         public boolean keepChargingCapsuleVisible = false;
 
         public CategoryConfig() {}
@@ -329,6 +342,18 @@ public class ConfigManager {
         public float imageCropZoom = 1.0f;
         public float imageCropPanX = 0.5f;
         public float imageCropPanY = 0.5f;
+        public long shortRev = 0L;
+        public int shortDomColor = 0xFF1A1D24;
+        public int shortLuma = 64;
+        public int shortScrimPercent = DEFAULT_IMAGE_SCRIM;
+        public int shortFps = CapsuleVideoSpec.DEFAULT_FPS;
+        public long shortDurationMs = 0L;
+        public long shortStartMs = 0L;
+        public long shortEndMs = 0L;
+        public float shortCropZoom = 1.0f;
+        public float shortCropPanX = 0.5f;
+        public float shortCropPanY = 0.5f;
+        public String shortSourceUri = "";
         public int cachedWallpaperPrimary = 0xFF1E88E5;
         public int cachedWallpaperSecondary = 0xFF3949AB;
         public int cachedWallpaperAccent = 0xFF00ACC1;
@@ -408,6 +433,9 @@ public class ConfigManager {
         }
 
         public int resolveGlobalBaseRgb(Integer liveWallpaperColor) {
+            if (colorMode == MODE_SHORTS) {
+                return shortDomColor | 0xFF000000;
+            }
             if (colorMode == MODE_IMAGE) {
                 return imageDomColor | 0xFF000000;
             }
@@ -437,6 +465,9 @@ public class ConfigManager {
         public int resolveBaseRgbForCategory(String categoryId, Integer liveWallpaperColor) {
             CategoryConfig cc = getCategory(categoryId);
             if (cc.useCustomColor) {
+                if (cc.customColorMode == MODE_SHORTS) {
+                    return cc.customShortDomColor | 0xFF000000;
+                }
                 if (cc.customColorMode == MODE_IMAGE) {
                     return cc.customImageDomColor | 0xFF000000;
                 }
@@ -451,53 +482,73 @@ public class ConfigManager {
         public boolean isImageActiveForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
             if (cc.useCustomColor) {
+                if (cc.customColorMode == MODE_SHORTS) return cc.customShortRev > 0L;
                 return cc.customColorMode == MODE_IMAGE && cc.customImageRev > 0L;
             }
+            if (colorMode == MODE_SHORTS) return shortRev > 0L;
             return colorMode == MODE_IMAGE && imageRev > 0L;
         }
 
         public String resolveImageSlotForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
             if (cc.useCustomColor) {
+                if (cc.customColorMode == MODE_SHORTS && cc.customShortRev > 0L) {
+                    return "short_cat_" + categoryId;
+                }
                 return (cc.customColorMode == MODE_IMAGE && cc.customImageRev > 0L)
                         ? ("cat_" + categoryId)
                         : null;
             }
+            if (colorMode == MODE_SHORTS && shortRev > 0L) return "short_global";
             return (colorMode == MODE_IMAGE && imageRev > 0L) ? "global" : null;
         }
 
         public long resolveImageRevForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            if (cc.useCustomColor && cc.customColorMode == MODE_IMAGE) {
-                return cc.customImageRev;
+            if (cc.useCustomColor) {
+                if (cc.customColorMode == MODE_SHORTS) return cc.customShortRev;
+                if (cc.customColorMode == MODE_IMAGE) return cc.customImageRev;
+                return 0L;
             }
+            if (colorMode == MODE_SHORTS) return shortRev;
             return colorMode == MODE_IMAGE ? imageRev : 0L;
         }
 
         public boolean isImageAnimatedForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            if (cc.useCustomColor && cc.customColorMode == MODE_IMAGE) {
-                return cc.customImageAnimated;
+            if (cc.useCustomColor) {
+                if (cc.customColorMode == MODE_SHORTS) return cc.customShortRev > 0L;
+                if (cc.customColorMode == MODE_IMAGE) return cc.customImageAnimated;
+                return false;
             }
+            if (colorMode == MODE_SHORTS) return shortRev > 0L;
             return colorMode == MODE_IMAGE && imageAnimated;
         }
 
         public boolean isImageAnimPrebakedForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            if (cc.useCustomColor && cc.customColorMode == MODE_IMAGE) {
-                return cc.customImageAnimated && cc.customImageAnimPrebaked;
+            if (cc.useCustomColor) {
+                if (cc.customColorMode == MODE_SHORTS) return cc.customShortRev > 0L;
+                if (cc.customColorMode == MODE_IMAGE) return cc.customImageAnimated && cc.customImageAnimPrebaked;
+                return false;
             }
+            if (colorMode == MODE_SHORTS) return shortRev > 0L;
             return colorMode == MODE_IMAGE && imageAnimated && imageAnimPrebaked;
         }
 
         public int resolveImageStyleForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            int raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
-                    ? cc.customImageStyle
-                    : imageStyle;
+            if (cc.useCustomColor) {
+                if (cc.customColorMode == MODE_SHORTS) return IMG_STYLE_ORIGINAL;
+                int raw = (cc.customColorMode == MODE_IMAGE) ? cc.customImageStyle : imageStyle;
+                return (isImageAnimatedForCategory(categoryId) && !isImageAnimPrebakedForCategory(categoryId))
+                        ? normalizeAnimatedStyle(raw)
+                        : clampImageStyle(raw);
+            }
+            if (colorMode == MODE_SHORTS) return IMG_STYLE_ORIGINAL;
             return (isImageAnimatedForCategory(categoryId) && !isImageAnimPrebakedForCategory(categoryId))
-                    ? normalizeAnimatedStyle(raw)
-                    : clampImageStyle(raw);
+                    ? normalizeAnimatedStyle(imageStyle)
+                    : clampImageStyle(imageStyle);
         }
 
         public int resolveImageDuotonePresetForCategory(String categoryId) {
@@ -510,57 +561,84 @@ public class ConfigManager {
 
         public float resolveImageCropZoomForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            float raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
-                    ? cc.customImageCropZoom
-                    : imageCropZoom;
+            float raw;
+            if (cc.useCustomColor) {
+                raw = (cc.customColorMode == MODE_SHORTS) ? cc.customShortCropZoom
+                        : (cc.customColorMode == MODE_IMAGE ? cc.customImageCropZoom : imageCropZoom);
+            } else {
+                raw = (colorMode == MODE_SHORTS) ? shortCropZoom : imageCropZoom;
+            }
             return clampCropZoom(raw);
         }
 
         public float resolveImageCropPanXForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            float raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
-                    ? cc.customImageCropPanX
-                    : imageCropPanX;
+            float raw;
+            if (cc.useCustomColor) {
+                raw = (cc.customColorMode == MODE_SHORTS) ? cc.customShortCropPanX
+                        : (cc.customColorMode == MODE_IMAGE ? cc.customImageCropPanX : imageCropPanX);
+            } else {
+                raw = (colorMode == MODE_SHORTS) ? shortCropPanX : imageCropPanX;
+            }
             return clampCropPan(raw);
         }
 
         public float resolveImageCropPanYForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            float raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
-                    ? cc.customImageCropPanY
-                    : imageCropPanY;
+            float raw;
+            if (cc.useCustomColor) {
+                raw = (cc.customColorMode == MODE_SHORTS) ? cc.customShortCropPanY
+                        : (cc.customColorMode == MODE_IMAGE ? cc.customImageCropPanY : imageCropPanY);
+            } else {
+                raw = (colorMode == MODE_SHORTS) ? shortCropPanY : imageCropPanY;
+            }
             return clampCropPan(raw);
         }
 
         public int resolveImageScrimPercentForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            int raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
-                    ? cc.customImageScrimPercent
-                    : imageScrimPercent;
+            int raw;
+            if (cc.useCustomColor) {
+                raw = (cc.customColorMode == MODE_SHORTS) ? cc.customShortScrimPercent
+                        : (cc.customColorMode == MODE_IMAGE ? cc.customImageScrimPercent : imageScrimPercent);
+            } else {
+                raw = (colorMode == MODE_SHORTS) ? shortScrimPercent : imageScrimPercent;
+            }
             return clampImageScrimPercent(raw);
         }
 
         public int resolveImageScrimModeForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            int raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
-                    ? cc.customImageScrimMode
-                    : imageScrimMode;
-            return clampScrimMode(raw);
+            if (cc.useCustomColor) {
+                if (cc.customColorMode == MODE_SHORTS) return SCRIM_UNIFORM;
+                int raw = (cc.customColorMode == MODE_IMAGE) ? cc.customImageScrimMode : imageScrimMode;
+                return clampScrimMode(raw);
+            }
+            if (colorMode == MODE_SHORTS) return SCRIM_UNIFORM;
+            return clampScrimMode(imageScrimMode);
         }
 
         public int resolveImageDomColorForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            int raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
-                    ? cc.customImageDomColor
-                    : imageDomColor;
+            int raw;
+            if (cc.useCustomColor) {
+                raw = (cc.customColorMode == MODE_SHORTS) ? cc.customShortDomColor
+                        : (cc.customColorMode == MODE_IMAGE ? cc.customImageDomColor : imageDomColor);
+            } else {
+                raw = (colorMode == MODE_SHORTS) ? shortDomColor : imageDomColor;
+            }
             return raw | 0xFF000000;
         }
 
         public int resolveImageLumaForCategory(String categoryId) {
             CategoryConfig cc = getCategory(categoryId);
-            int raw = (cc.useCustomColor && cc.customColorMode == MODE_IMAGE)
-                    ? cc.customImageLuma
-                    : imageLuma;
+            int raw;
+            if (cc.useCustomColor) {
+                raw = (cc.customColorMode == MODE_SHORTS) ? cc.customShortLuma
+                        : (cc.customColorMode == MODE_IMAGE ? cc.customImageLuma : imageLuma);
+            } else {
+                raw = (colorMode == MODE_SHORTS) ? shortLuma : imageLuma;
+            }
             return Math.max(0, Math.min(255, raw));
         }
 
@@ -716,6 +794,18 @@ public class ConfigManager {
                 root.put("imageCropZoom", clampCropZoom(imageCropZoom));
                 root.put("imageCropPanX", clampCropPan(imageCropPanX));
                 root.put("imageCropPanY", clampCropPan(imageCropPanY));
+                root.put("shortRev", shortRev);
+                root.put("shortDomColor", shortDomColor);
+                root.put("shortLuma", shortLuma);
+                root.put("shortScrimPercent", clampImageScrimPercent(shortScrimPercent));
+                root.put("shortFps", CapsuleVideoSpec.clampFps(shortFps));
+                root.put("shortDurationMs", Math.max(0L, shortDurationMs));
+                root.put("shortStartMs", Math.max(0L, shortStartMs));
+                root.put("shortEndMs", Math.max(0L, shortEndMs));
+                root.put("shortCropZoom", clampCropZoom(shortCropZoom));
+                root.put("shortCropPanX", clampCropPan(shortCropPanX));
+                root.put("shortCropPanY", clampCropPan(shortCropPanY));
+                root.put("shortSourceUri", shortSourceUri != null ? shortSourceUri : "");
                 root.put("cachedWallpaperPrimary", cachedWallpaperPrimary);
                 root.put("cachedWallpaperSecondary", cachedWallpaperSecondary);
                 root.put("cachedWallpaperAccent", cachedWallpaperAccent);
@@ -782,6 +872,18 @@ public class ConfigManager {
                     cObj.put("customImageCropZoom", clampCropZoom(cc.customImageCropZoom));
                     cObj.put("customImageCropPanX", clampCropPan(cc.customImageCropPanX));
                     cObj.put("customImageCropPanY", clampCropPan(cc.customImageCropPanY));
+                    cObj.put("customShortRev", cc.customShortRev);
+                    cObj.put("customShortDomColor", cc.customShortDomColor);
+                    cObj.put("customShortLuma", cc.customShortLuma);
+                    cObj.put("customShortScrimPercent", clampImageScrimPercent(cc.customShortScrimPercent));
+                    cObj.put("customShortFps", CapsuleVideoSpec.clampFps(cc.customShortFps));
+                    cObj.put("customShortDurationMs", Math.max(0L, cc.customShortDurationMs));
+                    cObj.put("customShortStartMs", Math.max(0L, cc.customShortStartMs));
+                    cObj.put("customShortEndMs", Math.max(0L, cc.customShortEndMs));
+                    cObj.put("customShortCropZoom", clampCropZoom(cc.customShortCropZoom));
+                    cObj.put("customShortCropPanX", clampCropPan(cc.customShortCropPanX));
+                    cObj.put("customShortCropPanY", clampCropPan(cc.customShortCropPanY));
+                    cObj.put("customShortSourceUri", cc.customShortSourceUri != null ? cc.customShortSourceUri : "");
                     cObj.put("keepChargingCapsuleVisible", cc.keepChargingCapsuleVisible);
                     catsObj.put(entry.getKey(), cObj);
                 }
@@ -827,6 +929,18 @@ public class ConfigManager {
                 cfg.imageCropZoom = clampCropZoom((float) root.optDouble("imageCropZoom", 1.0));
                 cfg.imageCropPanX = clampCropPan((float) root.optDouble("imageCropPanX", 0.5));
                 cfg.imageCropPanY = clampCropPan((float) root.optDouble("imageCropPanY", 0.5));
+                cfg.shortRev = Math.max(0L, root.optLong("shortRev", 0L));
+                cfg.shortDomColor = root.optInt("shortDomColor", 0xFF1A1D24) | 0xFF000000;
+                cfg.shortLuma = Math.max(0, Math.min(255, root.optInt("shortLuma", 64)));
+                cfg.shortScrimPercent = clampImageScrimPercent(root.optInt("shortScrimPercent", DEFAULT_IMAGE_SCRIM));
+                cfg.shortFps = CapsuleVideoSpec.clampFps(root.optInt("shortFps", CapsuleVideoSpec.DEFAULT_FPS));
+                cfg.shortDurationMs = Math.max(0L, root.optLong("shortDurationMs", 0L));
+                cfg.shortStartMs = Math.max(0L, root.optLong("shortStartMs", 0L));
+                cfg.shortEndMs = Math.max(0L, root.optLong("shortEndMs", 0L));
+                cfg.shortCropZoom = clampCropZoom((float) root.optDouble("shortCropZoom", 1.0));
+                cfg.shortCropPanX = clampCropPan((float) root.optDouble("shortCropPanX", 0.5));
+                cfg.shortCropPanY = clampCropPan((float) root.optDouble("shortCropPanY", 0.5));
+                cfg.shortSourceUri = root.optString("shortSourceUri", "");
                 cfg.cachedWallpaperPrimary = root.optInt("cachedWallpaperPrimary", 0xFF1E88E5);
                 cfg.cachedWallpaperSecondary = root.optInt("cachedWallpaperSecondary", 0xFF3949AB);
                 cfg.cachedWallpaperAccent = root.optInt("cachedWallpaperAccent", 0xFF00ACC1);
@@ -902,6 +1016,18 @@ public class ConfigManager {
                             cc.customImageCropZoom = clampCropZoom((float) cObj.optDouble("customImageCropZoom", 1.0));
                             cc.customImageCropPanX = clampCropPan((float) cObj.optDouble("customImageCropPanX", 0.5));
                             cc.customImageCropPanY = clampCropPan((float) cObj.optDouble("customImageCropPanY", 0.5));
+                            cc.customShortRev = Math.max(0L, cObj.optLong("customShortRev", 0L));
+                            cc.customShortDomColor = cObj.optInt("customShortDomColor", 0xFF1A1D24) | 0xFF000000;
+                            cc.customShortLuma = Math.max(0, Math.min(255, cObj.optInt("customShortLuma", 64)));
+                            cc.customShortScrimPercent = clampImageScrimPercent(cObj.optInt("customShortScrimPercent", DEFAULT_IMAGE_SCRIM));
+                            cc.customShortFps = CapsuleVideoSpec.clampFps(cObj.optInt("customShortFps", CapsuleVideoSpec.DEFAULT_FPS));
+                            cc.customShortDurationMs = Math.max(0L, cObj.optLong("customShortDurationMs", 0L));
+                            cc.customShortStartMs = Math.max(0L, cObj.optLong("customShortStartMs", 0L));
+                            cc.customShortEndMs = Math.max(0L, cObj.optLong("customShortEndMs", 0L));
+                            cc.customShortCropZoom = clampCropZoom((float) cObj.optDouble("customShortCropZoom", 1.0));
+                            cc.customShortCropPanX = clampCropPan((float) cObj.optDouble("customShortCropPanX", 0.5));
+                            cc.customShortCropPanY = clampCropPan((float) cObj.optDouble("customShortCropPanY", 0.5));
+                            cc.customShortSourceUri = cObj.optString("customShortSourceUri", "");
                             cc.keepChargingCapsuleVisible = cObj.optBoolean("keepChargingCapsuleVisible", false);
                             cfg.categories.put(meta.id, cc);
                         }

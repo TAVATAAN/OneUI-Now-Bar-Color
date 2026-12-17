@@ -176,4 +176,33 @@ final class OneUiBlurSpec {
         return new LinearGradient(left, top, right, bottom,
                 colors, new float[]{0.0f, 0.45f, 1.0f}, Shader.TileMode.CLAMP);
     }
+
+    static Boolean resolveGenUiForceWhiteText(
+            String modifierType,
+            boolean customizeBrief,
+            boolean anyBriefCollapsed,
+            boolean hideBgOnAod,
+            float briefVisibility,
+            boolean isImageMode,
+            int imageContrastArgb,
+            boolean useBlur,
+            int startArgb,
+            int endArgb) {
+        if (!"SECURE_SUGGESTION_COLLAPSE".equals(modifierType)
+                || !customizeBrief
+                || !anyBriefCollapsed) {
+            return null;
+        }
+        if (briefVisibility <= 0.005f || (hideBgOnAod && briefVisibility < 0.005f)) {
+            return null;
+        }
+        int cStart = isImageMode ? imageContrastArgb : startArgb;
+        int cEnd = isImageMode ? imageContrastArgb : endArgb;
+        boolean blur = !isImageMode && useBlur;
+        return Boolean.valueOf(!needsDarkForeground(cStart, cEnd, blur));
+    }
+
+    static boolean isSurfaceEffectivelyVisible(boolean attached, int visibility, float alpha) {
+        return attached && visibility == 0 && alpha > 0.01f;
+    }
 }

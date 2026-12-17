@@ -137,6 +137,17 @@ final class CapsuleImageProcessor {
             case "cat_modes": return "cat_modes";
             case "cat_sports_maps_health": return "cat_sports_maps_health";
             case "cat_other_ongoing": return "cat_other_ongoing";
+            case "short_global": return "short_global";
+            case "short_cat_media": return "short_cat_media";
+            case "short_cat_timer_clock": return "short_cat_timer_clock";
+            case "short_cat_recorder": return "short_cat_recorder";
+            case "short_cat_flashlight": return "short_cat_flashlight";
+            case "short_cat_battery": return "short_cat_battery";
+            case "short_cat_brief": return "short_cat_brief";
+            case "short_cat_call": return "short_cat_call";
+            case "short_cat_modes": return "short_cat_modes";
+            case "short_cat_sports_maps_health": return "short_cat_sports_maps_health";
+            case "short_cat_other_ongoing": return "short_cat_other_ongoing";
             default: return null;
         }
     }
@@ -147,6 +158,14 @@ final class CapsuleImageProcessor {
 
     static String slotForCategory(String categoryId) {
         return sanitizeSlot("cat_" + categoryId);
+    }
+
+    static String slotForGlobalShort() {
+        return "short_global";
+    }
+
+    static String slotForCategoryShort(String categoryId) {
+        return sanitizeSlot("short_cat_" + categoryId);
     }
 
     static Context getDeviceProtectedContext(Context ctx) {

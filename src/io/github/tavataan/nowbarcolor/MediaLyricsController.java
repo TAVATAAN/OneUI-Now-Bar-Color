@@ -86,6 +86,18 @@ public final class MediaLyricsController {
     private int baseColor = 0xFFFFFFFF;
     private int accentColor = 0xFF00E5FF;
     private float visibility = 1.0f;
+    private volatile String lastDiagStatus = "idle";
+
+    public static String getDiagnosticsSummary() {
+        MediaLyricsController inst = sInstance;
+        if (inst == null) {
+            return "uninitialized";
+        }
+        return "overlay=" + inst.overlayAttached
+                + " | session=" + (inst.activeController != null)
+                + " | status=" + inst.lastDiagStatus
+                + " | memCache=" + inst.memoryCache.size();
+    }
 
     private static final long FETCH_DEBOUNCE_MS = 700L;
 
@@ -102,6 +114,7 @@ public final class MediaLyricsController {
 
     private volatile boolean lyricsSessionActive = false;
     private volatile boolean instrumentalPauseActive = false;
+    private boolean lastRenderedFrameSettled = false;
     private boolean callbackScheduled = false;
     private long lastDrawUptimeMs = 0L;
     private long minFrameIntervalMs = 28L; // ~35 FPS default
@@ -132,8 +145,8 @@ public final class MediaLyricsController {
             long now = SystemClock.uptimeMillis();
             if (lastDrawUptimeMs == 0L || (now - lastDrawUptimeMs) >= minFrameIntervalMs) {
                 lastDrawUptimeMs = now;
-                if (!renderCurrentFrame(false)) {
-                    // Entered an instrumental gap or finished line -> switch to 0-FPS wakeup
+                if (!renderCurrentFrame(false) || lastRenderedFrameSettled) {
+                    // Entered an instrumental gap, finished line, or settled intro -> switch to 0-FPS wakeup
                     evaluatePlaybackAndLoop();
                     return;
                 }
@@ -516,6 +529,9 @@ public final class MediaLyricsController {
         if (title.isEmpty()
                 || LyricsPackageFilter.shouldSkipLyricsSession(sourcePackage, durMs, ignored)
                 || (!cardHintPkg.isEmpty() && LyricsPackageFilter.isPackageIgnored(cardHintPkg, ignored))) {
+            boolean skippedPkg = LyricsPackageFilter.isPackageIgnored(sourcePackage, ignored)
+                    || (!cardHintPkg.isEmpty() && LyricsPackageFilter.isPackageIgnored(cardHintPkg, ignored));
+            lastDiagStatus = skippedPkg ? "ignored_pkg" : (durMs <= 0L ? "live_stream" : "idle");
             cancelPendingFetch();
             currentSongKey = "";
             currentSongData = null;
@@ -540,6 +556,9 @@ public final class MediaLyricsController {
         CachedSong mem = memoryCache.get(songKey);
         if (mem != null) {
             currentSongData = mem;
+            lastDiagStatus = mem.found
+                    ? (mem.instrumental ? "instrumental" : (mem.estimated ? "active_estimated" : "active"))
+                    : "no_lyrics";
             return;
         }
 
@@ -598,6 +617,7 @@ public final class MediaLyricsController {
                             }
                         } catch (Throwable ignored) {}
 
+                        final boolean hadTransientError = transientError;
                         final CachedSong finalRes = result != null ? result : new CachedSong(false, false, null, null, null);
                         if (!transientError) {
                             memoryCache.put(songKey, finalRes);
@@ -609,6 +629,7 @@ public final class MediaLyricsController {
                                 ConfigManager.Config liveCfg = currentConfig;
                                 if (liveCfg != null && LyricsPackageFilter.shouldSkipLyricsSession(
                                         fSourcePackage, fDur, liveCfg.ignoredLyricsPackages)) {
+                                    lastDiagStatus = "ignored_pkg";
                                     currentSongKey = "";
                                     currentSongData = null;
                                     updateForegroundState(false, false);
@@ -617,6 +638,15 @@ public final class MediaLyricsController {
                                 }
                                 if (songKey.equals(currentSongKey)) {
                                     currentSongData = finalRes;
+                                    if (hadTransientError) {
+                                        lastDiagStatus = "ipc_error";
+                                    } else if (finalRes.found) {
+                                        lastDiagStatus = finalRes.instrumental
+                                                ? "instrumental"
+                                                : (finalRes.estimated ? "active_estimated" : "active");
+                                    } else {
+                                        lastDiagStatus = "no_lyrics";
+                                    }
                                     evaluatePlaybackAndLoop();
                                 }
                             }
@@ -751,7 +781,7 @@ public final class MediaLyricsController {
             return;
         }
 
-        if (cfg.lyricsAnimateTransitions) {
+        if (cfg.lyricsAnimateTransitions && !lastRenderedFrameSettled) {
             scheduleNextFrame();
         } else {
             cancelFrameCallback();
@@ -794,6 +824,8 @@ public final class MediaLyricsController {
             surface.invalidate();
             return false;
         }
+        lastRenderedFrameSettled = !frozen
+                && LyricsBackgroundRenderer.isTransitionSettled(cfg.lyricsStylePreset, snap.chunkProgress);
         attachOverlay(surface);
         drawable.setGeometry(cornerRadiusPx, contentLeftPx, neonInsetPx);
         drawable.updateFrame(
